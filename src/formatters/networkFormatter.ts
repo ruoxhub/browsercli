@@ -11,7 +11,7 @@
  */
 
 import type {HTTPRequest} from '../third_party/index.js';
-import type {PaginationOptions} from '../utils/types.js';
+import type {PaginationOptions} from '../types/index.js';
 
 export interface FormattedNetworkItem {
   reqid: number;

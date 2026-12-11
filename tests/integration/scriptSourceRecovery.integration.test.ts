@@ -17,7 +17,7 @@ import {chromium, type Browser, type Page} from 'patchright';
 import type {DebuggerManager} from '../../src/modules/debugger/DebuggerManager.js';
 import type {ScriptInfo} from '../../src/modules/debugger/ScriptManager.js';
 import {getScriptSource} from '../../src/tools/debugger.js';
-import {DebuggerContextProvider} from '../../src/worker/context/DebuggerContextProvider.js';
+import {SessionContext} from '../../src/worker/SessionContext.js';
 
 const runBrowserTests = process.env.RUN_BROWSER_TESTS === 'true';
 const fixtureRoot = path.resolve('tests/fixtures/script-source-recovery');
@@ -204,8 +204,8 @@ describe(
       await page.goto(fixtureUrl);
 
       // 会话 1：挂载真实 DebuggerManager 到页面 CDP session。
-      const provider = new DebuggerContextProvider();
-      const manager = await provider.ensureForPage(page);
+      const session = new SessionContext();
+      const manager = await session.getOrCreateBrowserPage(page).ensureDebugger();
       const app = await waitFor<ScriptInfo>(() =>
         manager
           .getScripts()

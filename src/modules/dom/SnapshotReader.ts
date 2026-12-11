@@ -3,23 +3,10 @@
  * Copyright 2026 Browser-CLI
  * SPDX-License-Identifier: Apache-2.0
  */
-/**
- * DOM 快照读取层：单次 DOMSnapshot.captureSnapshot → 扁平 SnapshotNode[]。
- *
- * 数据源为 CDP 原生快照，天然穿透 shadow DOM，不注入任何 JS。
- * 解析逻辑为纯函数，可在无浏览器环境下单测。
- */
-
 import type {Page} from '../../third_party/index.js';
 import {withCdpSession} from '../browser/cdpUtils.js';
 
-export interface SnapshotBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
+export interface SnapshotBounds { x: number; y: number; width: number; height: number; }
 export interface SnapshotNode {
   backendNodeId: number;
   tagName: string;
@@ -27,7 +14,6 @@ export interface SnapshotNode {
   text: string;
   isVisible: boolean;
   isInteractive: boolean;
-  /** 视口坐标包围盒（CDP 的 bounds 为文档坐标，解析时已扣除所属文档滚动偏移）。 */
   bounds?: SnapshotBounds;
   cursor?: string;
   shadowRootType?: string;
@@ -35,349 +21,101 @@ export interface SnapshotNode {
   inIframe: boolean;
 }
 
-/** 仅请求判定交互性与可见性所需的计算样式，避免重站点上快照体积膨胀。 */
-export const REQUIRED_COMPUTED_STYLES = [
-  'display',
-  'visibility',
-  'opacity',
-  'cursor',
-] as const;
+export const REQUIRED_COMPUTED_STYLES = ['display', 'visibility', 'opacity', 'cursor'] as const;
 
-const ELEMENT_NODE = 1;
-const TEXT_NODE = 3;
+const INTERACTIVE_TAGS = new Set(['button', 'input', 'select', 'textarea', 'a', 'details', 'summary', 'option', 'optgroup']);
+const INTERACTIVE_ROLES = new Set('button link menuitem option radio checkbox tab textbox combobox slider spinbutton search searchbox listbox switch'.split(' '));
+const EVENT_ATTRS = ['onclick', 'onmousedown', 'onmouseup', 'onkeydown', 'onkeyup', 'ontouchstart'];
+const SENSITIVE_TYPES = new Set(['password', 'file', 'hidden']);
+const SENSITIVE_AC = ['cc-', 'one-time-code'];
 
-const INTERACTIVE_TAGS = new Set([
-  'button',
-  'input',
-  'select',
-  'textarea',
-  'a',
-  'details',
-  'summary',
-  'option',
-  'optgroup',
-]);
-
-const INTERACTIVE_ROLES = new Set([
-  'button',
-  'link',
-  'menuitem',
-  'option',
-  'radio',
-  'checkbox',
-  'tab',
-  'textbox',
-  'combobox',
-  'slider',
-  'spinbutton',
-  'search',
-  'searchbox',
-  'listbox',
-  'switch',
-]);
-
-const EVENT_ATTRIBUTES = [
-  'onclick',
-  'onmousedown',
-  'onmouseup',
-  'onkeydown',
-  'onkeyup',
-  'ontouchstart',
-] as const;
-
-const SENSITIVE_INPUT_TYPES = new Set(['password', 'file', 'hidden']);
-const SENSITIVE_AUTOCOMPLETE_PREFIXES = ['cc-', 'one-time-code'];
-
-function isSensitiveField(attributes: Record<string, string>): boolean {
-  const type = (attributes.type ?? '').toLowerCase();
-  if (SENSITIVE_INPUT_TYPES.has(type)) return true;
-  // HTML autocomplete 是空格分隔的 token 列表（如 "billing cc-number"），逐 token 前缀匹配。
-  const tokens = (attributes.autocomplete ?? '').toLowerCase().split(/\s+/);
-  return SENSITIVE_AUTOCOMPLETE_PREFIXES.some(prefix =>
-    tokens.some(token => token.startsWith(prefix)),
-  );
-}
-
-function isFileInput(
-  tagName: string,
-  attributes: Record<string, string>,
-): boolean {
-  return (
-    tagName === 'input' && (attributes.type ?? '').toLowerCase() === 'file'
-  );
-}
-
-function computeInteractivity(
-  tagName: string,
-  attributes: Record<string, string>,
-  computedStyles: Record<string, string>,
-  fromSnapshot: boolean,
-): boolean {
-  if (fromSnapshot) return true;
-  if (computedStyles.cursor === 'pointer') return true;
-  // 无 href 的 <a> 是占位/锚点，不可点击，与 JS 降级路径口径保持一致
-  if (tagName === 'a') return attributes.href !== undefined;
-  if (INTERACTIVE_TAGS.has(tagName)) return true;
-  if (EVENT_ATTRIBUTES.some(name => attributes[name] !== undefined))
-    return true;
-  const role = (attributes.role ?? '').toLowerCase();
-  if (INTERACTIVE_ROLES.has(role)) return true;
-  if (attributes.tabindex !== undefined) return true;
-  return false;
-}
-
-interface RareData<T> {
-  index?: number[];
-  value?: T[];
-}
-
-interface RawNodeTree {
-  parentIndex?: number[];
-  nodeType?: number[];
-  nodeName?: number[];
-  nodeValue?: number[];
-  backendNodeId?: number[];
-  attributes?: number[][];
-  isClickable?: RareData<boolean>;
-  textValue?: RareData<number>;
-  inputValue?: RareData<number>;
-  shadowRootType?: RareData<number>;
-}
-
-interface RawLayoutTree {
-  nodeIndex?: number[];
-  bounds?: number[][];
-  styles?: number[][];
-}
-
-interface RawDocument {
-  nodes?: RawNodeTree;
-  layout?: RawLayoutTree;
-  /** 文档滚动偏移，用于把 layout.bounds（文档坐标）换算为视口坐标。 */
-  scrollOffsetX?: number;
-  scrollOffsetY?: number;
-}
-
+interface RareData<T> { index?: number[]; value?: T[]; }
 export interface RawSnapshot {
   strings?: string[];
-  documents?: RawDocument[];
+  documents?: Array<{
+    nodes?: {
+      parentIndex?: number[]; nodeType?: number[]; nodeName?: number[]; nodeValue?: number[];
+      backendNodeId?: number[]; attributes?: number[][];
+      isClickable?: RareData<boolean>; textValue?: RareData<number>; inputValue?: RareData<number>; shadowRootType?: RareData<number>;
+    };
+    layout?: { nodeIndex?: number[]; bounds?: number[][]; styles?: number[][]; };
+    scrollOffsetX?: number;
+    scrollOffsetY?: number;
+  }>;
 }
 
-function str(index: number | undefined, strings: string[]): string {
-  if (typeof index !== 'number' || index < 0 || index >= strings.length) {
-    return '';
-  }
-  return strings[index];
+const str = (i: number | undefined, strings: string[]) => typeof i === 'number' && i >= 0 && i < strings.length ? strings[i] : '';
+
+function rareMap(data: RareData<number> | undefined, strings: string[]): Map<number, string> {
+  const m = new Map<number, string>();
+  const idx = data?.index ?? [], vals = data?.value ?? [];
+  for (let i = 0; i < idx.length; i++) { const v = str(vals[i], strings); if (v) m.set(idx[i], v); }
+  return m;
 }
 
-function rareStringMap(
-  data: RareData<number> | undefined,
-  strings: string[],
-): Map<number, string> {
-  const map = new Map<number, string>();
-  const indexes = data?.index ?? [];
-  const values = data?.value ?? [];
-  indexes.forEach((nodeIndex, position) => {
-    const value = str(values[position], strings);
-    if (value) map.set(nodeIndex, value);
-  });
-  return map;
-}
-
-function readAttributes(
-  flat: number[] | undefined,
-  strings: string[],
-): Record<string, string> {
-  const attributes: Record<string, string> = {};
-  if (!flat) return attributes;
-  for (let i = 0; i + 1 < flat.length; i += 2) {
-    const name = str(flat[i], strings);
-    if (name) attributes[name] = str(flat[i + 1], strings);
-  }
-  return attributes;
-}
-
-function readBounds(
-  bounds: number[] | undefined,
-  scrollOffsetX: number,
-  scrollOffsetY: number,
-): SnapshotBounds | undefined {
-  if (!bounds || bounds.length < 4) return undefined;
-  // layout.bounds 为文档坐标（含嵌套滚动容器偏移），扣除所属文档滚动偏移后即为视口坐标，
-  // 与 getBoundingClientRect() 及 CDP Input.dispatchMouseEvent 的坐标系一致。
-  return {
-    x: bounds[0] - scrollOffsetX,
-    y: bounds[1] - scrollOffsetY,
-    width: bounds[2],
-    height: bounds[3],
-  };
-}
-
-function readStyles(
-  styleIndexes: number[] | undefined,
-  strings: string[],
-): Record<string, string> {
-  const styles: Record<string, string> = {};
-  if (!styleIndexes) return styles;
-  // CDP 按请求顺序回填 styles，位置即 REQUIRED_COMPUTED_STYLES 的下标
-  REQUIRED_COMPUTED_STYLES.forEach((name, position) => {
-    const value = str(styleIndexes[position], strings);
-    if (value) styles[name] = value;
-  });
-  return styles;
-}
-
-function computeVisibility(
-  tagName: string,
-  attributes: Record<string, string>,
-  computedStyles: Record<string, string>,
-  bounds: SnapshotBounds | undefined,
-): boolean {
-  // file input 常被刻意隐藏（opacity:0 / 零尺寸）以便自定义样式，按设计仍需暴露给上层 setFiles
-  if (isFileInput(tagName, attributes)) return true;
-  if (computedStyles.display === 'none') return false;
-  if (computedStyles.visibility === 'hidden') return false;
-  if (computedStyles.opacity === '0') return false;
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return false;
-  return true;
+function isSensitive(attrs: Record<string, string>): boolean {
+  if (SENSITIVE_TYPES.has((attrs.type ?? '').toLowerCase())) return true;
+  const tokens = (attrs.autocomplete ?? '').toLowerCase().split(/\s+/);
+  return SENSITIVE_AC.some(p => tokens.some(t => t.startsWith(p)));
 }
 
 export function parseSnapshot(raw: RawSnapshot): SnapshotNode[] {
-  const strings = raw.strings ?? [];
-  const result: SnapshotNode[] = [];
-
-  (raw.documents ?? []).forEach((document, documentIndex) => {
-    const nodes = document.nodes ?? {};
-    const layout = document.layout ?? {};
-    const nodeTypes = nodes.nodeType ?? [];
-    const nodeNames = nodes.nodeName ?? [];
-    const nodeValues = nodes.nodeValue ?? [];
-    const backendIds = nodes.backendNodeId ?? [];
-    const attributeLists = nodes.attributes ?? [];
-    const parentIndexes = nodes.parentIndex ?? [];
-    const clickableIndexes = new Set<number>(nodes.isClickable?.index ?? []);
-    const textValueByIndex = rareStringMap(nodes.textValue, strings);
-    const inputValueByIndex = rareStringMap(nodes.inputValue, strings);
-    const shadowTypeByIndex = rareStringMap(nodes.shadowRootType, strings);
-
-    // nodeIndex → layoutIndex，首次出现优先；预建映射避免 O(n²) 回查。
-    const layoutIndexByNode = new Map<number, number>();
-    (layout.nodeIndex ?? []).forEach((nodeIndex, layoutIndex) => {
-      if (!layoutIndexByNode.has(nodeIndex)) {
-        layoutIndexByNode.set(nodeIndex, layoutIndex);
-      }
-    });
-
+  const strings = raw.strings ?? [], result: SnapshotNode[] = [];
+  (raw.documents ?? []).forEach((doc, docIdx) => {
+    const nodes = doc.nodes ?? {}, layout = doc.layout ?? {};
+    const nodeTypes = nodes.nodeType ?? [], nodeNames = nodes.nodeName ?? [], nodeValues = nodes.nodeValue ?? [];
+    const backendIds = nodes.backendNodeId ?? [], attrLists = nodes.attributes ?? [], parentIdx = nodes.parentIndex ?? [];
+    const clickable = new Set<number>(nodes.isClickable?.index ?? []);
+    const textVals = rareMap(nodes.textValue, strings), inputVals = rareMap(nodes.inputValue, strings), shadowTypes = rareMap(nodes.shadowRootType, strings);
+    const layoutByNode = new Map<number, number>();
+    (layout.nodeIndex ?? []).forEach((ni, li) => { if (!layoutByNode.has(ni)) layoutByNode.set(ni, li); });
     const childrenByParent = new Map<number, number[]>();
-    parentIndexes.forEach((parent, index) => {
-      if (typeof parent !== 'number' || parent < 0) return;
-      const children = childrenByParent.get(parent);
-      if (children) children.push(index);
-      else childrenByParent.set(parent, [index]);
+    parentIdx.forEach((p, i) => { if (typeof p === 'number' && p >= 0) { const c = childrenByParent.get(p); if (c) c.push(i); else childrenByParent.set(p, [i]); } });
+    const attrsByIdx = backendIds.map((_, idx) => {
+      const flat = attrLists[idx], a: Record<string, string> = {};
+      if (flat) for (let i = 0; i + 1 < flat.length; i += 2) { const k = str(flat[i], strings); if (k) a[k] = str(flat[i + 1], strings); }
+      return a;
     });
-
-    const attributesByIndex = backendIds.map((_, index) =>
-      readAttributes(attributeLists[index], strings),
-    );
-
-    // 聚合文本按节点记忆化，单页 O(总文本量)。
-    const rawTextCache = new Map<number, string>();
-    const collectRawText = (index: number): string => {
-      const cached = rawTextCache.get(index);
+    const textCache = new Map<number, string>();
+    const collectText = (idx: number): string => {
+      const cached = textCache.get(idx);
       if (cached !== undefined) return cached;
-      let value = '';
-      if (nodeTypes[index] === TEXT_NODE) {
-        value = str(nodeValues[index], strings);
-      } else {
-        for (const child of childrenByParent.get(index) ?? []) {
-          value += collectRawText(child);
-        }
-      }
-      rawTextCache.set(index, value);
-      return value;
+      const v = nodeTypes[idx] === 3 ? str(nodeValues[idx], strings) : (childrenByParent.get(idx) ?? []).map(collectText).join('');
+      textCache.set(idx, v);
+      return v;
     };
-
-    // 敏感元素的后代文本节点同样要遮蔽：快照里 <textarea> 的服务端渲染内容
-    // 是独立文本节点，自身没有 attributes，仅按自身属性判定会原样泄出。
-    const isDescendantOfSensitive = (index: number): boolean => {
-      let current = parentIndexes[index];
-      while (typeof current === 'number' && current >= 0) {
-        if (isSensitiveField(attributesByIndex[current] ?? {})) return true;
-        current = parentIndexes[current];
+    const hasSensitiveAncestor = (idx: number): boolean => {
+      for (let cur = parentIdx[idx]; typeof cur === 'number' && cur >= 0; cur = parentIdx[cur]) {
+        if (isSensitive(attrsByIdx[cur] ?? {})) return true;
       }
       return false;
     };
-
-    for (let index = 0; index < backendIds.length; index += 1) {
-      const backendNodeId = backendIds[index];
+    const sx = doc.scrollOffsetX ?? 0, sy = doc.scrollOffsetY ?? 0;
+    for (let i = 0; i < backendIds.length; i++) {
+      const backendNodeId = backendIds[i];
       if (typeof backendNodeId !== 'number') continue;
-
-      const nodeType = nodeTypes[index] ?? 0;
-      const tagName = str(nodeNames[index], strings).toLowerCase();
-      const attributes = attributesByIndex[index] ?? {};
-      const layoutIndex = layoutIndexByNode.get(index);
-      const bounds = readBounds(
-        layoutIndex === undefined ? undefined : layout.bounds?.[layoutIndex],
-        document.scrollOffsetX ?? 0,
-        document.scrollOffsetY ?? 0,
+      const nodeType = nodeTypes[i] ?? 0, tagName = str(nodeNames[i], strings).toLowerCase(), attributes = attrsByIdx[i] ?? {};
+      const li = layoutByNode.get(i), b = li === undefined ? undefined : layout.bounds?.[li], st = li === undefined ? undefined : layout.styles?.[li];
+      const bounds = b && b.length >= 4 ? {x: b[0] - sx, y: b[1] - sy, width: b[2], height: b[3]} : undefined;
+      const computedStyles: Record<string, string> = {};
+      if (st) REQUIRED_COMPUTED_STYLES.forEach((n, p) => { const v = str(st[p], strings); if (v) computedStyles[n] = v; });
+      const sensitive = isSensitive(attributes) || (nodeType === 3 && hasSensitiveAncestor(i));
+      if (sensitive) { delete attributes.value; delete attributes.valuetext; delete attributes['aria-valuetext']; }
+      const live = sensitive ? '' : (textVals.get(i) ?? inputVals.get(i) ?? '');
+      const text = sensitive ? '' : nodeType === 3 ? str(nodeValues[i], strings).trim() : live || collectText(i).trim();
+      const isFile = tagName === 'input' && (attributes.type ?? '').toLowerCase() === 'file';
+      const isVisible = nodeType === 1 && (isFile || (computedStyles.display !== 'none' && computedStyles.visibility !== 'hidden' && computedStyles.opacity !== '0' && !!bounds && bounds.width > 0 && bounds.height > 0));
+      const isInteractive = nodeType === 1 && (
+        clickable.has(i) || computedStyles.cursor === 'pointer' || (tagName === 'a' ? attributes.href !== undefined : INTERACTIVE_TAGS.has(tagName)) ||
+        EVENT_ATTRS.some(e => attributes[e] !== undefined) || INTERACTIVE_ROLES.has((attributes.role ?? '').toLowerCase()) || attributes.tabindex !== undefined
       );
-      const computedStyles = readStyles(
-        layoutIndex === undefined ? undefined : layout.styles?.[layoutIndex],
-        strings,
-      );
-      const sensitive =
-        isSensitiveField(attributes) ||
-        (nodeType === TEXT_NODE && isDescendantOfSensitive(index));
-      if (sensitive) {
-        delete attributes.value;
-        delete attributes.valuetext;
-        delete attributes['aria-valuetext'];
-      }
-      const liveValue = sensitive
-        ? ''
-        : (textValueByIndex.get(index) ?? inputValueByIndex.get(index) ?? '');
-      const text = sensitive
-        ? ''
-        : nodeType === TEXT_NODE
-          ? str(nodeValues[index], strings).trim()
-          : liveValue || collectRawText(index).trim();
-
-      result.push({
-        backendNodeId,
-        tagName,
-        attributes,
-        text,
-        isVisible:
-          nodeType === ELEMENT_NODE &&
-          computeVisibility(tagName, attributes, computedStyles, bounds),
-        isInteractive:
-          nodeType === ELEMENT_NODE &&
-          computeInteractivity(
-            tagName,
-            attributes,
-            computedStyles,
-            clickableIndexes.has(index),
-          ),
-        bounds,
-        cursor: computedStyles.cursor,
-        shadowRootType: shadowTypeByIndex.get(index),
-        computedStyles,
-        inIframe: documentIndex > 0,
-      });
+      result.push({backendNodeId, tagName, attributes, text, isVisible, isInteractive, bounds, cursor: computedStyles.cursor, shadowRootType: shadowTypes.get(i), computedStyles, inIframe: docIdx > 0});
     }
   });
-
   return result;
 }
 
 export async function readSnapshot(page: Page): Promise<SnapshotNode[]> {
-  // 当前只用 layout.bounds 与白名单 styles；includePaintOrder / includeDOMRects
-  // 会额外返回 paintOrders 与三组矩形，徒增重站点快照体积，暂不开启。
-  const raw = await withCdpSession(page, client =>
-    client.send('DOMSnapshot.captureSnapshot', {
-      computedStyles: [...REQUIRED_COMPUTED_STYLES],
-    }),
-  );
-  // client.send 的结果未被 third_party 的 CDP 类型约束，此处按实际协议形状断言。
+  const raw = await withCdpSession(page, client => client.send('DOMSnapshot.captureSnapshot', {computedStyles: [...REQUIRED_COMPUTED_STYLES]}));
   return parseSnapshot(raw as unknown as RawSnapshot);
 }

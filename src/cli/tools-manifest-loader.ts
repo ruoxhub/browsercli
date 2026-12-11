@@ -51,7 +51,3 @@ export function loadStaticToolsManifest(): StaticToolsManifestFile | null {
   cachedManifest = null;
   return null;
 }
-
-export function resetStaticToolsManifestCache(): void {
-  cachedManifest = undefined;
-}

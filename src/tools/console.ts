@@ -5,7 +5,6 @@
  */
 
 import {type AggregatedIssue, zod} from '../third_party/index.js';
-import {mapIssueToMessageObject} from '../utils/DevtoolsUtils.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
@@ -88,44 +87,6 @@ export interface ConsoleMessageData {
   stackTrace?: unknown;
 }
 
-/** listConsoleMessages 参数 */
-export interface ListConsoleMessagesParams {
-  /** 每页最大条数，省略返回全部 */
-  pageSize?: number;
-  /** 页码（0-based），省略返回第一页 */
-  pageIdx?: number;
-  /** 按消息类型过滤 */
-  types?: ConsoleResponseType[];
-  /** 是否包含最近 3 次导航的保留消息 */
-  includePreservedMessages?: boolean;
-  /** 是否包含堆栈信息 */
-  includeStackTraces?: boolean;
-}
-
-/** getConsoleMessage 参数 */
-export interface GetConsoleMessageParams {
-  /** Console 消息稳定 ID */
-  msgid: number;
-}
-
-/** Console 运行时服务（从 McpContext 提取的接口） */
-export interface ConsoleRuntimeServices {
-  /** 获取当前选中页面 */
-  getSelectedPage: () => unknown;
-  /** 获取 console 数据列表 */
-  getConsoleData: (includePreservedMessages?: boolean) => ConsoleMessageEntry[];
-  /** 通过 ID 获取单条 console 消息 */
-  getConsoleMessageById: (id: number) => ConsoleMessageEntry;
-  /** 确保 Console 收集会话已就绪（按需激活 CDP Runtime.enable） */
-  ensureConsoleEnabled?: () => Promise<void>;
-  /** 获取消息的稳定 ID */
-  getConsoleMessageStableId: (message: ConsoleMessageEntry) => number;
-  /** SourceMap 提示获取（可选） */
-  getConsoleSourceMapHints?: (
-    message: ConsoleMessageEntry,
-  ) => Record<string, string> | undefined;
-}
-
 /**
  * Console 消息条目最小接口（兼容 puppeteer ConsoleMessage / Error / AggregatedIssue）。
  * 使用宽松类型以避免 TS 联合收窄问题，运行时通过 `isAggregatedIssue` 区分。
@@ -151,17 +112,8 @@ export interface ListConsoleMessagesData {
   pageSize: number | undefined;
 }
 
-/** getConsoleMessage 返回数据 */
-export type GetConsoleMessageData = ConsoleMessageData;
-
 /** listConsoleMessages 结果 */
 export interface ListConsoleMessagesResult extends MessagesResult<ListConsoleMessagesData> {
-  tooltype: string;
-  logFormat: string;
-}
-
-/** getConsoleMessage 结果 */
-export interface GetConsoleMessageResult extends MessagesResult<GetConsoleMessageData> {
   tooltype: string;
   logFormat: string;
 }
@@ -382,13 +334,7 @@ export const listConsoleMessages = definePageTool({
               };
             }
             if (isAggregatedIssue(item)) {
-              const mappedIssueMessage = mapIssueToMessageObject(item);
-              if (!mappedIssueMessage) return null;
-              return {
-                consoleMessageStableId,
-                ...mappedIssueMessage,
-                sourceMapHints,
-              };
+              return null;
             }
             const errRecord = item as unknown as Record<string, unknown>;
             return {

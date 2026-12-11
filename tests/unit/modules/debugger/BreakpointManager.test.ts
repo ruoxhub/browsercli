@@ -7,7 +7,6 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {BreakpointManager} from '../../../../src/modules/debugger/BreakpointManager.js';
-import type {BreakpointHitEvent} from '../../../../src/types/index.js';
 
 interface MockSession {
   send: (method: string, params?: unknown) => Promise<unknown>;
@@ -149,48 +148,6 @@ describe('BreakpointManager', () => {
     );
   });
 
-  it('setPauseOnExceptions updates state retrievable via getPauseOnExceptionsState', async () => {
-    const session = makeSession();
-    const mgr = new BreakpointManager(() => session as any);
-
-    assert.strictEqual(mgr.getPauseOnExceptionsState(), 'none');
-    await mgr.setPauseOnExceptions('all');
-    assert.strictEqual(mgr.getPauseOnExceptionsState(), 'all');
-    assert.strictEqual(
-      session.calls[0].method,
-      'Debugger.setPauseOnExceptions',
-    );
-    assert.deepStrictEqual(session.calls[0].params, {state: 'all'});
-  });
-
-  it('breakpoint hit callbacks are invoked with the constructed event', async () => {
-    const session = makeSession();
-    const mgr = new BreakpointManager(() => session as any);
-
-    let received: BreakpointHitEvent | null = null;
-    mgr.onBreakpointHit(event => {
-      received = event;
-    });
-    assert.strictEqual(mgr.getBreakpointHitCallbackCount(), 1);
-    assert.strictEqual(mgr.hasBreakpointHitCallbacks(), true);
-
-    const event: BreakpointHitEvent = {
-      breakpointId: 'bp-1',
-      location: {scriptId: 's1', lineNumber: 1, columnNumber: 0},
-      callFrames: [],
-      timestamp: Date.now(),
-      reason: 'debugCommand',
-    };
-    await mgr.notifyBreakpointHitCallbacks(event);
-
-    assert.ok(received !== null);
-    assert.strictEqual(received!.breakpointId, 'bp-1');
-
-    mgr.clearBreakpointHitCallbacks();
-    assert.strictEqual(mgr.getBreakpointHitCallbackCount(), 0);
-    assert.strictEqual(mgr.hasBreakpointHitCallbacks(), false);
-  });
-
   it('incrementHitCounts increases hitCount for registered breakpoints', async () => {
     const session = makeSession(() => ({
       breakpointId: 'bp-1',
@@ -208,52 +165,10 @@ describe('BreakpointManager', () => {
     assert.strictEqual(mgr.getBreakpoint('bp-1')!.hitCount, 1);
   });
 
-  it('setBreakpointOnFunctionCall calls CDP and stores breakpoint', async () => {
-    const session = makeSession(() => ({breakpointId: 'fn-bp-1'}));
-    const mgr = new BreakpointManager(() => session as any);
-
-    const bp = await mgr.setBreakpointOnFunctionCall('obj-123', 'x > 5');
-
-    assert.strictEqual(bp.breakpointId, 'fn-bp-1');
-    assert.strictEqual(bp.condition, 'x > 5');
-    assert.strictEqual(bp.enabled, true);
-    assert.strictEqual(
-      session.calls[0].method,
-      'Debugger.setBreakpointOnFunctionCall',
-    );
-    assert.deepStrictEqual(session.calls[0].params, {
-      objectId: 'obj-123',
-      condition: 'x > 5',
-    });
-  });
-
-  it('getPossibleBreakpoints returns break locations from CDP', async () => {
-    const session = makeSession(() => ({
-      locations: [
-        {scriptId: 's1', lineNumber: 10, columnNumber: 0, type: 'call'},
-        {scriptId: 's1', lineNumber: 11, columnNumber: 4},
-      ],
-    }));
-    const mgr = new BreakpointManager(() => session as any);
-
-    const result = await mgr.getPossibleBreakpoints({
-      scriptId: 's1',
-      lineNumber: 10,
-    });
-
-    assert.strictEqual(result.length, 2);
-    assert.strictEqual(result[0].type, 'call');
-    assert.strictEqual(
-      session.calls[0].method,
-      'Debugger.getPossibleBreakpoints',
-    );
-  });
-
   it('handleBreakpointResolved updates breakpoint location', async () => {
     const session = makeSession(() => ({breakpointId: 'bp-r', locations: []}));
     const mgr = new BreakpointManager(() => session as any);
 
-    // Need to attach listeners first so breakpointResolved handler is registered
     mgr.attachListeners(session as any);
 
     await mgr.setBreakpointByUrl({
@@ -263,7 +178,6 @@ describe('BreakpointManager', () => {
     const bpBefore = mgr.getBreakpoint('bp-r');
     assert.strictEqual(bpBefore?.location.scriptId, undefined);
 
-    // Simulate breakpointResolved event via the listener
     const handler = session.listeners['Debugger.breakpointResolved'];
     if (handler) {
       handler({
@@ -307,18 +221,6 @@ describe('BreakpointManager', () => {
 
     assert.deepStrictEqual(mgr.getBreakpoint('bp-modern')?.resolvedLocations, [
       {scriptId: 's100', lineNumber: 10, columnNumber: 4},
-    ]);
-    assert.deepStrictEqual(mgr.getBreakpointsForExport(), [
-      {
-        location: {
-          scriptId: undefined,
-          url: 'https://example.com/a.js',
-          lineNumber: 10,
-          columnNumber: undefined,
-        },
-        condition: undefined,
-        enabled: true,
-      },
     ]);
   });
 });

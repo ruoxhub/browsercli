@@ -7,7 +7,6 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {ToolError} from '../../../src/utils/errors.js';
-import {getRuntime as getJSHookRuntime} from '../../../src/runtime.js';
 import {
   listScripts,
   getScriptSource,
@@ -353,7 +352,6 @@ describe('debugger tools extended', () => {
 
   it('covers script listing and source operations', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     const context = makeContext();
     context.debuggerContext.getScripts = () => [
       {scriptId: '1', url: 'https://a.js'},
@@ -395,7 +393,6 @@ describe('debugger tools extended', () => {
 
   it('covers find/search/source negative and formatting paths', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     const context = makeContext();
     context.debuggerContext.getScriptSource = async () => 'abc\ndef\nabc';
     context.debuggerContext.searchInScripts = async () => ({
@@ -478,7 +475,6 @@ describe('debugger tools extended', () => {
 
   it('covers breakpoint management and initiator rendering', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     const context = makeContext();
     context.debuggerContext.getBreakpoints = () => [
       {
@@ -563,7 +559,6 @@ describe('debugger tools extended', () => {
 
   it('covers paused state commands and evaluation branches', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     const context = makeContext();
     context.debuggerContext.getPausedState = () => ({
       isPaused: true,
@@ -652,7 +647,6 @@ describe('debugger tools extended', () => {
 
   it('covers set breakpoint on text and tracing workflows', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     const context = makeContext();
     context.debuggerContext.searchInScripts = async (q: string) => {
       if (q.includes('function targetFn')) {
@@ -722,7 +716,6 @@ describe('debugger tools extended', () => {
 
   it('covers page-eval tools: inspect/storage/monitor', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     let evalCount = 0;
     let pageEvalCount = 0;
     let frameEvalCount = 0;
@@ -827,7 +820,6 @@ describe('debugger tools extended', () => {
 
   it('lists frames and switches execution context', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     const selectedCalls: unknown[] = [];
     let resetCount = 0;
     const mainFrame = {
@@ -901,7 +893,6 @@ describe('debugger tools extended', () => {
 
   it('covers XHR breakpoint helpers', async () => {
     const response = makeResponse();
-    const _runtime = getJSHookRuntime();
     const context = makeContext();
     await breakOnXhr.handler(
       {params: {url: '/api'}},

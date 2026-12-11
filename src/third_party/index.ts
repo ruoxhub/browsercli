@@ -4,31 +4,48 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// ─── Core JS Polyfills ───
 import 'core-js/modules/es.promise.with-resolvers.js';
-import 'core-js/proposals/iterator-helpers.js';
 
-// ─── NPM Package Re-exports ───
 export type {Options as YargsOptions} from 'yargs';
 export {default as yargs} from 'yargs';
 export {hideBin} from 'yargs/helpers';
-export {default as debug} from 'debug';
-export type {Debugger} from 'debug';
 export {z as zod} from 'zod';
-
-// ─── Sub-module Re-exports ───
-// Playwright types and browser instances
-export * from './playwright.js';
-// Puppeteer-compatible types (Target, Connection, Handler, etc.)
-export type * from './puppeteer-compat.js';
-// CDP Protocol types (Protocol namespace, CDPConnection, etc.)
-export type * from './cdp.js';
-// Stub implementations (Common, Marked, MarkdownIssueDescription, I18n)
-export * from './stubs.js';
-// TOON compact encoder (lazy loader aligned with chrome-devtools-mcp)
 export {getToonEncode, type ToonEncode} from './toon.js';
 
-// ─── AggregatedIssue (used by multiple modules) ───
+export type {
+  Browser,
+  BrowserContext,
+  Page,
+  Frame,
+  CDPSession,
+  JSHandle,
+  ElementHandle,
+  ConsoleMessage,
+  Dialog,
+  Route,
+  Request as HTTPRequest,
+  Response as HTTPResponse,
+} from 'patchright';
+
+export type ResourceType =
+  | 'document' | 'stylesheet' | 'image' | 'media' | 'font' | 'script' | 'text-track'
+  | 'xhr' | 'fetch' | 'event-source' | 'websocket' | 'manifest' | 'signed-exchange'
+  | 'ping' | 'csp-violation-report' | 'preflight' | 'other';
+
+export type CDPCommand = string;
+export interface CDPError { code: number; message: string; }
+export type CommandParams<_T extends CDPCommand> = Record<string, unknown>;
+export type CommandResult<_T extends CDPCommand = CDPCommand> = Record<string, unknown>;
+export interface CDPConnectionObserver {
+  onEvent: (event: {method: CDPCommand; sessionId?: string; params: Record<string, unknown>}) => void;
+  onDisconnect?: () => void;
+}
+export interface CDPConnection {
+  observe: (observer: CDPConnectionObserver) => void;
+  unobserve: (observer: CDPConnectionObserver) => void;
+  send: <T extends CDPCommand>(method: T, params: CommandParams<T>, sessionId: string | undefined) => Promise<{result: CommandResult<T>} | {error: CDPError}>;
+}
+
 export interface AggregatedIssue {
   code: () => string;
   title: () => string;

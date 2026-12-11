@@ -7,11 +7,11 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {ToolContextProvider} from '../../../src/worker/ToolContext.js';
+import {SessionContext} from '../../../src/worker/SessionContext.js';
 
-describe('ToolContextProvider', () => {
+describe('SessionContext (ToolContextProvider compatibility)', () => {
   it('reuses debugger context for the same page', async () => {
-    const runtime = new ToolContextProvider();
+    const runtime = new SessionContext();
     const client = {
       on: () => undefined,
       off: () => undefined,
@@ -36,7 +36,7 @@ describe('ToolContextProvider', () => {
   });
 
   it('resets the selected frame to the new page main frame when switching pages', () => {
-    const runtime = new ToolContextProvider();
+    const runtime = new SessionContext();
     const oldFrame = {name: 'old-frame'};
     const newFrame = {name: 'new-main-frame'};
     const newPage = {
@@ -57,7 +57,7 @@ describe('ToolContextProvider', () => {
   });
 
   it('keeps the debugger disabled when selecting pages and frames', () => {
-    const runtime = new ToolContextProvider();
+    const runtime = new SessionContext();
     const cdpSessionPurposes: string[] = [];
 
     const frame = {name: 'main-frame'};
@@ -96,7 +96,7 @@ describe('ToolContextProvider', () => {
   });
 
   it('reads network requests from the requested page index', () => {
-    const runtime = new ToolContextProvider();
+    const runtime = new SessionContext();
     const selectedPage = {
       id: 'selected',
       isClosed: () => false,
@@ -143,7 +143,7 @@ describe('ToolContextProvider', () => {
   });
 
   it('keeps context pageId stable while tabIndex follows reordering', () => {
-    const runtime = new ToolContextProvider();
+    const runtime = new SessionContext();
     const first = {
       isClosed: () => false,
       mainFrame: () => null,
@@ -169,7 +169,7 @@ describe('ToolContextProvider', () => {
   });
 
   it('falls back to browser connector when browser is not yet connected', async () => {
-    const runtime = new ToolContextProvider();
+    const runtime = new SessionContext();
     let connectorCalled = false;
     const fakeBrowser = {
       isConnected: () => true,

@@ -14,7 +14,7 @@ import {
   type MonitorRecord,
   type MonitorWindow,
   type SelectExecutionContextParams,
-} from '../modules/debugger/ExecutionContextSelector.js';
+} from '../modules/debugger/ExecutionContext.js';
 import {
   formatLogpoints,
   LOGPOINT_FORMAT,
@@ -28,12 +28,17 @@ import {
   type FrameLocalVar,
   type PausedInfoData,
 } from '../modules/debugger/PausedStateBuilder.js';
+import {
+  executeMultiScriptSearch,
+  filterAndDedupeSourceMatches,
+  findOccurrenceInScript,
+  InvalidSearchRegexError,
+  trimMatchesToSizeBudget,
+} from '../modules/debugger/SourceSearchService.js';
 import type {BreakpointInfo} from '../modules/debugger/types.js';
 import {type Frame, zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes, ToolError} from '../utils/errors.js';
 import {writeScriptFileAtomic} from '../utils/fsSafe.js';
-import {safeStringify} from '../utils/safeJson.js';
-import type {ToolContextProvider} from '../worker/ToolContext.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
@@ -1605,48 +1610,27 @@ export const searchInSources = definePageTool({
           );
         }
 
-        let position = -1;
-        let matchLength = query.length;
-        if (isRegex) {
-          let regex: RegExp;
-          try {
-            regex = new RegExp(query, caseSensitive ? 'g' : 'gi');
-          } catch (regexError) {
-            throw createToolError(
-              ErrorCodes.VALIDATION,
-              `无效的正则表达式: ${regexError instanceof Error ? regexError.message : String(regexError)}`,
-              {toolName: 'search_in_sources', scriptId: targetScriptId, query},
-            );
+        let matchResult;
+        try {
+          matchResult = findOccurrenceInScript(scriptSource, {
+            query,
+            occurrence,
+            contextChars,
+            caseSensitive,
+            isRegex,
+          });
+        } catch (searchError) {
+          if (searchError instanceof InvalidSearchRegexError) {
+            throw createToolError(ErrorCodes.VALIDATION, searchError.message, {
+              toolName: 'search_in_sources',
+              scriptId: targetScriptId,
+              query,
+            });
           }
-          let currentOccurrence = 0;
-          let execMatch: RegExpExecArray | null;
-          while ((execMatch = regex.exec(scriptSource)) !== null) {
-            currentOccurrence++;
-            if (currentOccurrence === occurrence) {
-              position = execMatch.index;
-              matchLength = execMatch[0].length;
-              break;
-            }
-            if (execMatch[0].length === 0) {
-              regex.lastIndex++;
-            }
-          }
-        } else {
-          const searchSource = caseSensitive
-            ? scriptSource
-            : scriptSource.toLowerCase();
-          const searchQuery = caseSensitive ? query : query.toLowerCase();
-          let currentOccurrence = 0;
-          let searchStart = 0;
-          while (currentOccurrence < occurrence) {
-            position = searchSource.indexOf(searchQuery, searchStart);
-            if (position === -1) break;
-            currentOccurrence++;
-            searchStart = position + 1;
-          }
+          throw searchError;
         }
 
-        if (position === -1) {
+        if (!matchResult) {
           throw createToolError(
             ErrorCodes.NOT_FOUND,
             `"${query}" 未在脚本 ${targetScriptId} 中找到${occurrence > 1 ? ` (第 ${occurrence} 个匹配)` : ''}。`,
@@ -1658,32 +1642,6 @@ export const searchInSources = definePageTool({
             },
           );
         }
-
-        let lineNumber = 0;
-        let columnNumber = position;
-        for (let i = 0; i < position; i++) {
-          if (scriptSource[i] === '\n') {
-            lineNumber++;
-            columnNumber = position - i - 1;
-          }
-        }
-
-        const contextStart = Math.max(0, position - contextChars);
-        const contextEnd = Math.min(
-          scriptSource.length,
-          position + matchLength + contextChars,
-        );
-        const beforeContext = scriptSource.substring(contextStart, position);
-        const matchText = scriptSource.substring(
-          position,
-          position + matchLength,
-        );
-        const afterContext = scriptSource.substring(
-          position + matchLength,
-          contextEnd,
-        );
-        const prefix = contextStart > 0 ? '...' : '';
-        const suffix = contextEnd < scriptSource.length ? '...' : '';
 
         const script = debuggerContext.getScriptById(targetScriptId);
         const url = script?.url || '(内联)';
@@ -1700,12 +1658,12 @@ export const searchInSources = definePageTool({
           sourcePath = null;
         }
 
-        const contextData = {
-          prefix,
-          match: matchText,
-          suffix,
-          fullContext: `${prefix}${beforeContext}【${matchText}】${afterContext}${suffix}`,
-        };
+        const {
+          lineNumber,
+          columnNumber,
+          charOffset,
+          context: contextData,
+        } = matchResult;
 
         response.setStructuredContent({
           success: true,
@@ -1716,24 +1674,24 @@ export const searchInSources = definePageTool({
             url,
             query,
             occurrence,
-            lineNumber: lineNumber + 1,
+            lineNumber,
             columnNumber,
-            charOffset: position,
+            charOffset,
             sourcePath,
             context: contextData,
             matches: [
               {
                 scriptId: targetScriptId,
-                lineNumber: lineNumber + 1,
+                lineNumber,
                 columnNumber,
-                charOffset: position,
+                charOffset,
                 sourcePath,
                 context: contextData,
               },
             ],
             totalMatches: 1,
             displayedMatches: 1,
-            setBreakpointCommand: `set_breakpoint(scriptId: "${targetScriptId}", lineNumber: ${lineNumber + 1}, columnNumber: ${columnNumber})`,
+            setBreakpointCommand: `set_breakpoint(scriptId: "${targetScriptId}", lineNumber: ${lineNumber}, columnNumber: ${columnNumber})`,
           },
         });
         return;
@@ -1749,7 +1707,11 @@ export const searchInSources = definePageTool({
 
     const searchWithCdp = async () => {
       const debuggerContext = await getDebuggerFromContext(context);
-      return debuggerContext.searchInScripts(query, {caseSensitive, isRegex});
+      const result = await debuggerContext.searchInScripts(query, {
+        caseSensitive,
+        isRegex,
+      });
+      return result.matches;
     };
 
     const searchWithCache = async () => {
@@ -1759,36 +1721,13 @@ export const searchInSources = definePageTool({
     };
 
     try {
-      let matches: Array<{
-        scriptId: string;
-        url?: string;
-        lineNumber: number;
-        lineContent: string;
-      }>;
-      let searchSource: string;
+      const {matches: rawMatches, searchSource} =
+        await executeMultiScriptSearch(source, {
+          live: searchWithCdp,
+          cache: searchWithCache,
+        });
 
-      if (source === 'cache') {
-        const cacheMatches = await searchWithCache();
-        matches = cacheMatches;
-        searchSource = 'cache';
-      } else if (source === 'live') {
-        const result = await searchWithCdp();
-        matches = result.matches;
-        searchSource = 'live';
-      } else {
-        // auto: 先尝试 CDP，失败时 fallback 到 cache
-        try {
-          const result = await searchWithCdp();
-          matches = result.matches;
-          searchSource = 'live';
-        } catch {
-          const cacheMatches = await searchWithCache();
-          matches = cacheMatches;
-          searchSource = 'cache (fallback)';
-        }
-      }
-
-      if (matches.length === 0) {
+      if (rawMatches.length === 0) {
         response.setStructuredContent({
           success: true,
           message: `未找到匹配 "${query}"。`,
@@ -1804,57 +1743,30 @@ export const searchInSources = definePageTool({
         return;
       }
 
-      // 只保留 http(s) 协议的脚本（目标站点），排除 chrome-extension:// 等扩展脚本。
-      matches = matches.filter(m => !!m.url && m.url.startsWith('http'));
-
-      if (matches.length === 0) {
-        response.setStructuredContent({
-          success: true,
-          message: `未找到匹配 "${query}"。`,
-          tooltype: 'search_in_sources',
-          data: {
-            query,
-            matches: [],
-            totalMatches: 0,
-            filtered: false,
-            searchSource,
-          },
-        });
-        return;
-      }
-
-      // 过滤匹配
-      let filteredMatches = matches;
-
-      // 应用 URL 过滤
-      filteredMatches = filterMatchesByUrl(
-        filteredMatches,
+      const {
+        matches: filteredMatches,
+        skippedMinified,
+        hadHttpMatches,
+      } = filterAndDedupeSourceMatches(rawMatches, {
         urlFilter,
-        m => m.url,
-      );
-
-      // 过滤掉压缩文件（行 > 10000 字符）
-      const minifiedThreshold = 10000;
-      let skippedMinified = 0;
-      if (excludeMinified) {
-        const beforeCount = filteredMatches.length;
-        filteredMatches = filteredMatches.filter(m => {
-          if (m.lineContent.length > minifiedThreshold) {
-            return false;
-          }
-          return true;
-        });
-        skippedMinified = beforeCount - filteredMatches.length;
-      }
-
-      // CDP 对 combo/合并脚本可能对同一行返回多条匹配，按 (scriptId, lineNumber) 去重。
-      const seenPositions = new Set<string>();
-      filteredMatches = filteredMatches.filter(m => {
-        const key = `${m.scriptId}:${m.lineNumber}`;
-        if (seenPositions.has(key)) return false;
-        seenPositions.add(key);
-        return true;
+        excludeMinified,
       });
+
+      if (!hadHttpMatches) {
+        response.setStructuredContent({
+          success: true,
+          message: `未找到匹配 "${query}"。`,
+          tooltype: 'search_in_sources',
+          data: {
+            query,
+            matches: [],
+            totalMatches: 0,
+            filtered: false,
+            searchSource,
+          },
+        });
+        return;
+      }
 
       if (filteredMatches.length === 0) {
         response.setStructuredContent({
@@ -1912,19 +1824,13 @@ export const searchInSources = definePageTool({
         );
       }
 
-      const matchData = displayMatches.map(match => {
-        const scriptId = match.scriptId;
-
-        return {
-          scriptId,
-          lineNumber: match.lineNumber + 1,
-          sourcePath: sourcePathMap.get(scriptId) ?? null,
-        };
-      });
+      const matchData = displayMatches.map(match => ({
+        scriptId: match.scriptId,
+        lineNumber: match.lineNumber + 1,
+        sourcePath: sourcePathMap.get(match.scriptId) ?? null,
+      }));
 
       // 防御性体积预判：即使 URL 已截断，匹配数量多时仍可能超过 512KB offload 阈值。
-      // 在工具层主动收窄 displayMatches，免去二次 get_detailed_data 调用。
-      const SAFETY_THRESHOLD = 200 * 1024;
       const DEFAULT_HINT =
         '直接读取 sourcePath 查看完整源码，或用 get_script_source(scriptId, startLine, endLine) 查看指定区间。';
       const buildPayload = (matches: typeof matchData) => ({
@@ -1942,20 +1848,10 @@ export const searchInSources = definePageTool({
         },
       });
 
-      let safeMatches = matchData;
-      let truncatedBySize = false;
-      if (
-        safeMatches.length > 1 &&
-        safeStringify(buildPayload(safeMatches)).length > SAFETY_THRESHOLD
-      ) {
-        while (
-          safeMatches.length > 1 &&
-          safeStringify(buildPayload(safeMatches)).length > SAFETY_THRESHOLD
-        ) {
-          safeMatches = safeMatches.slice(0, Math.ceil(safeMatches.length / 2));
-          truncatedBySize = true;
-        }
-      }
+      const {matches: safeMatches, truncatedBySize} = trimMatchesToSizeBudget(
+        matchData,
+        buildPayload,
+      );
 
       const hint = truncatedBySize
         ? `${DEFAULT_HINT} 响应体积过大，已自动收窄显示数量（${safeMatches.length}/${matchData.length}）。使用 maxResults 或 urlFilter 收窄查询。`
@@ -2234,9 +2130,8 @@ export const getRequestInitiator = definePageTool({
     const {requestId} = request.params;
 
     try {
-      const ctx = context as unknown as ToolContextProvider;
-      const httpRequest = ctx.getNetworkRequestById(requestId);
-      const initiator = ctx.getRequestInitiator(httpRequest);
+      const httpRequest = context.getNetworkRequestById(requestId);
+      const initiator = context.getRequestInitiator(httpRequest);
 
       if (!initiator) {
         throw createToolError(
@@ -2851,12 +2746,12 @@ export type {
   ExecutionContextInfo,
   ExecutionContextWorld,
   RawExecutionContextDescription,
-} from '../modules/debugger/ExecutionContextInfo.js';
+} from '../modules/debugger/ExecutionContext.js';
 export {
   classifyExecutionContextWorld,
   createExecutionContextInfo,
   extractExtensionId,
-} from '../modules/debugger/ExecutionContextInfo.js';
+} from '../modules/debugger/ExecutionContext.js';
 export {evaluateInPageRuntime} from '../modules/debugger/evaluateInPageRuntime.js';
 export type {Frame} from '../third_party/index.js';
 

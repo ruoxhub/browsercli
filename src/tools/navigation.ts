@@ -7,7 +7,6 @@
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
-import type {ToolContextProvider} from '../worker/ToolContext.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
@@ -262,8 +261,6 @@ export const navigatePage = definePageTool({
       .describe('导航超时（毫秒），默认 10000。'),
   },
   handler: async (request, response, context) => {
-    // SAFETY: ToolContext 提供者在运行时保证注入的 context 实现了 ToolContextProvider 协议接口
-    const runtime = context as unknown as ToolContextProvider;
     const navType: NavType = request.params.type ?? 'url';
     const timeout = request.params.timeout ?? DEFAULT_NAV_TIMEOUT;
     const {handleBeforeUnload, initScript} = request.params;
@@ -277,7 +274,7 @@ export const navigatePage = definePageTool({
       );
     }
 
-    const resolvedPage = resolveActivePage(runtime);
+    const resolvedPage = resolveActivePage(context);
     if (!resolvedPage.ok) {
       throw createToolError(
         ErrorCodes.PAGE_REQUIRED,

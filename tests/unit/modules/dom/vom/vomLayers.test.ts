@@ -6,7 +6,7 @@ import {
   renderVom,
   type VomNode,
   type VomScene,
-} from '../../../../../src/modules/dom/vom/index.js';
+} from '../../../../../src/modules/dom/vom.js';
 
 test('detectBlockingLayer identifies modal blocking background', () => {
   const vp = { width: 1000, height: 800 };

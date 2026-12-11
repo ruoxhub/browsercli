@@ -53,8 +53,8 @@ import type {WebSocketData} from '../modules/network/NetworkTypes.js';
 import type {
   ExtendedSnapshotOptions,
   PageSnapshotManager,
+  TextSnapshotResult,
 } from '../modules/snapshot/PageSnapshotManager.js';
-import type {TextSnapshotResult} from '../modules/snapshot/types.js';
 import type {HTTPRequest} from '../third_party/index.js';
 import type {ContextPage} from '../tools/ToolDefinition.js';
 

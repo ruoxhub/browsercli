@@ -30,10 +30,7 @@ describe('WasmCollector', () => {
       on: () => undefined,
     } as unknown as Page;
     const collector = new WasmCollector(
-      {
-        getPage: async () => page,
-        injectScriptOnNewDocument: async () => undefined,
-      } as never,
+      () => page,
       {} as never,
       {} as never,
     );
@@ -99,7 +96,7 @@ describe('WasmCollector', () => {
       on: () => undefined,
     } as unknown as Page;
     const collector = new WasmCollector(
-      {getPage: async () => page} as never,
+      () => page,
       {} as never,
       {} as never,
     );
@@ -163,7 +160,7 @@ describe('WasmCollector', () => {
       on: () => undefined,
     } as unknown as Page;
     const collector = new WasmCollector(
-      {getPage: async () => page} as never,
+      () => page,
       {} as never,
       {} as never,
     );
@@ -194,5 +191,75 @@ describe('WasmCollector', () => {
     });
     assert.equal(second.totalRuntimeEvents, 1);
     assert.equal(collector.getRuntimeEvents()[0]?.id, 'evt_3');
+  });
+
+  it('rejects missing pages on both collect() and refreshFromPage() while honoring pageOverride', async () => {
+    const syncNullCollector = new WasmCollector(
+      () => null as never,
+      {} as never,
+      {} as never,
+    );
+    await assert.rejects(
+      syncNullCollector.refreshFromPage(),
+      /no page available/,
+    );
+    await assert.rejects(
+      syncNullCollector.collect({
+        url: 'https://example.test/null-sync',
+        waitAfterLoadMs: 0,
+        includeRuntimeEvents: false,
+      }),
+      /no page available/,
+    );
+
+    const asyncUndefinedCollector = new WasmCollector(
+      async () => undefined as never,
+      {} as never,
+      {} as never,
+    );
+    await assert.rejects(
+      asyncUndefinedCollector.refreshFromPage(),
+      /no page available/,
+    );
+    await assert.rejects(
+      asyncUndefinedCollector.collect({
+        url: 'https://example.test/undefined-async',
+        waitAfterLoadMs: 0,
+        includeRuntimeEvents: false,
+      }),
+      /no page available/,
+    );
+
+    const overrideClient = {
+      on: () => undefined,
+      off: () => undefined,
+      send: async (method: string) => {
+        if (method === 'Runtime.evaluate') {
+          return {
+            result: {
+              value: {
+                modules: [],
+                events: [{id: 'evt_override', type: 'instantiate', timestamp: 9}],
+              },
+            },
+          };
+        }
+        return {};
+      },
+      detach: async () => undefined,
+    };
+    const overridePage = {
+      mainFrame: () => ({page: () => overridePage}),
+      context: () => ({newCDPSession: async () => overrideClient}),
+    } as unknown as Page;
+
+    const nullDefaultCollector = new WasmCollector(
+      null as never,
+      {} as never,
+      {} as never,
+    );
+    const refreshed = await nullDefaultCollector.refreshFromPage(overridePage);
+    assert.equal(refreshed.addedEvents, 1);
+    assert.equal(nullDefaultCollector.getRuntimeEvents()[0]?.id, 'evt_override');
   });
 });

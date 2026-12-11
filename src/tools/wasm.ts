@@ -7,54 +7,21 @@
 import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
-import type {
-  WasmDetectionResult,
-  WasmRuntimeEvent,
-} from '../modules/wasm/WasmTypes.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import {withOperationTimeout} from './shared/browserRuntime.js';
-import type {MessagesResult} from './shared/types.js';
 import {defineBrowserTool, definePageTool} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
 
 // ─── 基础结果类型 ────────────────────────────────────
 
-export interface WasmToolResult<T = unknown> extends MessagesResult<T> {
-  /** 使用的日志格式 */
-  logFormat?: string;
-}
-
 // ─── 数据类型 ──────────────────────────────────────────
 
-export type WasmCollectData = WasmDetectionResult;
-
-export interface WasmDumpData {
-  moduleId: string;
-  hash: string;
-  size: number;
-  outputPath: string;
-  sourceUrl?: string;
-}
-
-export interface WasmVmpTraceData {
-  totalEvents: number;
-  filteredEvents: number;
-  events: WasmRuntimeEvent[];
-  modules: Array<{id: string; hash: string; size: number}>;
-}
-
 // ─── 结果类型 ──────────────────────────────────────────
-
-export type WasmCollectResult = WasmToolResult<WasmCollectData>;
-
-export type WasmDumpResult = WasmToolResult<WasmDumpData>;
-
-export type WasmVmpTraceResult = WasmToolResult<WasmVmpTraceData>;
 
 // ─── collectWasm.ts ──────────────────────────────────────
 

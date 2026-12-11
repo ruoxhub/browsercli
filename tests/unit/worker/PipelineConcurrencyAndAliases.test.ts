@@ -7,6 +7,10 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import type {Page} from 'patchright';
+
+import {ToolCategory} from '../../../src/tools/categories.js';
+import {defineTool, type AnyToolDefinition} from '../../../src/tools/ToolDefinition.js';
 import {
   ensureToolsMeta,
   getToolMeta,
@@ -14,108 +18,96 @@ import {
   type ToolMeta,
 } from '../../../src/tools/tools-meta.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
-import {PageHealthTracker} from '../../../src/worker/context/PageHealthTracker.js';
-import {ToolExecutionPipeline} from '../../../src/worker/ToolExecutionPipeline.js';
-import {
-  ToolResponseAccumulator,
-  ToolResponseProcessor,
-  ToolResultRecorder,
-  ToolTelemetry,
-} from '../../../src/worker/ToolResponse.js';
-import {WorkerActivityCoordinator} from '../../../src/worker/WorkerActivityCoordinator.js';
+import {SessionContext} from '../../../src/worker/SessionContext.js';
+import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 
-function makeMeta(overrides: Partial<ToolMeta> = {}): ToolMeta {
+const MODULE_PATH = './pipeline-test-fixtures.js';
+
+function makeMeta(
+  name: string,
+  handlerName = name,
+  overrides: Partial<ToolMeta> = {},
+): ToolMeta {
   return {
-    name: 'pipeline_test_tool',
+    name,
     description: '',
     schema: {},
     argSpecs: {},
-    modulePath: './test-fixtures/toolAdapterFixtures.js',
-    handlerName: 'defaultFunctionFixture',
+    modulePath: MODULE_PATH,
+    handlerName,
     callMode: 'defineTool',
     ...overrides,
   } as ToolMeta;
 }
 
-function buildTestPipeline(options: {
-  loadHandler: (name: string) => Promise<{
-    blockedByDialog?: boolean;
-    concurrency?: 'exclusive' | 'page' | 'none';
-    handler: (
-      req: {params: Record<string, unknown>},
-      resp: ToolResponseAccumulator,
-    ) => Promise<void>;
-  }>;
-  getDialog?: () => unknown;
-  getSelectedPage?: () => unknown;
-}) {
-  const loader = {
-    load: async (m: ToolMeta) => await options.loadHandler(m.name),
-  };
-  const router = {
-    execute: async (
-      _meta: ToolMeta,
-      loaded: {
-        handler: (
-          req: {params: Record<string, unknown>},
-          resp: ToolResponseAccumulator,
-          ctx: unknown,
-        ) => Promise<void>;
-      },
-      params: Record<string, unknown>,
-    ) => {
-      const acc = new ToolResponseAccumulator();
-      await loaded.handler({params}, acc, {});
-      return acc.toJSON();
+function createMockSession(withDialog = false): SessionContext {
+  const session = new SessionContext();
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  const page = {
+    isClosed: () => false,
+    mainFrame: () => ({}),
+    on: (event: string, fn: (...args: unknown[]) => void) => {
+      const list = listeners.get(event) ?? [];
+      list.push(fn);
+      listeners.set(event, list);
     },
-  };
-  const contextProvider = {
-    getDialog: options.getDialog ?? (() => undefined),
-    getSelectedPage: options.getSelectedPage ?? (() => ({})),
-    getPageId: () => 'page-0',
-    recordToolSuccess: () => undefined,
-    recordToolFailure: () => undefined,
-    eventBus: {emit: () => undefined},
-  };
-  const processor = new ToolResponseProcessor();
-  const telemetry = new ToolTelemetry(contextProvider as never);
+    off: () => undefined,
+    once: () => undefined,
+  } as unknown as Page;
 
-  return new ToolExecutionPipeline(
-    loader as never,
-    router as never,
-    processor,
-    telemetry,
-    undefined,
-    undefined,
-    new ToolResultRecorder(),
-    new WorkerActivityCoordinator(),
-    new PageHealthTracker(),
-    contextProvider as never,
-  );
+  session.setPages([page]);
+  session.setSelectedPage(page);
+
+  if (withDialog) {
+    for (const fn of listeners.get('dialog') ?? []) {
+      fn({type: () => 'alert', message: () => 'hi'});
+    }
+  }
+
+  return session;
 }
 
-describe('ToolExecutionPipeline concurrency, dialog blocking & tool aliases', () => {
+describe('ToolExecutor concurrency, dialog blocking & tool aliases', () => {
   it('blocks tools marked blockedByDialog=true when an open dialog exists, unless blockedByDialog=false', async () => {
     const events: string[] = [];
-    const pipeline = buildTestPipeline({
-      loadHandler: async (name: string) => ({
-        blockedByDialog: name !== 'handle_dialog',
+    const session = createMockSession(true);
+
+    const staticHandlers: Record<string, AnyToolDefinition> = {
+      [`${MODULE_PATH}:click`]: defineTool({
+        name: 'click',
+        description: '',
+        annotations: {category: ToolCategory.INPUT, readOnlyHint: false},
+        blockedByDialog: true,
         concurrency: 'page',
+        schema: {},
         handler: async (_req, resp) => {
-          events.push(name);
+          events.push('click');
           resp.setStructuredContent({ok: true});
         },
       }),
-      getDialog: () => ({type: () => 'alert', message: () => 'hi'}),
-    });
+      [`${MODULE_PATH}:handle_dialog`]: defineTool({
+        name: 'handle_dialog',
+        description: '',
+        annotations: {category: ToolCategory.INPUT, readOnlyHint: false},
+        blockedByDialog: false,
+        concurrency: 'page',
+        schema: {},
+        handler: async (_req, resp) => {
+          events.push('handle_dialog');
+          resp.setStructuredContent({ok: true});
+        },
+      }),
+    };
+
+    const executor = new ToolExecutor({session, staticHandlers});
 
     await assert.rejects(
-      pipeline.execute(makeMeta({name: 'click'}), {}),
+      executor.execute(makeMeta('click'), {}),
       (err: unknown) =>
         err instanceof ToolError && err.code === ErrorCodes.PREREQUISITE,
     );
 
-    await pipeline.execute(makeMeta({name: 'handle_dialog'}), {});
+    await executor.execute(makeMeta('handle_dialog'), {});
     assert.deepEqual(events, ['handle_dialog']);
   });
 
@@ -126,58 +118,59 @@ describe('ToolExecutionPipeline concurrency, dialog blocking & tool aliases', ()
       releasePageTask = resolve;
     });
 
-    const selectedPage = {};
-    const pipeline = buildTestPipeline({
-      loadHandler: async (name: string) => {
-        if (name === 'slow_page_tool') {
-          return {
-            concurrency: 'page',
-            blockedByDialog: false,
-            handler: async (_req, resp) => {
-              timeline.push('slow:start');
-              await pageTaskGate;
-              timeline.push('slow:end');
-              resp.setStructuredContent({ok: true});
-            },
-          };
-        }
-        if (name === 'exclusive_tool') {
-          return {
-            concurrency: 'exclusive',
-            blockedByDialog: false,
-            handler: async (_req, resp) => {
-              timeline.push('exclusive:run');
-              resp.setStructuredContent({ok: true});
-            },
-          };
-        }
-        return {
-          concurrency: 'none',
-          blockedByDialog: false,
-          handler: async (_req, resp) => {
-            timeline.push('none:run');
-            resp.setStructuredContent({ok: true});
-          },
-        };
-      },
-      getSelectedPage: () => selectedPage,
-    });
+    const session = createMockSession(false);
+    const staticHandlers: Record<string, AnyToolDefinition> = {
+      [`${MODULE_PATH}:slow_page_tool`]: defineTool({
+        name: 'slow_page_tool',
+        description: '',
+        annotations: {category: ToolCategory.DATA, readOnlyHint: true},
+        blockedByDialog: false,
+        concurrency: 'page',
+        schema: {},
+        handler: async (_req, resp) => {
+          timeline.push('slow:start');
+          await pageTaskGate;
+          timeline.push('slow:end');
+          resp.setStructuredContent({ok: true});
+        },
+      }),
+      [`${MODULE_PATH}:exclusive_tool`]: defineTool({
+        name: 'exclusive_tool',
+        description: '',
+        annotations: {category: ToolCategory.DATA, readOnlyHint: true},
+        blockedByDialog: false,
+        concurrency: 'exclusive',
+        schema: {},
+        handler: async (_req, resp) => {
+          timeline.push('exclusive:run');
+          resp.setStructuredContent({ok: true});
+        },
+      }),
+      [`${MODULE_PATH}:none_tool`]: defineTool({
+        name: 'none_tool',
+        description: '',
+        annotations: {category: ToolCategory.DATA, readOnlyHint: true},
+        blockedByDialog: false,
+        concurrency: 'none',
+        schema: {},
+        handler: async (_req, resp) => {
+          timeline.push('none:run');
+          resp.setStructuredContent({ok: true});
+        },
+      }),
+    };
 
-    const slowPromise = pipeline.execute(
-      makeMeta({name: 'slow_page_tool'}),
-      {},
-    );
+    const executor = new ToolExecutor({session, staticHandlers});
+
+    const slowPromise = executor.execute(makeMeta('slow_page_tool'), {});
     await new Promise(r => setTimeout(r, 15));
 
     // concurrency='none' must run even while slow_page_tool holds the page lock
-    await pipeline.execute(makeMeta({name: 'none_tool'}), {});
+    await executor.execute(makeMeta('none_tool'), {});
     assert.deepEqual(timeline, ['slow:start', 'none:run']);
 
     // concurrency='exclusive' waits for slow_page_tool
-    const exclPromise = pipeline.execute(
-      makeMeta({name: 'exclusive_tool'}),
-      {},
-    );
+    const exclPromise = executor.execute(makeMeta('exclusive_tool'), {});
     await new Promise(r => setTimeout(r, 15));
     assert.deepEqual(timeline, ['slow:start', 'none:run']);
 

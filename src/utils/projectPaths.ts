@@ -3,62 +3,28 @@
  * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-/**
- * Runtime path helpers that stay stable even when the host launches the
- * server with an unexpected working directory (for example Windows system32).
- */
 
 import {existsSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-function findPackageRoot(fromDir: string): string | undefined {
-  let currentDir = fromDir;
-
-  while (true) {
-    if (existsSync(path.join(currentDir, 'package.json'))) {
-      return currentDir;
-    }
-
-    const parentDir = path.dirname(currentDir);
-    if (parentDir === currentDir) {
-      return undefined;
-    }
-    currentDir = parentDir;
-  }
-}
-
 export function resolvePackageRoot(moduleUrl: string): string {
-  const packageRoot = findPackageRoot(path.dirname(fileURLToPath(moduleUrl)));
-  return packageRoot ?? process.cwd();
+  let dir = path.dirname(fileURLToPath(moduleUrl));
+  while (true) {
+    if (existsSync(path.join(dir, 'package.json'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return process.cwd();
+    dir = parent;
+  }
 }
 
-function resolveUserStateHome(): string {
-  const xdgStateHome = process.env.XDG_STATE_HOME;
-  if (xdgStateHome && xdgStateHome.trim().length > 0) {
-    return xdgStateHome;
-  }
-  return path.join(os.homedir(), '.local', 'state');
-}
-
-export function resolveArtifactsTasksDirForPackageRoot(
-  packageRoot: string,
-): string {
-  const explicitDir = process.env.BROWSER_ARTIFACTS_DIR;
-  if (explicitDir && explicitDir.trim().length > 0) {
-    return path.resolve(explicitDir);
-  }
-
-  if (existsSync(path.join(packageRoot, '.git'))) {
-    return path.join(packageRoot, 'artifacts', 'tasks');
-  }
-
-  return path.join(resolveUserStateHome(), 'Browser-CLI', 'artifacts', 'tasks');
-}
-
-export function resolveDefaultArtifactsTasksDir(moduleUrl: string): string {
-  return resolveArtifactsTasksDirForPackageRoot(resolvePackageRoot(moduleUrl));
+export function resolveArtifactsTasksDirForPackageRoot(packageRoot: string): string {
+  const explicitDir = process.env.BROWSER_ARTIFACTS_DIR?.trim();
+  if (explicitDir) return path.resolve(explicitDir);
+  if (existsSync(path.join(packageRoot, '.git'))) return path.join(packageRoot, 'artifacts', 'tasks');
+  const stateHome = process.env.XDG_STATE_HOME?.trim() || path.join(os.homedir(), '.local', 'state');
+  return path.join(stateHome, 'Browser-CLI', 'artifacts', 'tasks');
 }
 
 export function resolveDefaultDebuggerSessionsDir(moduleUrl: string): string {

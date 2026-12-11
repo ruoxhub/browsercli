@@ -15,7 +15,7 @@ import {chromium, type Browser, type Page} from 'patchright';
 
 import {ToolPrerequisiteChecker} from '../../src/tools/prerequisites/ToolPrerequisiteChecker.js';
 import {ErrorCodes, ToolError} from '../../src/utils/errors.js';
-import {DebuggerContextProvider} from '../../src/worker/context/DebuggerContextProvider.js';
+import {SessionContext} from '../../src/worker/SessionContext.js';
 
 const runBrowserTests = process.env.RUN_BROWSER_TESTS === 'true';
 const fixtureRoot = path.resolve('tests/fixtures/browsercli-reliability');
@@ -168,8 +168,8 @@ describe(
         ).targetForBreakpoint?.(5);
       });
 
-      const provider = new DebuggerContextProvider();
-      const manager = await provider.ensureForPage(page);
+      const session = new SessionContext();
+      const manager = await session.getOrCreateBrowserPage(page).ensureDebugger();
 
       // Pause the debugger without enabling any page-eval path.
       await manager.pause();
@@ -207,8 +207,8 @@ describe(
       }
       await page.goto(fixtureUrl);
 
-      const provider = new DebuggerContextProvider();
-      const manager = await provider.ensureForPage(page);
+      const session = new SessionContext();
+      const manager = await session.getOrCreateBrowserPage(page).ensureDebugger();
       await manager.pause();
       await waitFor(() => manager.isPaused());
       await manager.resume();

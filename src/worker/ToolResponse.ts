@@ -40,7 +40,7 @@ import {validateOutputPath} from '../utils/fsSafe.js';
 import {logger} from '../utils/logger.js';
 import {safeStringify} from '../utils/safeJson.js';
 import {TokenBudgetManager} from '../utils/TokenBudgetManager.js';
-import type {PaginationOptions} from '../utils/types.js';
+import type {PaginationOptions} from '../types/index.js';
 
 import type {BrowserPage} from './BrowserPage.js';
 import type {SessionContext} from './SessionContext.js';
@@ -425,24 +425,6 @@ export class ToolResponseAccumulator implements Response {
   }
 }
 
-/**
- * @deprecated 所有工具 handler 已统一使用 setStructuredContent，不再产出 ```json 围栏。
- * 仅为外部消费者保留向后兼容，内部管线不再调用。
- */
-function parseFencedJson(text: string): unknown {
-  const match = text.match(/^```json\s*\n([\s\S]*?)\n```$/);
-  if (!match) return undefined;
-
-  try {
-    return JSON.parse(match[1]);
-  } catch {
-    return undefined;
-  }
-}
-
-// Keep the symbol referenced so tree-shaking doesn't drop it for external consumers.
-export const _legacyParseFencedJson = parseFencedJson;
-
 export interface ToolResponseProcessorConfig extends ArtifactStorageConfig {
   autoOffload?: boolean;
 }
@@ -568,8 +550,19 @@ export class ToolResultRecorder {
   }
 }
 
+export interface ToolCallBudgetRecorder {
+  recordToolCall(
+    toolName: string,
+    request: Record<string, unknown>,
+    response: unknown,
+  ): void;
+}
+
 export class ToolTelemetry {
-  constructor(private readonly contextProvider: SessionContext) {}
+  constructor(
+    private readonly contextProvider: SessionContext,
+    private readonly budgetManager?: ToolCallBudgetRecorder,
+  ) {}
 
   success(
     toolName: string,
@@ -578,7 +571,7 @@ export class ToolTelemetry {
     durationMs: number,
     traceId: string,
   ): void {
-    TokenBudgetManager.getInstance().recordToolCall(
+    (this.budgetManager ?? TokenBudgetManager.getInstance()).recordToolCall(
       toolName,
       request,
       response,

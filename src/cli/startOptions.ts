@@ -13,7 +13,7 @@ import type {Options} from 'yargs';
 
 import {parseEnvBoolean} from '../config/browserInvariants.js';
 import {CHANNELS} from '../config/constants.js';
-import {getCliOptions, toKebabCase} from '../config/server-options.js';
+import {getCliOptions, toKebabCase} from '../config/options.js';
 
 import type {CliConfig} from './sessionPaths.js';
 import type {BrowserConnectOptions} from './types.js';

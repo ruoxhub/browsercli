@@ -11,29 +11,12 @@ import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import type {MessagesResult} from './shared/types.js';
 import {type Context, definePageTool} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
 
-/**
- * Dialog 处理函数统一返回结构（兼容旧字段 logFormat）。
- */
-export interface DialogResult<T = unknown> extends MessagesResult<T> {
-  /** 使用的日志格式 */
-  logFormat?: string;
-}
-
 /** Dialog 处理动作 */
 export type DialogAction = 'accept' | 'dismiss';
-
-/** Dialog 处理参数 */
-export interface HandleDialogParams {
-  /** 接受或关闭弹窗 */
-  action: DialogAction;
-  /** prompt 弹窗输入的文本（仅 action=accept 时有效） */
-  promptText?: string;
-}
 
 export type {Page};
 

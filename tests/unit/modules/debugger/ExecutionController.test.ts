@@ -163,4 +163,93 @@ describe('ExecutionController', () => {
     const state = ctrl as unknown as {pausedResolvers: unknown[]};
     assert.strictEqual(state.pausedResolvers.length, 0);
   });
+
+  it('stepOver / stepInto / stepOut clear stale pre-step pausedState so waitForPaused awaits post-step pause (S4)', async () => {
+    for (const action of ['stepOver', 'stepInto', 'stepOut'] as const) {
+      let pausedDuringSend = true;
+      let ctrl!: ExecutionController;
+      const session = makeSession(() => {
+        pausedDuringSend = ctrl.isPaused();
+        return {};
+      });
+      ctrl = new ExecutionController(() => session as any);
+
+      ctrl.setPausedState({
+        callFrames: [
+          {
+            callFrameId: 'cf-pre',
+            functionName: 'fn',
+            location: {scriptId: 's1', lineNumber: 10, columnNumber: 0},
+            url: 'https://x.com',
+            scopeChain: [],
+            this: {},
+          },
+        ],
+        reason: 'breakpoint',
+      });
+
+      await ctrl[action]();
+      assert.strictEqual(pausedDuringSend, false, `${action} must clear pausedState before CDP send`);
+      assert.strictEqual(ctrl.isPaused(), false, `${action} must not retain stale pre-step pausedState`);
+    }
+  });
+
+  it('stepOver preserves a post-step Debugger.paused delivered during send() and restores on failure', async () => {
+    let ctrl!: ExecutionController;
+    const session = makeSession(() => {
+      ctrl.setPausedState({
+        callFrames: [
+          {
+            callFrameId: 'cf-post',
+            functionName: 'fn',
+            location: {scriptId: 's1', lineNumber: 11, columnNumber: 0},
+            url: 'https://x.com',
+            scopeChain: [],
+            this: {},
+          },
+        ],
+        reason: 'step',
+      });
+      return {};
+    });
+    ctrl = new ExecutionController(() => session as any);
+    ctrl.setPausedState({
+      callFrames: [
+        {
+          callFrameId: 'cf-pre',
+          functionName: 'fn',
+          location: {scriptId: 's1', lineNumber: 10, columnNumber: 0},
+          url: 'https://x.com',
+          scopeChain: [],
+          this: {},
+        },
+      ],
+      reason: 'breakpoint',
+    });
+
+    await ctrl.stepOver();
+    assert.strictEqual(ctrl.isPaused(), true);
+    assert.strictEqual(ctrl.getPausedState()?.callFrames[0]?.location.lineNumber, 11);
+
+    const failingSession = makeSession(() => {
+      throw new Error('CDP step failed');
+    });
+    const failingCtrl = new ExecutionController(() => failingSession as any);
+    failingCtrl.setPausedState({
+      callFrames: [
+        {
+          callFrameId: 'cf-err',
+          functionName: 'fn',
+          location: {scriptId: 's1', lineNumber: 20, columnNumber: 0},
+          url: 'https://x.com',
+          scopeChain: [],
+          this: {},
+        },
+      ],
+      reason: 'breakpoint',
+    });
+    await assert.rejects(() => failingCtrl.stepOver(), /CDP step failed/);
+    assert.strictEqual(failingCtrl.isPaused(), true);
+    assert.strictEqual(failingCtrl.getPausedState()?.callFrames[0]?.location.lineNumber, 20);
+  });
 });

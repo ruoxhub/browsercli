@@ -10,7 +10,6 @@ import vm from 'node:vm';
 
 import type {Frame} from 'patchright';
 
-import {setRuntime} from '../../../../src/runtime.js';
 import {injectHook} from '../../../../src/tools/hook.js';
 import {removeHook} from '../../../../src/tools/hook.js';
 import {HOOK_STORE_KEY} from '../../../../src/tools/hook.js';
@@ -81,6 +80,7 @@ function contextHarness(frame: Frame) {
     getSelectedFrame: () => frame,
     getBrowserContext: () => null,
     getPersistentHookRegistry: () => ({register: async () => undefined}),
+    getHookManager: () => ({remove: () => false}),
   } as unknown as Context;
 }
 
@@ -127,46 +127,36 @@ describe('remove_hook 的浏览器端清理', () => {
   it('deletes the hook entry from the page main world store', async () => {
     const {frame, mainRealm} = createTwoWorldFrame();
     vm.runInContext(`window.${HOOK_STORE_KEY} = {h1: [1]};`, mainRealm);
-    setRuntime({hookManager: {remove: () => false}} as never);
 
-    try {
-      const output = responseHarness();
-      await removeHook.handler(
-        {params: {hookId: 'h1'}},
-        output.response,
-        contextHarness(frame) as never,
-      );
+    const output = responseHarness();
+    await removeHook.handler(
+      {params: {hookId: 'h1'}},
+      output.response,
+      contextHarness(frame) as never,
+    );
 
-      assert.equal(
-        vm.runInContext(`window.${HOOK_STORE_KEY}.h1`, mainRealm),
-        undefined,
-      );
-      assert.equal(output.content.success, true);
-      assert.equal(output.content.tooltype, 'remove_hook');
-      assert.equal(output.content.hookId, 'h1');
-    } finally {
-      setRuntime(undefined);
-    }
+    assert.equal(
+      vm.runInContext(`window.${HOOK_STORE_KEY}.h1`, mainRealm),
+      undefined,
+    );
+    assert.equal(output.content.success, true);
+    assert.equal(output.content.tooltype, 'remove_hook');
+    assert.equal(output.content.hookId, 'h1');
   });
 
   it('does not claim cleanup when the page had no such entry', async () => {
     const {frame, mainRealm} = createTwoWorldFrame();
     vm.runInContext(`window.${HOOK_STORE_KEY} = {};`, mainRealm);
-    setRuntime({hookManager: {remove: () => false}} as never);
 
-    try {
-      await assert.rejects(
-        () =>
-          removeHook.handler(
-            {params: {hookId: 'ghost'}},
-            responseHarness().response,
-            contextHarness(frame) as never,
-          ),
-        (error: unknown) =>
-          error instanceof ToolError && error.code === 'NOT_FOUND',
-      );
-    } finally {
-      setRuntime(undefined);
-    }
+    await assert.rejects(
+      () =>
+        removeHook.handler(
+          {params: {hookId: 'ghost'}},
+          responseHarness().response,
+          contextHarness(frame) as never,
+        ),
+      (error: unknown) =>
+        error instanceof ToolError && error.code === 'NOT_FOUND',
+    );
   });
 });

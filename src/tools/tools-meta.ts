@@ -25,7 +25,6 @@ import type {
   ToolRuntimeRequirements,
 } from '../tools/ToolDefinition.js';
 
-import {ToolSearchEngine} from './tool-search-engine.js';
 import {
   extractArgSpecsFromSchema,
   extractSchemaTypeMap,
@@ -314,27 +313,6 @@ export function getToolMeta(name: string): ToolMeta | undefined {
  */
 export async function ensureToolsMeta(): Promise<void> {
   await getToolsMeta();
-}
-
-/**
- * 获取所有工具名称
- */
-export function getAllToolNames(): string[] {
-  const cached = getCachedToolsMeta();
-  if (cached.length > 0) {
-    return cached.map(t => t.name);
-  }
-  // 回退：从注册表推导名称（需要 name，但还没加载）
-  // 此处返回空数组，应先调用 ensureToolsMeta()
-  return [];
-}
-
-/**
- * 搜索工具
- */
-export async function searchTools(query: string): Promise<ToolMeta[]> {
-  const meta = await getToolsMeta();
-  return new ToolSearchEngine(meta).search(query);
 }
 
 /**

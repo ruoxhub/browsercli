@@ -8,7 +8,6 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import {CodeCache} from '../../../src/modules/collector/CodeCache.js';
-import {CodeCompressor} from '../../../src/modules/collector/CodeCompressor.js';
 
 interface MutableCodeCache {
   MAX_MEMORY_CACHE_SIZE: number;
@@ -54,16 +53,6 @@ describe('Code cache and compressor', () => {
     assert.strictEqual(got?.files.length, 1);
 
     await cache.clear();
-  });
-
-  it('compresses and decompresses code', async () => {
-    const compressor = new CodeCompressor();
-    const source = 'function x(){return "hello".repeat(100);}';
-    const compressed = await compressor.compress(source);
-    const restored = await compressor.decompress(compressed.compressed);
-
-    assert.strictEqual(restored, source);
-    assert.ok(Number.isFinite(compressed.compressionRatio));
   });
 
   it('covers memory eviction, expiration, stats and warmup/cleanup branches', async () => {

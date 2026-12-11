@@ -5,12 +5,16 @@
  */
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
+import {promisify} from 'node:util';
+import {gunzip, gzip} from 'node:zlib';
 
 import fc from 'fast-check';
 
 import {CodeCache} from '../../src/modules/collector/CodeCache.js';
-import {CodeCompressor} from '../../src/modules/collector/CodeCompressor.js';
 import {SmartCodeCollector} from '../../src/modules/collector/SmartCodeCollector.js';
+
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 
 describe('Property 5/8/29/30/31: Cache and performance', () => {
   it('Property 5: summary mode compression', async () => {
@@ -47,9 +51,8 @@ describe('Property 5/8/29/30/31: Cache and performance', () => {
   it('Property 29: code compression', async () => {
     await fc.assert(
       fc.asyncProperty(fc.string({minLength: 1, maxLength: 5000}), async s => {
-        const compressor = new CodeCompressor();
-        const c = await compressor.compress(s);
-        const d = await compressor.decompress(c.compressed);
+        const c = await gzipAsync(Buffer.from(s, 'utf-8'));
+        const d = (await gunzipAsync(c)).toString('utf-8');
         assert.strictEqual(d, s);
       }),
       {numRuns: 30},

@@ -6,7 +6,6 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {getRuntime} from '../../../src/runtime.js';
 import {
   evaluateScript as evaluateScriptTool,
   evaluateScriptFn,
@@ -14,8 +13,6 @@ import {
 import {ToolError} from '../../../src/utils/errors.js';
 
 async function evaluateScript(runtime: any, params: any): Promise<any> {
-  const originalProvider = getRuntime().contextProvider;
-  getRuntime().contextProvider = runtime;
   let result: any = null;
   const response = {
     appendResponseLine: (line: string) => {
@@ -31,11 +28,7 @@ async function evaluateScript(runtime: any, params: any): Promise<any> {
       result = content;
     },
   } as any;
-  try {
-    await evaluateScriptTool.handler({params} as any, response, runtime);
-  } finally {
-    getRuntime().contextProvider = originalProvider;
-  }
+  await evaluateScriptTool.handler({params} as any, response, runtime);
   return result;
 }
 

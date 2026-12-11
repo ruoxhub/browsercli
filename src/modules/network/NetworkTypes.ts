@@ -206,6 +206,8 @@ export interface GetNetworkRequestParams {
   requestFilePath?: string;
   /** 将响应体保存到指定文件路径（对齐 chrome-devtools-mcp，等价于 saveTo） */
   responseFilePath?: string;
+  /** 是否保留敏感请求/响应头原文（cookie / set-cookie / authorization / proxy-authorization），默认脱敏 */
+  includeSecrets?: boolean;
 }
 
 /** clearNetworkRequests 参数 */

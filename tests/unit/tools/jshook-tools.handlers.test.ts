@@ -6,7 +6,6 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {getRuntime} from '../../../src/runtime.js';
 import {collectCode, collectionDiff} from '../../../src/tools/collector.js';
 import {
   findClickableElements,
@@ -59,42 +58,17 @@ interface RuntimeHarness {
     getTopPriorityFiles: RuntimeMethod;
     getActivePage: RuntimeMethod;
     getStatus: RuntimeMethod;
-  };
-  domInspector: {
-    querySelector: RuntimeMethod;
-    querySelectorAll: RuntimeMethod;
-    getStructure: RuntimeMethod;
-    findClickable: RuntimeMethod;
+    setPageResolver: RuntimeMethod;
   };
   hookManager: {
     create: RuntimeMethod;
     getHook: RuntimeMethod;
     getAllHooks: RuntimeMethod;
+    getAllKnownHookIds: RuntimeMethod;
     getRecords: RuntimeMethod;
     exportData: RuntimeMethod;
     getStats: RuntimeMethod;
     remove: RuntimeMethod;
-  };
-  pageController: {
-    injectScript: RuntimeMethod;
-    navigate: RuntimeMethod;
-    click: RuntimeMethod;
-    type: RuntimeMethod;
-    waitForSelector: RuntimeMethod;
-    screenshot: RuntimeMethod;
-    getPerformanceMetrics: RuntimeMethod;
-    getPage: RuntimeMethod;
-    getCookies: RuntimeMethod;
-    getLocalStorage: RuntimeMethod;
-    getSessionStorage: RuntimeMethod;
-    clearCookies: RuntimeMethod;
-    clearLocalStorage: RuntimeMethod;
-    clearSessionStorage: RuntimeMethod;
-    setCookies: RuntimeMethod;
-    setLocalStorage: RuntimeMethod;
-    setSessionStorage: RuntimeMethod;
-    replayActions: RuntimeMethod;
-    evaluate: RuntimeMethod;
   };
   browserManager: {
     getBrowser: RuntimeMethod;
@@ -196,21 +170,48 @@ const mockFrame = {
 // 需要模拟"无选中页面"的用例可把它临时置空。
 let selectedPageOverride: unknown = defaultMockPage;
 
-const defaultTestContext = {
+const createMockRuntime = (): RuntimeHarness => ({
+  collector: {
+    collect: async () => undefined,
+    getFilesByPattern: () => undefined,
+    getCollectedFilesSummary: () => [],
+    getTopPriorityFiles: () => ({files: [], totalSize: 0, totalFiles: 0}),
+    getActivePage: async () => defaultMockPage,
+    getStatus: async () => ({running: false, pagesCount: 0}),
+    setPageResolver: () => undefined,
+  },
+  hookManager: {
+    create: () => undefined,
+    getHook: () => undefined,
+    getAllHooks: () => [],
+    getAllKnownHookIds: () => ['h1', 'xhr-hook-2', 'websocket-hook-3'],
+    getRecords: () => [],
+    exportData: () => ({}),
+    getStats: () => ({}),
+    remove: () => false,
+  },
+  browserManager: {
+    getBrowser: () => ({isConnected: () => true}),
+  },
+});
+
+const createTestContext = (runtime: RuntimeHarness) => ({
   getSelectedFrame: () => mockFrame,
   getSelectedPage: () => selectedPageOverride,
+  syncPageContext: () => undefined,
+  getBrowserManager: () => runtime.browserManager,
   // collect_code 通过 context.getCodeCollector() 取收集器（与 SessionContext 一致）
-  getCodeCollector: () => (getRuntime() as unknown as RuntimeHarness).collector,
+  getCodeCollector: () => runtime.collector,
   // hook 工具通过 context.getHookManager() 取管理器（与 SessionContext 一致）
-  getHookManager: () => (getRuntime() as unknown as RuntimeHarness).hookManager,
-};
+  getHookManager: () => runtime.hookManager,
+});
 
 const invokeTool = async (
   tool: ToolDefinitionHarness,
   params: Record<string, unknown>,
   response: ToolResponseHarness,
   runtime: RuntimeHarness,
-  context: object = defaultTestContext,
+  context: object = createTestContext(runtime),
 ): Promise<void> => {
   await tool.handler({params}, response, context, runtime);
 };
@@ -238,47 +239,7 @@ function makeResponse(): ToolResponseHarness {
 
 describe('jshook tools handlers', () => {
   it('covers collector/dom/hook/page handlers', async () => {
-    const runtime = getRuntime() as unknown as RuntimeHarness;
-
-    const originals = {
-      collect: runtime.collector.collect,
-      getFilesByPattern: runtime.collector.getFilesByPattern,
-      getCollectedFilesSummary: runtime.collector.getCollectedFilesSummary,
-      getTopPriorityFiles: runtime.collector.getTopPriorityFiles,
-      querySelector: runtime.domInspector.querySelector,
-      querySelectorAll: runtime.domInspector.querySelectorAll,
-      getStructure: runtime.domInspector.getStructure,
-      findClickable: runtime.domInspector.findClickable,
-      createHook: runtime.hookManager.create,
-      getHook: runtime.hookManager.getHook,
-      getAllHooks: runtime.hookManager.getAllHooks,
-      getRecords: runtime.hookManager.getRecords,
-      exportData: runtime.hookManager.exportData,
-      getStats: runtime.hookManager.getStats,
-      removeHook: runtime.hookManager.remove,
-      injectScript: runtime.pageController.injectScript,
-      navigate: runtime.pageController.navigate,
-      click: runtime.pageController.click,
-      type: runtime.pageController.type,
-      waitForSelector: runtime.pageController.waitForSelector,
-      screenshot: runtime.pageController.screenshot,
-      metrics: runtime.pageController.getPerformanceMetrics,
-      getPage: runtime.pageController.getPage,
-      getCookies: runtime.pageController.getCookies,
-      getLocalStorage: runtime.pageController.getLocalStorage,
-      getSessionStorage: runtime.pageController.getSessionStorage,
-      clearCookies: runtime.pageController.clearCookies,
-      clearLocalStorage: runtime.pageController.clearLocalStorage,
-      clearSessionStorage: runtime.pageController.clearSessionStorage,
-      setCookies: runtime.pageController.setCookies,
-      setLocalStorage: runtime.pageController.setLocalStorage,
-      setSessionStorage: runtime.pageController.setSessionStorage,
-      replayActions: runtime.pageController.replayActions,
-      evaluate: runtime.pageController.evaluate,
-      getActivePage: runtime.collector.getActivePage,
-      getStatus: runtime.collector.getStatus,
-      getBrowser: runtime.browserManager.getBrowser,
-    };
+    const runtime = createMockRuntime();
 
     runtime.collector.collect = async () => ({
       files: [
@@ -317,18 +278,6 @@ describe('jshook tools handlers', () => {
       pagesCount: 1,
       version: 'Chrome/145',
     });
-
-    runtime.domInspector.querySelector = async () => ({
-      found: true,
-      nodeName: 'DIV',
-    });
-    runtime.domInspector.querySelectorAll = async () => [
-      {found: true, nodeName: 'SPAN'},
-    ];
-    runtime.domInspector.getStructure = async () => ({tag: 'BODY'});
-    runtime.domInspector.findClickable = async () => [
-      {selector: '#x', text: 'x', type: 'button', visible: true},
-    ];
 
     let hookCounter = 0;
     const baseTs = Date.now();
@@ -436,36 +385,6 @@ describe('jshook tools handlers', () => {
     });
     runtime.hookManager.remove = ((id: string) => id === 'h1') as RuntimeMethod;
 
-    runtime.pageController.injectScript = async () => undefined;
-    runtime.pageController.navigate = async () => ({
-      ok: true,
-      url: 'https://a.com',
-    });
-    runtime.pageController.click = async () => undefined;
-    runtime.pageController.type = async () => undefined;
-    runtime.pageController.waitForSelector = async () => ({found: true});
-    runtime.pageController.screenshot = async () => Buffer.from('shot');
-    runtime.pageController.getPerformanceMetrics = async () => ({fcp: 100});
-    runtime.pageController.getCookies = async () => [{name: 'sid', value: '1'}];
-    runtime.pageController.getLocalStorage = async () => ({token: 'abc'});
-    runtime.pageController.getSessionStorage = async () => ({nonce: 'n'});
-    runtime.pageController.clearCookies = async () => undefined;
-    runtime.pageController.clearLocalStorage = async () => undefined;
-    runtime.pageController.clearSessionStorage = async () => undefined;
-    runtime.pageController.setCookies = async () => undefined;
-    runtime.pageController.setLocalStorage = async () => undefined;
-    runtime.pageController.setSessionStorage = async () => undefined;
-    runtime.pageController.replayActions = (async (
-      actions: Array<{action: string}>,
-    ) =>
-      actions.map((action, index) => ({
-        index,
-        action: action.action,
-        success: true,
-        message: 'ok',
-      }))) as RuntimeMethod;
-    runtime.pageController.evaluate = async () => 2;
-
     const activePage = {
       setUserAgent: async () => undefined,
       url: () => 'https://example.com/dashboard',
@@ -477,17 +396,15 @@ describe('jshook tools handlers', () => {
       off: () => undefined,
       removeListener: () => undefined,
     };
-    runtime.pageController.getPage = async () => activePage;
     runtime.collector.getActivePage = async () => activePage;
 
-    try {
-      const res = makeResponse();
+    const res = makeResponse();
 
-      runtime.collector.getTopPriorityFiles = () => ({
-        files: [{url: 'top.js', content: 'x', size: 1, type: 'external'}],
-        totalSize: 1,
-        totalFiles: 1,
-      });
+    runtime.collector.getTopPriorityFiles = () => ({
+      files: [{url: 'top.js', content: 'x', size: 1, type: 'external'}],
+      totalSize: 1,
+      totalFiles: 1,
+    });
 
       runtime.collector.collect = async () => ({files: [{url: 'a.js'}]});
       await invokeTool(
@@ -653,8 +570,6 @@ describe('jshook tools handlers', () => {
         runtime,
       );
       runtime.browserManager.getBrowser = () => ({isConnected: () => false});
-      runtime.pageController.getPage = async () => activePage;
-      runtime.pageController.evaluate = async () => 2;
       runtime.collector.getStatus = async () => ({
         running: true,
         pagesCount: 1,
@@ -680,9 +595,6 @@ describe('jshook tools handlers', () => {
         running: false,
         pagesCount: 0,
       });
-      runtime.pageController.getPage = async () => {
-        throw new Error('no page');
-      };
       selectedPageOverride = undefined;
       await invokeTool(
         checkBrowserHealth as unknown as ToolDefinitionHarness,
@@ -691,7 +603,6 @@ describe('jshook tools handlers', () => {
         runtime,
       );
       selectedPageOverride = defaultMockPage;
-      runtime.pageController.getPage = async () => activePage;
 
       await assert.rejects(
         () =>
@@ -715,46 +626,5 @@ describe('jshook tools handlers', () => {
       assert.ok(res.lines.some(line => line.includes('"unique"')));
       assert.ok(res.lines.some(line => line.includes('"bodySnippet"')));
       assert.ok(res.lines.some(line => line.includes('"unique"')));
-    } finally {
-      runtime.collector.collect = originals.collect;
-      runtime.collector.getFilesByPattern = originals.getFilesByPattern;
-      runtime.collector.getCollectedFilesSummary =
-        originals.getCollectedFilesSummary;
-      runtime.collector.getTopPriorityFiles = originals.getTopPriorityFiles;
-      runtime.domInspector.querySelector = originals.querySelector;
-      runtime.domInspector.querySelectorAll = originals.querySelectorAll;
-      runtime.domInspector.getStructure = originals.getStructure;
-      runtime.domInspector.findClickable = originals.findClickable;
-      runtime.hookManager.create = originals.createHook;
-      runtime.hookManager.getHook = originals.getHook;
-      runtime.hookManager.getAllHooks = originals.getAllHooks;
-      runtime.hookManager.getRecords = originals.getRecords;
-      runtime.hookManager.exportData = originals.exportData;
-      runtime.hookManager.getStats = originals.getStats;
-      runtime.hookManager.remove = originals.removeHook;
-      runtime.pageController.injectScript = originals.injectScript;
-      runtime.pageController.navigate = originals.navigate;
-      runtime.pageController.click = originals.click;
-      runtime.pageController.type = originals.type;
-      runtime.pageController.waitForSelector = originals.waitForSelector;
-      runtime.pageController.screenshot = originals.screenshot;
-      runtime.pageController.getPerformanceMetrics = originals.metrics;
-      runtime.pageController.getPage = originals.getPage;
-      runtime.pageController.getCookies = originals.getCookies;
-      runtime.pageController.getLocalStorage = originals.getLocalStorage;
-      runtime.pageController.getSessionStorage = originals.getSessionStorage;
-      runtime.pageController.clearCookies = originals.clearCookies;
-      runtime.pageController.clearLocalStorage = originals.clearLocalStorage;
-      runtime.pageController.clearSessionStorage =
-        originals.clearSessionStorage;
-      runtime.pageController.setCookies = originals.setCookies;
-      runtime.pageController.setLocalStorage = originals.setLocalStorage;
-      runtime.pageController.setSessionStorage = originals.setSessionStorage;
-      runtime.pageController.replayActions = originals.replayActions;
-      runtime.pageController.evaluate = originals.evaluate;
-      runtime.collector.getActivePage = originals.getActivePage;
-      runtime.collector.getStatus = originals.getStatus;
-      runtime.browserManager.getBrowser = originals.getBrowser;
-    }
   });
 });

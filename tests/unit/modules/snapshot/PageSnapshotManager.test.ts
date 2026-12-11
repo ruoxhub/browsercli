@@ -10,8 +10,8 @@ import {describe, it} from 'node:test';
 import {
   PageSnapshotManager,
   globalPageSnapshotManager,
+  type AXNode,
 } from '../../../../src/modules/snapshot/PageSnapshotManager.js';
-import type {AXNode} from '../../../../src/modules/snapshot/types.js';
 
 function createMockPage(axTree: AXNode | null) {
   const locatorsCalled: Array<{type: string; args: unknown[]}> = [];

@@ -5,90 +5,25 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/**
- * 安全的 JSON 操作工具
- *
- * 功能：
- * - 处理循环引用
- * - 处理 BigInt
- * - 处理特殊对象（Error、RegExp、Date等）
- * - 提供友好的错误处理
- */
-
-/**
- * 安全的 JSON.stringify
- *
- * @param data 要序列化的数据
- * @param space 缩进空格数（可选）
- * @param maxDepth 最大深度（默认10，防止深层嵌套）
- * @returns JSON 字符串，失败时返回错误描述
- */
-export function safeStringify(
-  data: any,
-  space?: number,
-  maxDepth = 10,
-): string {
+export function safeStringify(data: any, space?: number, maxDepth = 10): string {
   const seen = new WeakSet();
   let depth = 0;
 
   const replacer = (_key: string, value: any): any => {
-    if (value === undefined) {
-      return '[undefined]';
-    }
-
-    if (typeof value === 'bigint') {
-      return `[BigInt: ${value.toString()}]`;
-    }
-
-    if (typeof value === 'function') {
-      return `[Function: ${value.name || 'anonymous'}]`;
-    }
-
-    if (typeof value === 'symbol') {
-      return `[Symbol: ${value.toString()}]`;
-    }
-
-    if (value instanceof Error) {
-      return {
-        __type: 'Error',
-        name: value.name,
-        message: value.message,
-        stack: value.stack,
-      };
-    }
-
-    if (value instanceof RegExp) {
-      return {
-        __type: 'RegExp',
-        source: value.source,
-        flags: value.flags,
-      };
-    }
-
-    if (value instanceof Date) {
-      return {
-        __type: 'Date',
-        value: value.toISOString(),
-      };
-    }
-
+    if (value === undefined) return '[undefined]';
+    if (typeof value === 'bigint') return `[BigInt: ${value.toString()}]`;
+    if (typeof value === 'function') return `[Function: ${value.name || 'anonymous'}]`;
+    if (typeof value === 'symbol') return `[Symbol: ${value.toString()}]`;
+    if (value instanceof Error) return {__type: 'Error', name: value.name, message: value.message, stack: value.stack};
+    if (value instanceof RegExp) return {__type: 'RegExp', source: value.source, flags: value.flags};
+    if (value instanceof Date) return {__type: 'Date', value: value.toISOString()};
     if (value !== null && typeof value === 'object') {
       depth++;
-      if (depth > maxDepth) {
-        depth--;
-        return '[Max depth exceeded]';
-      }
-
-      if (seen.has(value)) {
-        return '[Circular Reference]';
-      }
+      if (depth > maxDepth) { depth--; return '[Max depth exceeded]'; }
+      if (seen.has(value)) return '[Circular Reference]';
       seen.add(value);
-
-      const result = value;
       depth--;
-      return result;
     }
-
     return value;
   };
 
@@ -99,17 +34,9 @@ export function safeStringify(
   }
 }
 
-/**
- * 安全的 JSON.parse
- *
- * @param text JSON 字符串
- * @returns 解析后的对象，失败时返回 null
- */
 export function safeParse(text: string): any {
   try {
-    return JSON.parse(
-      typeof text === 'string' ? text.replace(/^\uFEFF/, '') : text,
-    );
+    return JSON.parse(typeof text === 'string' ? text.replace(/^\uFEFF/, '') : text);
   } catch {
     return null;
   }

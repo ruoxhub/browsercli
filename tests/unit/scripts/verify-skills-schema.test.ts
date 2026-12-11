@@ -348,4 +348,39 @@ browsercli create_hook --type fetch \\
       assert.strictEqual(errors[0]!.type, 'invalid_enum');
     });
   });
+
+  describe('positional arguments (src/cli/cliCommands.ts slot mapping)', () => {
+    it('collects non-flag tokens as positionals', () => {
+      const md = 'browsercli create_hook fetch --hookId enc';
+      const calls = extractCallsFromMarkdown('test.md', md);
+      assert.strictEqual(calls.length, 1);
+      assert.deepStrictEqual(calls[0]!.positionals, ['fetch']);
+    });
+
+    it('satisfies a required parameter via positional', () => {
+      const md = 'browsercli create_hook fetch';
+      const errors = validateMarkdownContent('test.md', md, toolDefs);
+      assert.strictEqual(errors.length, 0);
+    });
+
+    it('still reports missing required parameter when no positional is given', () => {
+      const md = 'browsercli create_hook --hookId enc';
+      const errors = validateMarkdownContent('test.md', md, toolDefs);
+      assert.strictEqual(errors.length, 1);
+      assert.strictEqual(errors[0]!.type, 'missing_required_param');
+    });
+
+    it('keeps flag validation intact when positionals are present', () => {
+      const md = 'browsercli create_hook fetch --bogus 1';
+      const errors = validateMarkdownContent('test.md', md, toolDefs);
+      assert.strictEqual(errors.length, 1);
+      assert.strictEqual(errors[0]!.type, 'unknown_param');
+    });
+
+    it('ignores surplus positionals beyond the declared slots', () => {
+      const md = 'browsercli create_hook fetch surplus';
+      const errors = validateMarkdownContent('test.md', md, toolDefs);
+      assert.strictEqual(errors.length, 0);
+    });
+  });
 });

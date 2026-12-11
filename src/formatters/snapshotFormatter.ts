@@ -10,7 +10,7 @@
  * 供 DeclarativeResponse.materialize() 与快照工具共用。
  */
 
-import type {TextSnapshotResult} from '../modules/snapshot/types.js';
+import type {TextSnapshotResult} from '../modules/snapshot/PageSnapshotManager.js';
 
 export interface FormattedSnapshotInline {
   snapshotId: string;
@@ -24,13 +24,10 @@ export interface FormattedSnapshotFile {
   filePath: string;
 }
 
-export type FormattedSnapshotPayload =
-  | FormattedSnapshotInline
-  | FormattedSnapshotFile;
-
-export function formatSnapshotInline(
-  snapshot: TextSnapshotResult,
-): {payload: FormattedSnapshotInline; line: string} {
+export function formatSnapshotInline(snapshot: TextSnapshotResult): {
+  payload: FormattedSnapshotInline;
+  line: string;
+} {
   return {
     payload: {
       snapshotId: snapshot.snapshotId,

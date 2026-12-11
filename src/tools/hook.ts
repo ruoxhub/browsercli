@@ -24,7 +24,6 @@ import {ToolCategory} from './categories.js';
 import {evaluateInPageRuntime} from './debugger.js';
 import type {DomainManifest} from './manifest.js';
 import {getErrorMessage} from './shared/pageResponse.js';
-import type {MessagesResult} from './shared/types.js';
 import {
   type Context,
   defineBrowserTool,
@@ -33,34 +32,8 @@ import {
 
 // ─── types.ts ────────────────────────────────────────────
 
-// ─── Hook 安装函数返回类型 ─────────────────────────────
-
-/**
- * Hook 函数统一返回结构（兼容旧字段 logFormat）。
- */
-export interface HookResult<T = unknown> extends MessagesResult<T> {
-  /** 使用的日志格式 */
-  logFormat?: string;
-}
-
-/** 日志输出格式 */
-export type LogFormat = 'full' | 'compact' | 'json';
-
-/** Storage 操作类型 */
-export type StorageAction = 'setItem' | 'getItem' | 'removeItem' | 'clear';
-
-/** Console 保护模式 */
-export type ConsoleProtectMode = 'proxy' | 'toString' | 'freeze';
-
 /** Bypass Debugger 目标 */
 export type BypassTarget = 'eval' | 'Function' | 'constructor';
-
-// ─── Hook 管理函数返回类型 ─────────────────────────────
-
-/**
- * Hook 管理操作统一返回结构（与 HookResult 相同）。
- */
-export type HookManagementResult<T = unknown> = HookResult<T>;
 
 /** 注入 Hook 返回数据 */
 export interface InjectHookData {
@@ -78,16 +51,6 @@ export interface InjectHookData {
   failedFrames?: RegisterPersistentHookResult['failedFrames'];
   partial?: boolean;
   warnings?: string[];
-}
-
-/** 注入 Hook 结果 */
-export interface InjectHookResult extends HookManagementResult<InjectHookData> {
-  tooltype: 'inject_hook';
-}
-
-/** 获取 Hook 数据结果 */
-export interface GetHookDataResult extends HookManagementResult<unknown> {
-  tooltype: 'get_hook_data';
 }
 
 export type {Frame};

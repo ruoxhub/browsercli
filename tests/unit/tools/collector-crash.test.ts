@@ -8,6 +8,10 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {collectCode} from '../../../src/tools/collector.js';
+import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
+import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
+import {SessionContext} from '../../../src/worker/SessionContext.js';
+import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 
 function buildMockResponse() {
   let content: any = null;
@@ -64,6 +68,24 @@ describe('collect_code tool-layer error handling', () => {
       ),
       (error: any) =>
         error instanceof Error && /Browser not initialized/.test(error.message),
+    );
+  });
+
+  it('returns null from session.toToolContext().getSelectedPage() and PAGE_REQUIRED from ToolExecutor when unselected', async () => {
+    const session = new SessionContext();
+    assert.equal(session.toToolContext().getSelectedPage(), null);
+
+    await ensureToolsMeta();
+    const meta = getToolMeta('collect_code');
+    assert.ok(meta, 'collect_code metadata should exist');
+
+    const executor = new ToolExecutor({session});
+    await assert.rejects(
+      executor.execute(meta, {url: 'https://example.com'}),
+      (error: unknown) =>
+        error instanceof ToolError &&
+        error.code === ErrorCodes.PAGE_REQUIRED &&
+        error.recovery?.tool === 'select_page',
     );
   });
 });

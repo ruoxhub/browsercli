@@ -8,13 +8,13 @@
  * BrowserConnectionManager — 封装"用最新配置重新连接浏览器"的协调逻辑。
  *
  * 不改动 BrowserManager 内部实现，只调用其 getInstance / resetInstance /
- * ensureBrowser，并通过 ToolContextProvider 更新工具层持有的引用。
+ * ensureBrowser，并通过 SessionContext 更新工具层持有的引用。
  */
 
 import type {BrowserManagerConfig} from '../modules/browser/index.js';
 import {BrowserManager} from '../modules/browser/index.js';
 
-import type {ToolContextProvider} from './ToolContext.js';
+import type {SessionContext} from './SessionContext.js';
 import {workerActivityCoordinator} from './WorkerActivityCoordinator.js';
 
 export interface ConnectResult {
@@ -108,7 +108,7 @@ export function isSameBrowserTarget(
 }
 
 export function getBrowserConnectionStatus(
-  contextProvider: ToolContextProvider,
+  contextProvider: SessionContext,
   config: BrowserManagerConfig,
 ): BrowserConnectionStatus {
   try {
@@ -134,7 +134,7 @@ export function getBrowserConnectionStatus(
  * @param config 浏览器配置（从 RuntimeConfigStore 读取）
  */
 export async function connectBrowser(
-  contextProvider: ToolContextProvider,
+  contextProvider: SessionContext,
   config: BrowserManagerConfig,
   options: ConnectBrowserOptions = {},
 ): Promise<ConnectResult> {
@@ -237,7 +237,7 @@ export async function connectBrowser(
  * 断开浏览器连接，清除 contextProvider 中的旧引用。
  */
 export async function disconnectBrowser(
-  contextProvider: ToolContextProvider,
+  contextProvider: SessionContext,
   options: DisconnectBrowserOptions = {},
 ): Promise<void> {
   const disconnect = async () => {

@@ -7,24 +7,22 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {browserOptions} from '../../../src/config/browser-options.js';
 import {
+  browserOptions,
   categoryToFlagName,
   ConfigToolCategory,
   getCategoryOptions,
+  getCliOptions,
   getOffByDefaultCategories,
   isCategoryOffByDefault,
-} from '../../../src/config/category-options.js';
-import {runtimeOptions} from '../../../src/config/runtime-options.js';
-import {
-  getCliOptions,
   isReloadableOption,
+  runtimeOptions,
   serverOptions,
   stripYargsPositionalArgs,
+  toolOptions,
+  validateUrlPatterns,
   withoutDefaults,
-} from '../../../src/config/server-options.js';
-import {toolOptions} from '../../../src/config/tool-options.js';
-import {validateUrlPatterns} from '../../../src/config/urlPattern.js';
+} from '../../../src/config/options.js';
 
 describe('modular config options', () => {
   describe('urlPattern', () => {

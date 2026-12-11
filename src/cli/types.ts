@@ -11,17 +11,6 @@
 
 import type {DaemonLike} from './daemonClient.js';
 
-export interface WorkerContext {
-  /** 会话名：argv -s/--session > env BROWSERCLI_SESSION > 'default' */
-  session: string;
-  /** 测试注入：覆盖按 workspace-hash 计算的注册表目录 */
-  daemonDir?: string;
-  /** spawn detached daemon 时透传的 worker flag 白名单 */
-  spawnFlags?: string[];
-  /** 懒执行 ensureDaemon + connect，返回 daemon 连接 */
-  connect: () => Promise<DaemonLike>;
-}
-
 export type BrowserConnectionMode =
   | 'attach'
   | 'ws-endpoint'
@@ -54,8 +43,4 @@ export interface BrowserConnectOptions {
   viewport?: {width: number; height: number};
   wsEndpoint?: string;
   wsHeaders?: Record<string, string>;
-}
-
-export interface BrowserDisconnectOptions {
-  force?: boolean;
 }

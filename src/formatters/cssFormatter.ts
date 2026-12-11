@@ -9,7 +9,7 @@
  * 归约为可读的层叠报告（active/overloaded 状态、分页、文本渲染）。
  *
  * 移植自 chrome-devtools-mcp 的 CssFormatter，但输入是原生 CDP 响应而非
- * DevTools 前端对象模型（见 docs/superpowers/specs/2026-09-12-*）。
+ * DevTools 前端对象模型。
  */
 
 export interface RawCssProperty {

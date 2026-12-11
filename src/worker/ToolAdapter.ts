@@ -8,8 +8,7 @@
  * ToolAdapter — 工具执行适配层（ADR-0008 / ADR-0009）
  *
  * 所有标准 defineTool / definePageTool / defineBrowserTool / defineStatelessTool
- * 均直连单一直线引擎 ToolExecutor；仅对遗留测试夹具（callMode !== 'defineTool'）
- * 保留旧管线回退。
+ * 均直连单一直线引擎 ToolExecutor。
  */
 
 import type {ToolInvokeEvent} from '../ipc/eventHub.js';
@@ -18,66 +17,45 @@ import type {ToolMeta} from '../tools/tools-meta.js';
 
 import type {SessionContext} from './SessionContext.js';
 import {ToolCallContextGuard} from './ToolCallContextGuard.js';
-import {DefineToolContextFactory} from './ToolContext.js';
-import {
-  ToolExecutionPipeline,
-  ToolExecutionRouter,
-  ToolHandlerLoader,
-} from './ToolExecutionPipeline.js';
-import {ToolExecutor} from './ToolExecutor.js';
+import {ToolExecutor, type ToolExecutorOptions} from './ToolExecutor.js';
 import {ToolResponseProcessor, ToolTelemetry} from './ToolResponse.js';
 
 export type ToolInvokeListener = (event: ToolInvokeEvent) => void;
 
 export class ToolAdapter {
   private readonly executor: ToolExecutor;
-  private readonly legacyPipeline: ToolExecutionPipeline;
   private readonly contextProvider: SessionContext;
+  private readonly processor: ToolResponseProcessor;
+  private readonly telemetry: ToolTelemetry;
+  private readonly contextGuard: ToolCallContextGuard;
+  private readonly prerequisiteChecker: ToolPrerequisiteChecker;
 
-  constructor(contextProvider: SessionContext) {
+  constructor(
+    contextProvider: SessionContext,
+    options?: Pick<ToolExecutorOptions, 'staticHandlers'>,
+  ) {
     this.contextProvider = contextProvider;
-    const processor = new ToolResponseProcessor();
-    const telemetry = new ToolTelemetry(contextProvider);
-    const contextGuard = new ToolCallContextGuard(() => contextProvider);
-    const prerequisiteChecker = new ToolPrerequisiteChecker(
+    this.processor = new ToolResponseProcessor();
+    this.telemetry = new ToolTelemetry(contextProvider);
+    this.contextGuard = new ToolCallContextGuard(() => contextProvider);
+    this.prerequisiteChecker = new ToolPrerequisiteChecker(
       contextProvider,
       contextProvider.healthTracker,
     );
 
     this.executor = new ToolExecutor({
       session: contextProvider,
-      processor,
-      telemetry,
-      contextGuard,
-      prerequisiteChecker,
+      processor: this.processor,
+      telemetry: this.telemetry,
+      contextGuard: this.contextGuard,
+      prerequisiteChecker: this.prerequisiteChecker,
       healthTracker: contextProvider.healthTracker,
+      staticHandlers: options?.staticHandlers,
     });
-
-    const loader = new ToolHandlerLoader();
-    const defineToolContextFactory = new DefineToolContextFactory(
-      contextProvider,
-    );
-    const router = new ToolExecutionRouter(
-      contextProvider,
-      defineToolContextFactory,
-      contextProvider.healthTracker,
-    );
-    this.legacyPipeline = new ToolExecutionPipeline(
-      loader,
-      router,
-      processor,
-      telemetry,
-      contextGuard,
-      prerequisiteChecker,
-      undefined,
-      undefined,
-      contextProvider.healthTracker,
-      contextProvider,
-    );
   }
 
   /**
-   * 直接经内部 ToolExecutor 执行工具（遗留非 defineTool 夹具走兼容管线）。
+   * 直接经内部 ToolExecutor 执行工具。
    */
   async executeTool(
     meta: ToolMeta,
@@ -89,10 +67,7 @@ export class ToolAdapter {
       this.contextProvider.setActiveSession?.(sessionId);
     }
     try {
-      if (meta.callMode === 'defineTool') {
-        return await this.executor.execute(meta, params, signal);
-      }
-      return await this.legacyPipeline.execute(meta, params, signal);
+      return await this.executor.execute(meta, params, signal);
     } finally {
       if (sessionId) {
         this.contextProvider.clearActiveSession?.();

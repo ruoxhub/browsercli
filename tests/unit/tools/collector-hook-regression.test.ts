@@ -6,7 +6,6 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {setRuntime} from '../../../src/runtime.js';
 import {collectCode as toolCollectCode} from '../../../src/tools/collector.js';
 import {
   buildRequestBindings,

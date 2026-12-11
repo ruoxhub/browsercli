@@ -8,13 +8,20 @@ import assert from 'node:assert';
 import {describe, it, mock} from 'node:test';
 
 import {BrowserManager} from '../../../src/modules/browser/index.js';
+import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
 import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
 import type {ToolMeta} from '../../../src/tools/tools-meta.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {connectBrowser} from '../../../src/worker/BrowserConnectionManager.js';
+import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolAdapter} from '../../../src/worker/ToolAdapter.js';
-import {ToolContextProvider} from '../../../src/worker/ToolContext.js';
 import {workerActivityCoordinator} from '../../../src/worker/WorkerActivityCoordinator.js';
+
+import {
+  defineToolFixture,
+  frameFunctionFixture,
+  throwingFixture,
+} from './fixtures/toolAdapterFixtures.js';
 
 interface ResolvePayload {
   structuredContent?: {
@@ -28,7 +35,14 @@ interface ResolvePayload {
   };
 }
 
-const fixtureModulePath = './test-fixtures/toolAdapterFixtures.js';
+const fixtureModulePath = './fixtures/toolAdapterFixtures.js';
+
+const testStaticHandlers = {
+  ...STATIC_TOOL_HANDLERS,
+  [`${fixtureModulePath}:defineToolFixture`]: defineToolFixture,
+  [`${fixtureModulePath}:frameFunctionFixture`]: frameFunctionFixture,
+  [`${fixtureModulePath}:throwingFixture`]: throwingFixture,
+};
 
 function fixtureMeta(
   overrides: Partial<ToolMeta> & Pick<ToolMeta, 'name' | 'handlerName'>,
@@ -41,12 +55,6 @@ function fixtureMeta(
     callMode: 'defineTool',
     ...overrides,
   } as ToolMeta;
-}
-
-function legacyFixtureMeta(
-  overrides: Partial<ToolMeta> & Pick<ToolMeta, 'name' | 'handlerName'>,
-): ToolMeta {
-  return fixtureMeta(overrides);
 }
 
 async function invokeTool(
@@ -67,7 +75,7 @@ describe('ToolAdapter', () => {
     const started = new Promise<void>(resolve => {
       toolStarted = resolve;
     });
-    const provider = new ToolContextProvider();
+    const provider = new SessionContext();
     provider.setSelectedFrame({
       async evaluate() {
         toolStarted();
@@ -75,11 +83,12 @@ describe('ToolAdapter', () => {
         return 'done';
       },
     } as never);
-    const adapter = new ToolAdapter(provider);
-    const meta = legacyFixtureMeta({
+    const adapter = new ToolAdapter(provider, {
+      staticHandlers: testStaticHandlers,
+    });
+    const meta = fixtureMeta({
       name: 'frame_function_fixture',
       handlerName: 'frameFunctionFixture',
-      callMode: 'frame' as ToolMeta['callMode'],
     });
     const reset = mock.method(
       BrowserManager,
@@ -118,7 +127,7 @@ describe('ToolAdapter', () => {
     const started = new Promise<void>(resolve => {
       toolStarted = resolve;
     });
-    const provider = new ToolContextProvider();
+    const provider = new SessionContext();
     provider.setSelectedFrame({
       async evaluate() {
         toolStarted();
@@ -126,11 +135,12 @@ describe('ToolAdapter', () => {
         return 'late result';
       },
     } as never);
-    const adapter = new ToolAdapter(provider);
-    const meta = legacyFixtureMeta({
+    const adapter = new ToolAdapter(provider, {
+      staticHandlers: testStaticHandlers,
+    });
+    const meta = fixtureMeta({
       name: 'frame_function_fixture',
       handlerName: 'frameFunctionFixture',
-      callMode: 'frame' as ToolMeta['callMode'],
     });
     const controller = new AbortController();
     const reason = new Error('job cancelled');
@@ -166,82 +176,17 @@ describe('ToolAdapter', () => {
     }
   });
 
-  it('executes default function handlers with validated params', async () => {
-    const provider = new ToolContextProvider();
-    const adapter = new ToolAdapter(provider);
-    const meta = legacyFixtureMeta({
-      name: 'default_function_fixture',
-      handlerName: 'defaultFunctionFixture',
-      callMode: undefined,
-      argSpecs: {
-        value: {type: 'string', required: true, description: ''},
-      },
-    });
-
-    const result = await invokeTool(adapter, meta, {value: 'ok'});
-
-    assert.deepStrictEqual(result, {
-      structuredContent: {
-        received: {value: 'ok'},
-        tooltype: 'default_function_fixture',
-      },
-    });
-  });
-
-  it('executes context handlers with ToolContextProvider', async () => {
-    const provider = new ToolContextProvider();
-    const adapter = new ToolAdapter(provider);
-    const meta = legacyFixtureMeta({
-      name: 'context_function_fixture',
-      handlerName: 'contextFunctionFixture',
-      callMode: 'context' as ToolMeta['callMode'],
-    });
-
-    const result = await invokeTool(adapter, meta, {value: 'ok'});
-
-    assert.deepStrictEqual(result, {
-      structuredContent: {
-        sameProvider: true,
-        received: {value: 'ok'},
-        tooltype: 'context_function_fixture',
-      },
-    });
-  });
-
-  it('executes frame handlers with selected frame', async () => {
-    const provider = new ToolContextProvider();
-    const frame = {
-      evaluate: async (script: string) => `evaluated:${script}`,
-    };
-    provider.setSelectedFrame(frame as never);
-    const adapter = new ToolAdapter(provider);
-    const meta = legacyFixtureMeta({
-      name: 'frame_function_fixture',
-      handlerName: 'frameFunctionFixture',
-      callMode: 'frame' as ToolMeta['callMode'],
-    });
-
-    const result = await invokeTool(adapter, meta, {value: 'ok'});
-
-    assert.deepStrictEqual(result, {
-      structuredContent: {
-        evaluated: 'evaluated:window.__fixtureValue',
-        received: {value: 'ok'},
-        tooltype: 'frame_function_fixture',
-      },
-    });
-  });
-
   it('executes defineTool handlers with accumulated response', async () => {
-    const provider = new ToolContextProvider();
+    const provider = new SessionContext();
     provider.setPages([
       {mainFrame: () => ({}), isClosed: () => false} as never,
     ]);
-    const adapter = new ToolAdapter(provider);
+    const adapter = new ToolAdapter(provider, {
+      staticHandlers: testStaticHandlers,
+    });
     const meta = fixtureMeta({
       name: 'define_tool_fixture',
       handlerName: 'defineToolFixture',
-      callMode: 'defineTool',
     });
 
     const result = await invokeTool(adapter, meta, {value: 'ok'});
@@ -257,7 +202,7 @@ describe('ToolAdapter', () => {
 
   it('rejects validation errors as ToolError VALIDATION', async () => {
     await ensureToolsMeta();
-    const provider = new ToolContextProvider();
+    const provider = new SessionContext();
     const adapter = new ToolAdapter(provider);
     const meta = getToolMeta('get_hook_data');
     assert.ok(meta, 'missing meta for get_hook_data');
@@ -270,7 +215,7 @@ describe('ToolAdapter', () => {
   });
 
   it('rejects missing handlers as ToolError NOT_FOUND', async () => {
-    const provider = new ToolContextProvider();
+    const provider = new SessionContext();
     const adapter = new ToolAdapter(provider);
     const meta = fixtureMeta({
       name: 'missing_handler_fixture',
@@ -285,7 +230,7 @@ describe('ToolAdapter', () => {
   });
 
   it('emits tool:error for thrown errors', async () => {
-    const provider = new ToolContextProvider();
+    const provider = new SessionContext();
     const events: Array<{
       name: string;
       code: string;
@@ -295,11 +240,12 @@ describe('ToolAdapter', () => {
     provider.eventBus.on('tool:error', payload => {
       events.push(payload);
     });
-    const adapter = new ToolAdapter(provider);
+    const adapter = new ToolAdapter(provider, {
+      staticHandlers: testStaticHandlers,
+    });
     const meta = fixtureMeta({
       name: 'throwing_fixture',
       handlerName: 'throwingFixture',
-      callMode: undefined,
     });
 
     await assert.rejects(
@@ -325,13 +271,14 @@ describe('ToolAdapter', () => {
   });
 
   it('passes params objects through defineTool workflow tools', async () => {
-    const runtime = new ToolContextProvider();
+    const runtime = new SessionContext();
     runtime.setPages([{mainFrame: () => ({}), isClosed: () => false} as never]);
-    const adapter = new ToolAdapter(runtime);
+    const adapter = new ToolAdapter(runtime, {
+      staticHandlers: testStaticHandlers,
+    });
     const meta = fixtureMeta({
       name: 'define_tool_fixture',
       handlerName: 'defineToolFixture',
-      callMode: 'defineTool',
     });
 
     const result = (await adapter.executeTool(meta, {
@@ -354,8 +301,8 @@ describe('ToolAdapter', () => {
     );
   });
 
-  it('passes params objects through frame callMode hook management tools', async () => {
-    const runtime = new ToolContextProvider();
+  it('passes params objects through hook management tools', async () => {
+    const runtime = new SessionContext();
     const evaluateCalls: Array<{
       kind: 'reader' | 'cleanup';
       hookId?: string;
@@ -454,8 +401,13 @@ describe('ToolAdapter', () => {
   });
 
   it('onInvoke bridges tool:called and tool:error into ToolInvokeEvent', async () => {
-    const provider = new ToolContextProvider();
-    const adapter = new ToolAdapter(provider);
+    const provider = new SessionContext();
+    provider.setPages([
+      {mainFrame: () => ({}), isClosed: () => false} as never,
+    ]);
+    const adapter = new ToolAdapter(provider, {
+      staticHandlers: testStaticHandlers,
+    });
     const events: Array<{
       traceId: string;
       toolName: string;
@@ -470,13 +422,9 @@ describe('ToolAdapter', () => {
     });
 
     // success path
-    const successMeta = legacyFixtureMeta({
-      name: 'default_function_fixture',
-      handlerName: 'defaultFunctionFixture',
-      callMode: undefined,
-      argSpecs: {
-        value: {type: 'string', required: true, description: ''},
-      },
+    const successMeta = fixtureMeta({
+      name: 'define_tool_fixture',
+      handlerName: 'defineToolFixture',
     });
     await invokeTool(adapter, successMeta, {value: 'ok'});
 
@@ -484,7 +432,6 @@ describe('ToolAdapter', () => {
     const failureMeta = fixtureMeta({
       name: 'throwing_fixture',
       handlerName: 'throwingFixture',
-      callMode: undefined,
     });
     await assert.rejects(
       invokeTool(adapter, failureMeta),
@@ -495,7 +442,7 @@ describe('ToolAdapter', () => {
     assert.strictEqual(events.length, 2);
 
     const success = events[0]!;
-    assert.strictEqual(success.toolName, 'default_function_fixture');
+    assert.strictEqual(success.toolName, 'define_tool_fixture');
     assert.strictEqual(success.phase, 'end');
     assert.strictEqual(success.success, true);
     assert.match(success.traceId, /^tr_/);

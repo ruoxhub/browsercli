@@ -101,22 +101,6 @@ export type ServerMsg =
 
 // ==================== Payloads ====================
 
-export interface HookSampleEvent {
-  hookId: string;
-  seq: number;
-  ts: number;
-  args?: unknown[];
-  retVal?: unknown;
-  stack?: Array<{
-    url: string;
-    line: number;
-    col: number;
-    functionName?: string;
-  }>;
-  truncated?: boolean;
-  artifactRef?: string;
-}
-
 export interface ToolInvokeEvent {
   traceId: string;
   toolName: string;

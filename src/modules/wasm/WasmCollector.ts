@@ -7,7 +7,6 @@
 import type {CDPSession, HTTPResponse, Page} from '../../third_party/index.js';
 import type {ReverseTaskHandle} from '../../types/index.js';
 import {logger} from '../../utils/logger.js';
-import type {PageController} from '../collector/PageController.js';
 import {evaluateInPageRuntime} from '../debugger/evaluateInPageRuntime.js';
 
 import type {WasmAnalyzer} from './WasmAnalyzer.js';
@@ -85,6 +84,8 @@ function cloneRuntimeEvent(event: WasmRuntimeEvent): WasmRuntimeEvent {
   };
 }
 
+export type WasmPageProvider = Page | (() => Page | Promise<Page>);
+
 /**
  * WasmCollector — 协调门面。
  *
@@ -104,12 +105,24 @@ export class WasmCollector {
   private readonly runtimeModuleIdMap = new Map<string, string>();
 
   constructor(
-    private readonly pageController: PageController,
+    private readonly pageSource: WasmPageProvider,
     private readonly analyzer: WasmAnalyzer,
     private readonly runtimeInspector: WasmRuntimeInspector,
   ) {
     this.binaryRegistry = new WasmBinaryRegistry(analyzer);
     this.artifactStore = new WasmArtifactStore(analyzer, runtimeInspector);
+  }
+
+  private async resolvePage(pageOverride?: Page): Promise<Page> {
+    const page =
+      pageOverride ??
+      (typeof this.pageSource === 'function'
+        ? await this.pageSource()
+        : this.pageSource);
+    if (!page) {
+      throw new Error('WasmCollector: no page available');
+    }
+    return page;
   }
 
   clear(): void {
@@ -127,7 +140,7 @@ export class WasmCollector {
     if (options.clearPrevious) {
       this.clear();
     }
-    const page = pageOverride ?? (await this.pageController.getPage());
+    const page = await this.resolvePage(pageOverride);
     const captureBase64 = options.captureBase64 ?? false;
     const runtimeEnabled = options.includeRuntimeEvents !== false;
     const maxModules = options.maxModules ?? DEFAULT_MAX_MODULES;
@@ -262,7 +275,7 @@ export class WasmCollector {
     pageOverride?: Page,
     timeoutMs = DEFAULT_TIMEOUT_MS,
   ): Promise<{addedEvents: number}> {
-    const page = pageOverride ?? (await this.pageController.getPage());
+    const page = await this.resolvePage(pageOverride);
     const runtimeState = await this.readRuntimeCaptureState(page, timeoutMs);
     const addedEvents = this.ingestRuntimeState(runtimeState, false);
     return {addedEvents};

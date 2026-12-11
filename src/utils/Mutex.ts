@@ -18,7 +18,6 @@ export class Mutex {
   #locked = false;
   #acquirers: Array<() => void> = [];
 
-  // This is FIFO.
   async acquire(): Promise<InstanceType<typeof Mutex.Guard>> {
     if (!this.#locked) {
       this.#locked = true;

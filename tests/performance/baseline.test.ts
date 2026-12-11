@@ -6,8 +6,10 @@
 import assert from 'node:assert';
 import {performance} from 'node:perf_hooks';
 import {describe, it} from 'node:test';
+import {promisify} from 'node:util';
+import {gzip} from 'node:zlib';
 
-import {CodeCompressor} from '../../src/modules/collector/CodeCompressor.js';
+const gzipAsync = promisify(gzip);
 
 const runPerf = process.env.RUN_PERF_TESTS === 'true';
 
@@ -22,15 +24,14 @@ function percentile(values: number[], p: number): number {
 
 describe('Performance Baseline', {skip: !runPerf}, () => {
   it('keeps compressor p95 under baseline threshold', async () => {
-    const compressor = new CodeCompressor();
     const source = 'function x(){return "token";}\n'.repeat(12_000);
     const timings: number[] = [];
 
     for (let i = 0; i < 8; i += 1) {
       const start = performance.now();
-      const result = await compressor.compress(source);
+      const result = await gzipAsync(Buffer.from(source, 'utf-8'));
       timings.push(performance.now() - start);
-      assert.ok(result.compressedSize > 0);
+      assert.ok(result.length > 0);
     }
 
     assert.ok(percentile(timings, 95) < 2500);

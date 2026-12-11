@@ -61,6 +61,31 @@ const DEFAULT_WAIT_TIMEOUT_MS = 5000;
 const WAIT_POLL_INTERVAL_MS = 50;
 const DEFAULT_GET_BODY_LENGTH = 300;
 
+export const SENSITIVE_NETWORK_HEADERS = new Set([
+  'cookie',
+  'set-cookie',
+  'authorization',
+  'proxy-authorization',
+]);
+
+export function sanitizeNetworkHeaders(
+  headers: Record<string, string>,
+  includeSecrets = false,
+): Record<string, string> {
+  if (includeSecrets) {
+    return {...headers};
+  }
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (SENSITIVE_NETWORK_HEADERS.has(key.toLowerCase()) && value.length > 0) {
+      out[key] = `[redacted (${value.length} chars); pass --includeSecrets to inspect]`;
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 const NO_ACTIVE_PAGE_MESSAGE =
   '当前无活跃页面，请先通过 new_page 或 select_page 创建/选择页面';
 
@@ -463,8 +488,14 @@ export class NetworkModule {
         postData: networkRequest.postData() ?? undefined,
         statusCode: httpResponse?.status() ?? 0,
         statusText: httpResponse?.statusText?.(),
-        requestHeaders: networkRequest.headers(),
-        responseHeaders: httpResponse?.headers() ?? {},
+        requestHeaders: sanitizeNetworkHeaders(
+          networkRequest.headers(),
+          params.includeSecrets,
+        ),
+        responseHeaders: sanitizeNetworkHeaders(
+          httpResponse?.headers() ?? {},
+          params.includeSecrets,
+        ),
         stack: initiator?.stack,
         responseBody,
         isTruncated,

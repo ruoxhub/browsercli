@@ -5,11 +5,10 @@
  */
 
 import assert from 'node:assert/strict';
-import {afterEach, describe, it} from 'node:test';
+import {describe, it} from 'node:test';
 
 import type {Page} from 'patchright';
 
-import {setRuntime} from '../../../../src/runtime.js';
 import type {Context} from '../../../../src/tools/ToolDefinition.js';
 import {
   collectWasm,
@@ -17,8 +16,6 @@ import {
   wasmVmpTrace,
 } from '../../../../src/tools/wasm.js';
 import {ToolResponseAccumulator} from '../../../../src/worker/ToolResponse.js';
-
-afterEach(() => setRuntime(undefined));
 
 interface StructuredContent {
   success: boolean;

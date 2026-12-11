@@ -6,11 +6,6 @@
 
 import type {Page} from 'patchright';
 
-export interface PageScrollState {
-  originalX: number;
-  originalY: number;
-}
-
 /**
  * 页面平滑滚动与固定/粘性元素消重准备。
  * 在 fullPage 截图前将 sticky 元素转为 relative 避免滚动时随屏重叠，

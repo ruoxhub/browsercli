@@ -8,17 +8,13 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {listPages} from '../../../src/tools/navigation.js';
-import {
-  ToolContextProvider,
-  DefineToolContextFactory,
-} from '../../../src/worker/ToolContext.js';
+import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolResponseAccumulator} from '../../../src/worker/ToolResponse.js';
 
 describe('listPages tool local verification', () => {
   it('handles empty pages without throwing unhandled error', async () => {
-    const provider = new ToolContextProvider();
-    const factory = new DefineToolContextFactory(provider);
-    const context = factory.create();
+    const session = new SessionContext();
+    const context = session.toToolContext();
     const response = new ToolResponseAccumulator();
 
     await listPages.handler({params: {}}, response, context);
@@ -43,7 +39,7 @@ describe('listPages tool local verification', () => {
   });
 
   it('reports normal empty message when browser is connected but has no pages', async () => {
-    const provider = new ToolContextProvider();
+    const session = new SessionContext();
     const fakeBrowser = {
       isConnected: () => true,
       once: () => undefined,
@@ -53,11 +49,10 @@ describe('listPages tool local verification', () => {
       on: () => undefined,
       off: () => undefined,
     };
-    provider.setBrowser(fakeBrowser as never);
-    provider.setContext(fakeContext as never);
+    session.setBrowser(fakeBrowser as never);
+    session.setContext(fakeContext as never);
 
-    const factory = new DefineToolContextFactory(provider);
-    const context = factory.create();
+    const context = session.toToolContext();
     const response = new ToolResponseAccumulator();
 
     await listPages.handler({params: {}}, response, context);

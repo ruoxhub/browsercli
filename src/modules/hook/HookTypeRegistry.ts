@@ -14,6 +14,13 @@
  */
 
 import type {HookCodeBuilder} from './HookCodeBuilder.js';
+import {
+  buildPushRecordLines,
+  buildStackFieldLine,
+  buildStoreHelperLines,
+  createHookScriptContext,
+  wrapHookIIFE,
+} from './hookScriptTemplates.js';
 
 // ==================== 插件接口 ====================
 
@@ -140,20 +147,12 @@ function createFetchPlugin(): HookTypePlugin {
       return builder;
     },
     customBuild(builder, params) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId, storeKey} = ctx;
       const label = 'fetch';
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
       const urlPattern = params.urlPattern as string | undefined;
 
-      const lines: string[] = [
-        `// Hook: fetch API`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  const __originalFetch = window.fetch;`,
         `  let __callCount = 0;`,
         ``,
@@ -164,111 +163,111 @@ function createFetchPlugin(): HookTypePlugin {
       ];
 
       if (urlPattern) {
-        lines.push(
+        bodyLines.push(
           `    if (!url.match(new RegExp(${JSON.stringify(urlPattern)}))) {`,
+          `      return __originalFetch.apply(this, args);`,
+          `    }`,
         );
-        lines.push(`      return __originalFetch.apply(this, args);`);
-        lines.push(`    }`);
       }
 
-      lines.push(`    const hookData = {`);
-      lines.push(
+      bodyLines.push(
+        `    const hookData = {`,
         `      hookId: '${hookId}', target: '${label}', timestamp: Date.now(),`,
+        `      callCount: __callCount, url, method,`,
       );
-      lines.push(`      callCount: __callCount, url, method,`);
 
       if (config.capture.args) {
-        lines.push(`      body: args[1] && args[1].body,`);
-        lines.push(`      headers: args[1] && args[1].headers,`);
-      }
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `      stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
+        bodyLines.push(
+          `      body: args[1] && args[1].body,`,
+          `      headers: args[1] && args[1].headers,`,
         );
       }
+      const stackLine = buildStackFieldLine(config.capture.stack, '      ');
+      if (stackLine) bodyLines.push(stackLine);
 
-      lines.push(`    };`);
+      bodyLines.push(`    };`);
 
-      // before lifecycle
       if (config.lifecycle.before) {
-        lines.push(`    // [before]`);
-        lines.push(`    ${config.lifecycle.before}`);
+        bodyLines.push(`    // [before]`, `    ${config.lifecycle.before}`);
       }
 
-      // block action
       if (config.action === 'block') {
-        lines.push(`    hookData.blocked = true;`);
-        lines.push(`    window.${storeKey}['${hookId}'].push(hookData);`);
-        lines.push(`    return new Response('', { status: 200 });`);
+        bodyLines.push(
+          `    hookData.blocked = true;`,
+          `    window.${storeKey}['${hookId}'].push(hookData);`,
+          `    return new Response('', { status: 200 });`,
+        );
       } else {
-        lines.push(`    try {`);
+        bodyLines.push(`    try {`);
         if (config.capture.timing) {
-          lines.push(`      const __start = performance.now();`);
+          bodyLines.push(`      const __start = performance.now();`);
         }
-        lines.push(
+        bodyLines.push(
           `      const response = await __originalFetch.apply(this, args);`,
         );
         if (config.capture.timing) {
-          lines.push(
+          bodyLines.push(
             `      hookData.duration = +(performance.now() - __start).toFixed(2);`,
           );
         }
-        lines.push(`      hookData.status = response.status;`);
-        lines.push(`      hookData.statusText = response.statusText;`);
+        bodyLines.push(
+          `      hookData.status = response.status;`,
+          `      hookData.statusText = response.statusText;`,
+        );
 
         if (config.capture.returnValue) {
-          lines.push(`      try {`);
-          lines.push(`        const cloned = response.clone();`);
-          lines.push(`        hookData.responseBody = await cloned.text();`);
-          lines.push(
+          bodyLines.push(
+            `      try {`,
+            `        const cloned = response.clone();`,
+            `        hookData.responseBody = await cloned.text();`,
             `        try { hookData.responseJson = JSON.parse(hookData.responseBody); } catch(e) {}`,
-          );
-          lines.push(
             `      } catch(e) { hookData.responseReadError = e.message; }`,
           );
         }
 
-        // after lifecycle
         if (config.lifecycle.after) {
-          lines.push(`      // [after]`);
-          lines.push(`      ${config.lifecycle.after}`);
+          bodyLines.push(`      // [after]`, `      ${config.lifecycle.after}`);
         }
 
-        lines.push(`      const __records = window.${storeKey}['${hookId}'];`);
-        lines.push(`      if (__records.length >= ${max}) __records.shift();`);
-        lines.push(`      __records.push(hookData);`);
+        bodyLines.push(...buildPushRecordLines(ctx, 'hookData', '      '));
 
         if (config.store.console) {
-          lines.push(
+          bodyLines.push(
             `      console.log('[${hookId}] fetch', method, url, hookData);`,
           );
         }
 
-        lines.push(`      return response;`);
-        lines.push(`    } catch (error) {`);
-        lines.push(`      hookData.error = error.message;`);
+        bodyLines.push(
+          `      return response;`,
+          `    } catch (error) {`,
+          `      hookData.error = error.message;`,
+        );
 
         if (config.lifecycle.onError) {
-          lines.push(`      // [onError]`);
-          lines.push(`      ${config.lifecycle.onError}`);
+          bodyLines.push(
+            `      // [onError]`,
+            `      ${config.lifecycle.onError}`,
+          );
         }
 
-        lines.push(`      window.${storeKey}['${hookId}'].push(hookData);`);
-        lines.push(`      throw error;`);
-        lines.push(`    }`);
+        bodyLines.push(
+          `      window.${storeKey}['${hookId}'].push(hookData);`,
+          `      throw error;`,
+          `    }`,
+        );
       }
 
-      lines.push(`  };`);
-      lines.push(`  window.__mcp_hooks__ = window.__mcp_hooks__ || {};`);
-      lines.push(
-        `  window.__mcp_hooks__[${JSON.stringify(hookId)}] = { target: 'window.fetch', restore: function() { window.fetch = __originalFetch; } };`,
-      );
-      lines.push(`  console.log('[${hookId}] ✅ Hooked: fetch');`);
-      lines.push(`})();`);
+      bodyLines.push(`  };`);
 
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: 'Hook: fetch API',
+        readyMessage: `[${hookId}] ✅ Hooked: fetch`,
+        bodyLines,
+        restore: {
+          target: 'window.fetch',
+          body: 'window.fetch = __originalFetch;',
+        },
+      });
     },
   };
 }
@@ -285,19 +284,11 @@ function createXHRPlugin(): HookTypePlugin {
       return builder.intercept('XMLHttpRequest.prototype.open', 'XHR.open');
     },
     customBuild(builder, params) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId, storeKey} = ctx;
       const urlPattern = params.urlPattern as string | undefined;
 
-      const lines: string[] = [
-        `// Hook: XMLHttpRequest`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  const __origOpen = XMLHttpRequest.prototype.open;`,
         `  const __origSend = XMLHttpRequest.prototype.send;`,
         `  let __callCount = 0;`,
@@ -313,83 +304,83 @@ function createXHRPlugin(): HookTypePlugin {
       ];
 
       if (urlPattern) {
-        lines.push(
+        bodyLines.push(
           `    if (!meta.url.match(new RegExp(${JSON.stringify(urlPattern)}))) {`,
+          `      return __origSend.call(this, body);`,
+          `    }`,
         );
-        lines.push(`      return __origSend.call(this, body);`);
-        lines.push(`    }`);
       }
 
-      lines.push(`    const hookData = {`);
-      lines.push(
+      bodyLines.push(
+        `    const hookData = {`,
         `      hookId: '${hookId}', target: 'xhr', timestamp: Date.now(),`,
-      );
-      lines.push(
         `      callCount: __callCount, method: meta.method, url: meta.url,`,
       );
 
       if (config.capture.args) {
-        lines.push(`      requestBody: body,`);
+        bodyLines.push(`      requestBody: body,`);
       }
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `      stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
-        );
-      }
+      const stackLine = buildStackFieldLine(config.capture.stack, '      ');
+      if (stackLine) bodyLines.push(stackLine);
 
-      lines.push(`    };`);
+      bodyLines.push(`    };`);
 
-      // before lifecycle
       if (config.lifecycle.before) {
-        lines.push(`    ${config.lifecycle.before}`);
+        bodyLines.push(`    ${config.lifecycle.before}`);
       }
 
       if (config.action === 'block') {
-        lines.push(`    hookData.blocked = true;`);
-        lines.push(`    window.${storeKey}['${hookId}'].push(hookData);`);
-        lines.push(`    return;`);
+        bodyLines.push(
+          `    hookData.blocked = true;`,
+          `    window.${storeKey}['${hookId}'].push(hookData);`,
+          `    return;`,
+        );
       } else {
-        lines.push(`    const __xhr = this;`);
-        lines.push(`    __xhr.addEventListener('load', function() {`);
-        lines.push(`      hookData.status = __xhr.status;`);
+        bodyLines.push(
+          `    const __xhr = this;`,
+          `    __xhr.addEventListener('load', function() {`,
+          `      hookData.status = __xhr.status;`,
+        );
         if (config.capture.returnValue) {
-          lines.push(
+          bodyLines.push(
             `      try { hookData.response = __xhr.responseText; } catch(e) {}`,
           );
         }
         if (config.lifecycle.after) {
-          lines.push(`      ${config.lifecycle.after}`);
+          bodyLines.push(`      ${config.lifecycle.after}`);
         }
-        lines.push(`      const __records = window.${storeKey}['${hookId}'];`);
-        lines.push(`      if (__records.length >= ${max}) __records.shift();`);
-        lines.push(`      __records.push(hookData);`);
+        bodyLines.push(...buildPushRecordLines(ctx, 'hookData', '      '));
         if (config.store.console) {
-          lines.push(
+          bodyLines.push(
             `      console.log('[${hookId}] xhr', meta.method, meta.url, hookData);`,
           );
         }
-        lines.push(`    });`);
-        lines.push(`    __xhr.addEventListener('error', function(e) {`);
-        lines.push(`      hookData.error = 'Network error';`);
+        bodyLines.push(
+          `    });`,
+          `    __xhr.addEventListener('error', function(e) {`,
+          `      hookData.error = 'Network error';`,
+        );
         if (config.lifecycle.onError) {
-          lines.push(`      ${config.lifecycle.onError}`);
+          bodyLines.push(`      ${config.lifecycle.onError}`);
         }
-        lines.push(`      window.${storeKey}['${hookId}'].push(hookData);`);
-        lines.push(`    });`);
-        lines.push(`    return __origSend.call(this, body);`);
+        bodyLines.push(
+          `      window.${storeKey}['${hookId}'].push(hookData);`,
+          `    });`,
+          `    return __origSend.call(this, body);`,
+        );
       }
 
-      lines.push(`  };`);
-      lines.push(`  window.__mcp_hooks__ = window.__mcp_hooks__ || {};`);
-      lines.push(
-        `  window.__mcp_hooks__[${JSON.stringify(hookId)}] = { target: 'XMLHttpRequest', restore: function() { XMLHttpRequest.prototype.open = __origOpen; XMLHttpRequest.prototype.send = __origSend; } };`,
-      );
-      lines.push(`  console.log('[${hookId}] ✅ Hooked: XMLHttpRequest');`);
-      lines.push(`})();`);
+      bodyLines.push(`  };`);
 
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: 'Hook: XMLHttpRequest',
+        readyMessage: `[${hookId}] ✅ Hooked: XMLHttpRequest`,
+        bodyLines,
+        restore: {
+          target: 'XMLHttpRequest',
+          body: 'XMLHttpRequest.prototype.open = __origOpen; XMLHttpRequest.prototype.send = __origSend;',
+        },
+      });
     },
   };
 }
@@ -406,19 +397,11 @@ function createWebSocketPlugin(): HookTypePlugin {
       return builder.intercept('window.WebSocket', 'WebSocket');
     },
     customBuild(builder, params) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId} = ctx;
       const urlPattern = params.urlPattern as string | undefined;
 
-      const lines: string[] = [
-        `// Hook: WebSocket`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  const __OrigWS = window.WebSocket;`,
         `  let __callCount = 0;`,
         ``,
@@ -428,67 +411,50 @@ function createWebSocketPlugin(): HookTypePlugin {
       ];
 
       if (urlPattern) {
-        lines.push(
+        bodyLines.push(
           `    if (!wsUrl.match(new RegExp(${JSON.stringify(urlPattern)}))) {`,
+          `      return new __OrigWS(url, protocols);`,
+          `    }`,
         );
-        lines.push(`      return new __OrigWS(url, protocols);`);
-        lines.push(`    }`);
       }
 
       if (config.lifecycle.before) {
-        lines.push(`    const args = [url, protocols];`);
-        lines.push(
+        bodyLines.push(
+          `    const args = [url, protocols];`,
           `    const hookData = { hookId: '${hookId}', target: 'websocket', url: wsUrl, timestamp: Date.now() };`,
+          `    ${config.lifecycle.before}`,
         );
-        lines.push(`    ${config.lifecycle.before}`);
       }
 
-      lines.push(`    const ws = new __OrigWS(url, protocols);`);
-      lines.push(`    const __store = function(data) {`);
-      lines.push(`      const __records = window.${storeKey}['${hookId}'];`);
-      lines.push(`      if (__records.length >= ${max}) __records.shift();`);
-      lines.push(`      __records.push(data);`);
-      if (config.store.console) {
-        lines.push(`      console.log('[${hookId}] ws', data);`);
-      }
-      lines.push(`    };`);
-
-      lines.push(
+      bodyLines.push(
+        `    const ws = new __OrigWS(url, protocols);`,
+        ...buildStoreHelperLines(ctx, 'ws', '    '),
         `    __store({ hookId: '${hookId}', target: 'websocket', event: 'connect', url: wsUrl, timestamp: Date.now() });`,
-      );
-
-      // Hook send
-      lines.push(`    const __origSend = ws.send.bind(ws);`);
-      lines.push(`    ws.send = function(data) {`);
-      lines.push(
+        `    const __origSend = ws.send.bind(ws);`,
+        `    ws.send = function(data) {`,
         `      __store({ hookId: '${hookId}', target: 'websocket', event: 'send', url: wsUrl, data, timestamp: Date.now() });`,
-      );
-      lines.push(`      return __origSend(data);`);
-      lines.push(`    };`);
-
-      // Hook onmessage
-      lines.push(`    ws.addEventListener('message', function(e) {`);
-      lines.push(
+        `      return __origSend(data);`,
+        `    };`,
+        `    ws.addEventListener('message', function(e) {`,
         `      __store({ hookId: '${hookId}', target: 'websocket', event: 'message', url: wsUrl, data: e.data, timestamp: Date.now() });`,
-      );
-      lines.push(`    });`);
-      lines.push(`    ws.addEventListener('close', function(e) {`);
-      lines.push(
+        `    });`,
+        `    ws.addEventListener('close', function(e) {`,
         `      __store({ hookId: '${hookId}', target: 'websocket', event: 'close', url: wsUrl, code: e.code, reason: e.reason, timestamp: Date.now() });`,
+        `    });`,
+        `    return ws;`,
+        `  };`,
+        `  window.WebSocket.prototype = __OrigWS.prototype;`,
+        `  window.WebSocket.CONNECTING = __OrigWS.CONNECTING;`,
+        `  window.WebSocket.OPEN = __OrigWS.OPEN;`,
+        `  window.WebSocket.CLOSING = __OrigWS.CLOSING;`,
+        `  window.WebSocket.CLOSED = __OrigWS.CLOSED;`,
       );
-      lines.push(`    });`);
 
-      lines.push(`    return ws;`);
-      lines.push(`  };`);
-      lines.push(`  window.WebSocket.prototype = __OrigWS.prototype;`);
-      lines.push(`  window.WebSocket.CONNECTING = __OrigWS.CONNECTING;`);
-      lines.push(`  window.WebSocket.OPEN = __OrigWS.OPEN;`);
-      lines.push(`  window.WebSocket.CLOSING = __OrigWS.CLOSING;`);
-      lines.push(`  window.WebSocket.CLOSED = __OrigWS.CLOSED;`);
-      lines.push(`  console.log('[${hookId}] ✅ Hooked: WebSocket');`);
-      lines.push(`})();`);
-
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: 'Hook: WebSocket',
+        readyMessage: `[${hookId}] ✅ Hooked: WebSocket`,
+        bodyLines,
+      });
     },
   };
 }
@@ -511,10 +477,8 @@ function createPropertyPlugin(): HookTypePlugin {
       return builder.intercept(`${obj}.${prop}`, `${obj}.${prop}`);
     },
     customBuild(builder, params) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId} = ctx;
       const obj = params.object as string;
       const prop = params.property as string;
 
@@ -523,109 +487,70 @@ function createPropertyPlugin(): HookTypePlugin {
           '[property] params.object and params.property are required',
         );
 
-      const lines: string[] = [
-        `// Hook: property ${obj}.${prop}`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const stackLine = buildStackFieldLine(config.capture.stack, '        ');
+      const bodyLines: string[] = [
         `  const __target = ${obj};`,
         `  const __desc = Object.getOwnPropertyDescriptor(__target, '${prop}') || {};`,
         `  let __value = __target['${prop}'];`,
         `  let __callCount = 0;`,
         ``,
-        `  const __store = function(data) {`,
-        `    const __records = window.${storeKey}['${hookId}'];`,
-        `    if (__records.length >= ${max}) __records.shift();`,
-        `    __records.push(data);`,
+        ...buildStoreHelperLines(ctx, 'prop', '  '),
+        ``,
+        `  Object.defineProperty(__target, '${prop}', {`,
+        `    configurable: true,`,
+        `    enumerable: __desc.enumerable !== false,`,
+        `    get() {`,
+        `      __callCount++;`,
+        `      const val = __desc.get ? __desc.get.call(this) : __value;`,
+        `      const hookData = {`,
+        `        hookId: '${hookId}', target: '${obj}.${prop}', operation: 'get',`,
+        `        value: val, timestamp: Date.now(), callCount: __callCount,`,
+        ...(stackLine ? [stackLine] : []),
+        `      };`,
       ];
 
-      if (config.store.console) {
-        lines.push(`    console.log('[${hookId}] prop', data);`);
-      }
-
-      lines.push(`  };`);
-      lines.push(``);
-      lines.push(`  Object.defineProperty(__target, '${prop}', {`);
-      lines.push(`    configurable: true,`);
-      lines.push(`    enumerable: __desc.enumerable !== false,`);
-      lines.push(`    get() {`);
-      lines.push(`      __callCount++;`);
-      lines.push(
-        `      const val = __desc.get ? __desc.get.call(this) : __value;`,
-      );
-      lines.push(`      const hookData = {`);
-      lines.push(
-        `        hookId: '${hookId}', target: '${obj}.${prop}', operation: 'get',`,
-      );
-      lines.push(
-        `        value: val, timestamp: Date.now(), callCount: __callCount,`,
-      );
-
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `        stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
-        );
-      }
-
-      lines.push(`      };`);
-
       if (config.lifecycle.before) {
-        lines.push(`      ${config.lifecycle.before}`);
+        bodyLines.push(`      ${config.lifecycle.before}`);
       }
 
-      lines.push(`      __store(hookData);`);
-      lines.push(`      return val;`);
-      lines.push(`    },`);
-      lines.push(`    set(newVal) {`);
-      lines.push(`      __callCount++;`);
-      lines.push(`      const hookData = {`);
-      lines.push(
+      bodyLines.push(
+        `      __store(hookData);`,
+        `      return val;`,
+        `    },`,
+        `    set(newVal) {`,
+        `      __callCount++;`,
+        `      const hookData = {`,
         `        hookId: '${hookId}', target: '${obj}.${prop}', operation: 'set',`,
-      );
-      lines.push(
         `        oldValue: __desc.get ? __desc.get.call(this) : __value,`,
-      );
-      lines.push(
         `        newValue: newVal, timestamp: Date.now(), callCount: __callCount,`,
+        ...(stackLine ? [stackLine] : []),
+        `      };`,
       );
-
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `        stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
-        );
-      }
-
-      lines.push(`      };`);
 
       if (config.lifecycle.after) {
-        lines.push(`      ${config.lifecycle.after}`);
+        bodyLines.push(`      ${config.lifecycle.after}`);
       }
 
       if (config.action === 'block') {
-        lines.push(`      hookData.blocked = true;`);
-        lines.push(`      __store(hookData);`);
-        lines.push(`      return;`);
+        bodyLines.push(
+          `      hookData.blocked = true;`,
+          `      __store(hookData);`,
+          `      return;`,
+        );
       } else {
-        lines.push(`      __store(hookData);`);
-        lines.push(
+        bodyLines.push(
+          `      __store(hookData);`,
           `      if (__desc.set) { __desc.set.call(this, newVal); } else { __value = newVal; }`,
         );
       }
 
-      lines.push(`    },`);
-      lines.push(`  });`);
-      lines.push(
-        `  console.log('[${hookId}] ✅ Hooked: ${obj}.${prop} (property)');`,
-      );
-      lines.push(`})();`);
+      bodyLines.push(`    },`, `  });`);
 
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: `Hook: property ${obj}.${prop}`,
+        readyMessage: `[${hookId}] ✅ Hooked: ${obj}.${prop} (property)`,
+        bodyLines,
+      });
     },
   };
 }
@@ -645,19 +570,11 @@ function createEventPlugin(): HookTypePlugin {
       );
     },
     customBuild(builder, params) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId, maxRecords} = ctx;
       const eventName = params.eventName as string | undefined;
 
-      const lines: string[] = [
-        `// Hook: addEventListener`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  const __origAdd = EventTarget.prototype.addEventListener;`,
         `  let __callCount = 0;`,
         ``,
@@ -666,71 +583,60 @@ function createEventPlugin(): HookTypePlugin {
       ];
 
       if (eventName) {
-        lines.push(`    if (type !== ${JSON.stringify(eventName)}) {`);
-        lines.push(
+        bodyLines.push(
+          `    if (type !== ${JSON.stringify(eventName)}) {`,
           `      return __origAdd.call(this, type, listener, options);`,
+          `    }`,
         );
-        lines.push(`    }`);
       }
 
-      lines.push(`    const hookData = {`);
-      lines.push(`      hookId: '${hookId}', target: 'addEventListener',`);
-      lines.push(
+      const stackLine = buildStackFieldLine(config.capture.stack, '      ');
+      bodyLines.push(
+        `    const hookData = {`,
+        `      hookId: '${hookId}', target: 'addEventListener',`,
         `      eventType: type, element: this.tagName || this.constructor.name,`,
+        `      timestamp: Date.now(), callCount: __callCount,`,
+        ...(stackLine ? [stackLine] : []),
+        `    };`,
       );
-      lines.push(`      timestamp: Date.now(), callCount: __callCount,`);
-
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `      stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
-        );
-      }
-
-      lines.push(`    };`);
 
       if (config.lifecycle.before) {
-        lines.push(`    const args = [type, listener, options];`);
-        lines.push(`    ${config.lifecycle.before}`);
+        bodyLines.push(
+          `    const args = [type, listener, options];`,
+          `    ${config.lifecycle.before}`,
+        );
       }
 
-      lines.push(`    const __records = window.${storeKey}['${hookId}'];`);
-      lines.push(`    if (__records.length >= ${max}) __records.shift();`);
-      lines.push(`    __records.push(hookData);`);
+      bodyLines.push(...buildPushRecordLines(ctx, 'hookData', '    '));
 
       if (config.store.console) {
-        lines.push(`    console.log('[${hookId}] event', type, hookData);`);
+        bodyLines.push(`    console.log('[${hookId}] event', type, hookData);`);
       }
 
       if (config.action === 'block') {
-        lines.push(`    hookData.blocked = true;`);
-        lines.push(`    return;`);
+        bodyLines.push(`    hookData.blocked = true;`, `    return;`);
       } else {
-        // 包装 listener 以监控事件触发
-        lines.push(`    const __wrappedListener = function(e) {`);
-        lines.push(`      const fireData = {`);
-        lines.push(
+        bodyLines.push(
+          `    const __wrappedListener = function(e) {`,
+          `      const fireData = {`,
           `        hookId: '${hookId}', target: 'eventFired', eventType: type,`,
-        );
-        lines.push(`        timestamp: Date.now(),`);
-        lines.push(`      };`);
-        lines.push(`      if (__records.length >= ${max}) __records.shift();`);
-        lines.push(`      __records.push(fireData);`);
-        lines.push(`      return listener.call(this, e);`);
-        lines.push(`    };`);
-        lines.push(
+          `        timestamp: Date.now(),`,
+          `      };`,
+          `      if (__records.length >= ${maxRecords}) __records.shift();`,
+          `      __records.push(fireData);`,
+          `      return listener.call(this, e);`,
+          `    };`,
           `    return __origAdd.call(this, type, __wrappedListener, options);`,
         );
       }
 
-      lines.push(`  };`);
-      lines.push(
-        `  console.log('[${hookId}] ✅ Hooked: addEventListener${eventName ? ' (' + eventName + ')' : ''}');`,
-      );
-      lines.push(`})();`);
+      bodyLines.push(`  };`);
 
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: 'Hook: addEventListener',
+        readyMessage: `[${hookId}] ✅ Hooked: addEventListener${eventName ? ' (' + eventName + ')' : ''}`,
+        bodyLines,
+      });
     },
   };
 }
@@ -747,19 +653,12 @@ function createTimerPlugin(): HookTypePlugin {
       return builder.intercept('window.setTimeout', 'timer');
     },
     customBuild(builder, params) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId} = ctx;
       const timerType = (params.timerType as string) || 'both';
+      const stackLine = buildStackFieldLine(config.capture.stack, '        ');
 
-      const lines: string[] = [
-        `// Hook: timers (${timerType})`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  let __callCount = 0;`,
         ``,
         `  function __hookTimer(name) {`,
@@ -770,50 +669,37 @@ function createTimerPlugin(): HookTypePlugin {
         `        hookId: '${hookId}', target: name, delay: delay || 0,`,
         `        timestamp: Date.now(), callCount: __callCount,`,
         `        fnPreview: typeof fn === 'function' ? fn.toString().slice(0, 200) : String(fn).slice(0, 200),`,
+        ...(stackLine ? [stackLine] : []),
+        `      };`,
+        ...buildPushRecordLines(ctx, 'hookData', '      '),
       ];
 
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `        stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
-        );
-      }
-
-      lines.push(`      };`);
-      lines.push(`      const __records = window.${storeKey}['${hookId}'];`);
-      lines.push(`      if (__records.length >= ${max}) __records.shift();`);
-      lines.push(`      __records.push(hookData);`);
-
       if (config.store.console) {
-        lines.push(
+        bodyLines.push(
           `      console.log('[${hookId}]', name, delay + 'ms', hookData);`,
         );
       }
 
       if (config.action === 'block') {
-        lines.push(`      hookData.blocked = true;`);
-        lines.push(`      return -1;`);
+        bodyLines.push(`      hookData.blocked = true;`, `      return -1;`);
       } else {
-        lines.push(`      return __orig.call(window, fn, delay, ...rest);`);
+        bodyLines.push(`      return __orig.call(window, fn, delay, ...rest);`);
       }
 
-      lines.push(`    };`);
-      lines.push(`  }`);
+      bodyLines.push(`    };`, `  }`);
 
       if (timerType === 'setTimeout' || timerType === 'both') {
-        lines.push(`  __hookTimer('setTimeout');`);
+        bodyLines.push(`  __hookTimer('setTimeout');`);
       }
       if (timerType === 'setInterval' || timerType === 'both') {
-        lines.push(`  __hookTimer('setInterval');`);
+        bodyLines.push(`  __hookTimer('setInterval');`);
       }
 
-      lines.push(
-        `  console.log('[${hookId}] ✅ Hooked: timers (${timerType})');`,
-      );
-      lines.push(`})();`);
-
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: `Hook: timers (${timerType})`,
+        readyMessage: `[${hookId}] ✅ Hooked: timers (${timerType})`,
+        bodyLines,
+      });
     },
   };
 }
@@ -829,19 +715,12 @@ function createLocalStoragePlugin(): HookTypePlugin {
       return builder.intercept('Storage.prototype.setItem', 'localStorage');
     },
     customBuild(builder, params) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId} = ctx;
       const keyPattern = params.keyPattern as string | undefined;
+      const stackLine = buildStackFieldLine(config.capture.stack, '        ');
 
-      const lines: string[] = [
-        `// Hook: localStorage`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  let __callCount = 0;`,
         ``,
         `  const __methods = ['getItem', 'setItem', 'removeItem'];`,
@@ -855,65 +734,56 @@ function createLocalStoragePlugin(): HookTypePlugin {
       ];
 
       if (keyPattern) {
-        lines.push(
+        bodyLines.push(
           `      if (!String(key).match(new RegExp(${JSON.stringify(keyPattern)}))) {`,
-        );
-        lines.push(
           `        return __originals[method].call(this, key, ...rest);`,
+          `      }`,
         );
-        lines.push(`      }`);
       }
 
-      lines.push(`      const hookData = {`);
-      lines.push(
+      bodyLines.push(
+        `      const hookData = {`,
         `        hookId: '${hookId}', target: 'localStorage.' + method,`,
-      );
-      lines.push(
         `        key, value: rest[0], timestamp: Date.now(), callCount: __callCount,`,
+        ...(stackLine ? [stackLine] : []),
+        `      };`,
       );
-
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `        stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
-        );
-      }
-
-      lines.push(`      };`);
 
       if (config.lifecycle.before) {
-        lines.push(`      const args = [key, ...rest];`);
-        lines.push(`      ${config.lifecycle.before}`);
+        bodyLines.push(
+          `      const args = [key, ...rest];`,
+          `      ${config.lifecycle.before}`,
+        );
       }
 
-      lines.push(`      const __records = window.${storeKey}['${hookId}'];`);
-      lines.push(`      if (__records.length >= ${max}) __records.shift();`);
-      lines.push(`      __records.push(hookData);`);
+      bodyLines.push(...buildPushRecordLines(ctx, 'hookData', '      '));
 
       if (config.store.console) {
-        lines.push(
+        bodyLines.push(
           `      console.log('[${hookId}] localStorage.' + method, key, hookData);`,
         );
       }
 
       if (config.action === 'block') {
-        lines.push(`      hookData.blocked = true;`);
-        lines.push(`      return method === 'getItem' ? null : undefined;`);
-      } else {
-        lines.push(
-          `      const result = __originals[method].call(this, key, ...rest);`,
+        bodyLines.push(
+          `      hookData.blocked = true;`,
+          `      return method === 'getItem' ? null : undefined;`,
         );
-        lines.push(`      if (method === 'getItem') hookData.result = result;`);
-        lines.push(`      return result;`);
+      } else {
+        bodyLines.push(
+          `      const result = __originals[method].call(this, key, ...rest);`,
+          `      if (method === 'getItem') hookData.result = result;`,
+          `      return result;`,
+        );
       }
 
-      lines.push(`    };`);
-      lines.push(`  });`);
-      lines.push(`  console.log('[${hookId}] ✅ Hooked: localStorage');`);
-      lines.push(`})();`);
+      bodyLines.push(`    };`, `  });`);
 
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: 'Hook: localStorage',
+        readyMessage: `[${hookId}] ✅ Hooked: localStorage`,
+        bodyLines,
+      });
     },
   };
 }
@@ -929,21 +799,11 @@ function createCookiePlugin(): HookTypePlugin {
       return builder.intercept('document.cookie', 'cookie');
     },
     customBuild(builder) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
-      const stackExpr = config.capture.stack
-        ? `        stack: new Error().stack.split('\\n').slice(2, ${typeof config.capture.stack === 'number' ? 2 + config.capture.stack : 12}).join('\\n'),`
-        : '';
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId} = ctx;
+      const stackLine = buildStackFieldLine(config.capture.stack, '        ');
 
-      const lines: string[] = [
-        `// Hook: document.cookie`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  const __desc = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie') || Object.getOwnPropertyDescriptor(HTMLDocument.prototype, 'cookie');`,
         `  if (!__desc) { console.warn('[${hookId}] Cannot hook document.cookie'); return; }`,
         `  let __callCount = 0;`,
@@ -956,16 +816,16 @@ function createCookiePlugin(): HookTypePlugin {
         `      const hookData = {`,
         `        hookId: '${hookId}', target: 'document.cookie', operation: 'get',`,
         `        value: val, timestamp: Date.now(), callCount: __callCount,`,
-        stackExpr,
+        ...(stackLine ? [stackLine] : []),
         `      };`,
-        `      const __records = window.${storeKey}['${hookId}'];`,
-        `      if (__records.length >= ${max}) __records.shift();`,
-        `      __records.push(hookData);`,
+        ...buildPushRecordLines(ctx, 'hookData', '      '),
       ];
       if (config.store.console) {
-        lines.push(`      console.log('[${hookId}] cookie get', hookData);`);
+        bodyLines.push(
+          `      console.log('[${hookId}] cookie get', hookData);`,
+        );
       }
-      lines.push(
+      bodyLines.push(
         `      return val;`,
         `    },`,
         `    set(val) {`,
@@ -973,32 +833,30 @@ function createCookiePlugin(): HookTypePlugin {
         `      const hookData = {`,
         `        hookId: '${hookId}', target: 'document.cookie', operation: 'set',`,
         `        value: val, timestamp: Date.now(), callCount: __callCount,`,
-        stackExpr,
+        ...(stackLine ? [stackLine] : []),
         `      };`,
       );
       if (config.lifecycle.before) {
-        lines.push(`      const args = [val]; ${config.lifecycle.before}`);
+        bodyLines.push(`      const args = [val]; ${config.lifecycle.before}`);
       }
       if (config.action === 'block') {
-        lines.push(`      hookData.blocked = true;`);
+        bodyLines.push(`      hookData.blocked = true;`);
       } else {
-        lines.push(`      __desc.set.call(this, val);`);
+        bodyLines.push(`      __desc.set.call(this, val);`);
       }
-      lines.push(
-        `      const __records = window.${storeKey}['${hookId}'];`,
-        `      if (__records.length >= ${max}) __records.shift();`,
-        `      __records.push(hookData);`,
-      );
+      bodyLines.push(...buildPushRecordLines(ctx, 'hookData', '      '));
       if (config.store.console) {
-        lines.push(`      console.log('[${hookId}] cookie set', hookData);`);
+        bodyLines.push(
+          `      console.log('[${hookId}] cookie set', hookData);`,
+        );
       }
-      lines.push(
-        `    },`,
-        `  });`,
-        `  console.log('[${hookId}] ✅ Hooked: document.cookie');`,
-        `})();`,
-      );
-      return lines.join('\n');
+      bodyLines.push(`    },`, `  });`);
+
+      return wrapHookIIFE(ctx, {
+        headerComment: 'Hook: document.cookie',
+        readyMessage: `[${hookId}] ✅ Hooked: document.cookie`,
+        bodyLines,
+      });
     },
   };
 }
@@ -1014,18 +872,11 @@ function createEvalPlugin(): HookTypePlugin {
       return builder.intercept('window.eval', 'eval');
     },
     customBuild(builder) {
-      const config = builder.getConfig();
-      const hookId = config.hookId;
-      const storeKey = config.store.globalKey || '__hookStore';
-      const max = config.store.maxRecords || 500;
+      const ctx = createHookScriptContext(builder);
+      const {config, hookId} = ctx;
+      const stackLine = buildStackFieldLine(config.capture.stack, '      ');
 
-      const lines: string[] = [
-        `// Hook: eval & Function`,
-        `// ID: ${hookId}`,
-        `(function() {`,
-        `  'use strict';`,
-        `  if (!window.${storeKey}) window.${storeKey} = {};`,
-        `  if (!window.${storeKey}['${hookId}']) window.${storeKey}['${hookId}'] = [];`,
+      const bodyLines: string[] = [
         `  const __origEval = window.eval;`,
         `  const __origFunction = window.Function;`,
         `  let __callCount = 0;`,
@@ -1037,66 +888,53 @@ function createEvalPlugin(): HookTypePlugin {
         `      callCount: __callCount,`,
         `      codePreview: String(code).slice(0, 500),`,
         `      codeLength: String(code).length,`,
+        ...(stackLine ? [stackLine] : []),
+        `    };`,
       ];
 
-      if (config.capture.stack) {
-        const maxFrames =
-          typeof config.capture.stack === 'number' ? config.capture.stack : 10;
-        lines.push(
-          `      stack: new Error().stack.split('\\n').slice(2, ${2 + maxFrames}).join('\\n'),`,
-        );
-      }
-
-      lines.push(`    };`);
-
       if (config.store.console) {
-        lines.push(`    console.log('[${hookId}] eval', hookData);`);
+        bodyLines.push(`    console.log('[${hookId}] eval', hookData);`);
       }
 
-      lines.push(`    const __records = window.${storeKey}['${hookId}'];`);
-      lines.push(`    if (__records.length >= ${max}) __records.shift();`);
-      lines.push(`    __records.push(hookData);`);
+      bodyLines.push(...buildPushRecordLines(ctx, 'hookData', '    '));
 
       if (config.action === 'block') {
-        lines.push(`    hookData.blocked = true;`);
-        lines.push(`    return undefined;`);
+        bodyLines.push(`    hookData.blocked = true;`, `    return undefined;`);
       } else {
-        lines.push(`    return __origEval.call(this, code);`);
+        bodyLines.push(`    return __origEval.call(this, code);`);
       }
-      lines.push(`  };`);
+      bodyLines.push(`  };`);
 
-      // Function constructor
-      lines.push(`  window.Function = function(...funcArgs) {`);
-      lines.push(`    __callCount++;`);
-      lines.push(`    const hookData = {`);
-      lines.push(
+      bodyLines.push(
+        `  window.Function = function(...funcArgs) {`,
+        `    __callCount++;`,
+        `    const hookData = {`,
         `      hookId: '${hookId}', target: 'Function', timestamp: Date.now(),`,
-      );
-      lines.push(`      callCount: __callCount,`);
-      lines.push(
+        `      callCount: __callCount,`,
         `      codePreview: funcArgs.map(a => String(a).slice(0, 200)).join(', '),`,
+        `    };`,
       );
-      lines.push(`    };`);
 
       if (config.store.console) {
-        lines.push(`    console.log('[${hookId}] Function()', hookData);`);
+        bodyLines.push(`    console.log('[${hookId}] Function()', hookData);`);
       }
 
-      lines.push(`    const __records = window.${storeKey}['${hookId}'];`);
-      lines.push(`    if (__records.length >= ${max}) __records.shift();`);
-      lines.push(`    __records.push(hookData);`);
-      lines.push(`    return new __origFunction(...funcArgs);`);
-      lines.push(`  };`);
-      lines.push(`  window.Function.prototype = __origFunction.prototype;`);
-      lines.push(`  window.__mcp_hooks__ = window.__mcp_hooks__ || {};`);
-      lines.push(
-        `  window.__mcp_hooks__[${JSON.stringify(hookId)}] = { target: 'eval & Function', restore: function() { window.eval = __origEval; window.Function = __origFunction; } };`,
+      bodyLines.push(
+        ...buildPushRecordLines(ctx, 'hookData', '    '),
+        `    return new __origFunction(...funcArgs);`,
+        `  };`,
+        `  window.Function.prototype = __origFunction.prototype;`,
       );
 
-      lines.push(`  console.log('[${hookId}] ✅ Hooked: eval & Function');`);
-      lines.push(`})();`);
-
-      return lines.join('\n');
+      return wrapHookIIFE(ctx, {
+        headerComment: 'Hook: eval & Function',
+        readyMessage: `[${hookId}] ✅ Hooked: eval & Function`,
+        bodyLines,
+        restore: {
+          target: 'eval & Function',
+          body: 'window.eval = __origEval; window.Function = __origFunction;',
+        },
+      });
     },
   };
 }

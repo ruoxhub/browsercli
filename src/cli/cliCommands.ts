@@ -117,153 +117,124 @@ function makeArgSlot(argName: string, spec: ToolArgSpec): PositionalSlot {
   };
 }
 
+type OverrideSlotBuilder = (
+  argSpecs: ToolArgSpecMap,
+) => PositionalSlot[] | undefined;
+
+function assertNever(value: never): never {
+  throw new Error(`Unexpected positional target: ${JSON.stringify(value)}`);
+}
+
+function optionalArgSlot(argName: string): OverrideSlotBuilder {
+  return argSpecs =>
+    argSpecs[argName] ? [makeArgSlot(argName, argSpecs[argName])] : undefined;
+}
+
+function elementTargetSlot(
+  name: string,
+  uidArg: string,
+  selectorArg: string,
+  description: string,
+): PositionalSlot {
+  return {
+    name,
+    target: {kind: 'element', uidArg, selectorArg},
+    type: 'string',
+    required: false,
+    description,
+  };
+}
+
+const TARGET_ELEMENT_DESC =
+  '元素 uid（如 1_4）或定位器（CSS/role=/text=/xpath=），可用 --uid / --selector 替代';
+
 /**
- * 主参数在 schema 中因双模/二选一而标记为 optional 的工具位置参数表。
+ * 主参数在 schema 中因双模/二选一而标记为 optional 的工具位置参数策略表。
  */
+const OVERRIDE_SLOT_BUILDERS: Readonly<Record<string, OverrideSlotBuilder>> = {
+  select_page: optionalArgSlot('pageId'),
+  close_page: optionalArgSlot('pageId'),
+  evaluate_script: optionalArgSlot('function'),
+  navigate_page: () => [
+    {
+      name: 'target',
+      target: {kind: 'nav'},
+      type: 'string',
+      required: false,
+      description:
+        '目标 URL 或导航动作（back / forward / reload），可用 --url / --type 替代',
+    },
+  ],
+  click: () => [
+    elementTargetSlot('target', 'uid', 'selector', TARGET_ELEMENT_DESC),
+  ],
+  hover: () => [
+    elementTargetSlot('target', 'uid', 'selector', TARGET_ELEMENT_DESC),
+  ],
+  get_css_styles: () => [
+    elementTargetSlot('target', 'uid', 'selector', TARGET_ELEMENT_DESC),
+  ],
+  fill: argSpecs => [
+    elementTargetSlot('target', 'uid', 'selector', TARGET_ELEMENT_DESC),
+    ...(argSpecs.value ? [makeArgSlot('value', argSpecs.value)] : []),
+  ],
+  upload_file: () => [
+    elementTargetSlot(
+      'target',
+      'uid',
+      'selector',
+      '元素 uid（如 1_4）或定位器，可用 --uid / --selector 替代',
+    ),
+    {
+      name: 'files',
+      target: {kind: 'uploadFiles'},
+      type: 'string',
+      required: false,
+      variadic: true,
+      description:
+        '要上传的一个或多个本地文件路径，可用 --filePath / --filePaths 替代',
+    },
+  ],
+  drag: () => [
+    elementTargetSlot(
+      'from',
+      'fromUid',
+      'fromSelector',
+      '拖拽源元素 uid 或定位器，可用 --fromUid / --fromSelector 替代',
+    ),
+    elementTargetSlot(
+      'to',
+      'toUid',
+      'toSelector',
+      '拖拽目标元素 uid 或定位器，可用 --toUid / --toSelector 替代',
+    ),
+  ],
+  click_at: argSpecs => [
+    {
+      name: 'x',
+      target: {kind: 'clickAtX'},
+      type: 'string',
+      required: false,
+      description:
+        '视口 X 坐标（配合 y 使用），或单个元素 uid/定位器，可用 --x/--y/--uid/--selector 替代',
+    },
+    ...(argSpecs.y ? [makeArgSlot('y', argSpecs.y)] : []),
+  ],
+  get_network_request: optionalArgSlot('reqid'),
+  get_script_source: optionalArgSlot('scriptId'),
+  break_on_xhr: optionalArgSlot('url'),
+  remove_xhr_breakpoint: optionalArgSlot('url'),
+  mock_network: optionalArgSlot('route'),
+  remove_network_mock: optionalArgSlot('route'),
+  wasm_dump: optionalArgSlot('moduleIndex'),
+};
+
 function getOverrideSlots(
   toolName: string,
   argSpecs: ToolArgSpecMap,
 ): PositionalSlot[] | undefined {
-  switch (toolName) {
-    case 'select_page':
-    case 'close_page':
-      return argSpecs.pageId
-        ? [makeArgSlot('pageId', argSpecs.pageId)]
-        : undefined;
-
-    case 'evaluate_script':
-      if (!argSpecs.function) return undefined;
-      return [makeArgSlot('function', argSpecs.function)];
-
-    case 'navigate_page':
-      return [
-        {
-          name: 'target',
-          target: {kind: 'nav'},
-          type: 'string',
-          required: false,
-          description:
-            '目标 URL 或导航动作（back / forward / reload），可用 --url / --type 替代',
-        },
-      ];
-
-    case 'click':
-    case 'hover':
-    case 'get_css_styles':
-      return [
-        {
-          name: 'target',
-          target: {kind: 'element', uidArg: 'uid', selectorArg: 'selector'},
-          type: 'string',
-          required: false,
-          description:
-            '元素 uid（如 1_4）或定位器（CSS/role=/text=/xpath=），可用 --uid / --selector 替代',
-        },
-      ];
-
-    case 'fill':
-      return [
-        {
-          name: 'target',
-          target: {kind: 'element', uidArg: 'uid', selectorArg: 'selector'},
-          type: 'string',
-          required: false,
-          description:
-            '元素 uid（如 1_4）或定位器（CSS/role=/text=/xpath=），可用 --uid / --selector 替代',
-        },
-        ...(argSpecs.value ? [makeArgSlot('value', argSpecs.value)] : []),
-      ];
-
-    case 'upload_file':
-      return [
-        {
-          name: 'target',
-          target: {kind: 'element', uidArg: 'uid', selectorArg: 'selector'},
-          type: 'string',
-          required: false,
-          description:
-            '元素 uid（如 1_4）或定位器，可用 --uid / --selector 替代',
-        },
-        {
-          name: 'files',
-          target: {kind: 'uploadFiles'},
-          type: 'string',
-          required: false,
-          variadic: true,
-          description:
-            '要上传的一个或多个本地文件路径，可用 --filePath / --filePaths 替代',
-        },
-      ];
-
-    case 'drag':
-      return [
-        {
-          name: 'from',
-          target: {
-            kind: 'element',
-            uidArg: 'fromUid',
-            selectorArg: 'fromSelector',
-          },
-          type: 'string',
-          required: false,
-          description:
-            '拖拽源元素 uid 或定位器，可用 --fromUid / --fromSelector 替代',
-        },
-        {
-          name: 'to',
-          target: {
-            kind: 'element',
-            uidArg: 'toUid',
-            selectorArg: 'toSelector',
-          },
-          type: 'string',
-          required: false,
-          description:
-            '拖拽目标元素 uid 或定位器，可用 --toUid / --toSelector 替代',
-        },
-      ];
-
-    case 'click_at':
-      return [
-        {
-          name: 'x',
-          target: {kind: 'clickAtX'},
-          type: 'string',
-          required: false,
-          description:
-            '视口 X 坐标（配合 y 使用），或单个元素 uid/定位器，可用 --x/--y/--uid/--selector 替代',
-        },
-        ...(argSpecs.y ? [makeArgSlot('y', argSpecs.y)] : []),
-      ];
-
-    case 'get_network_request':
-      return argSpecs.reqid
-        ? [makeArgSlot('reqid', argSpecs.reqid)]
-        : undefined;
-
-    case 'get_script_source':
-      return argSpecs.scriptId
-        ? [makeArgSlot('scriptId', argSpecs.scriptId)]
-        : undefined;
-
-    case 'break_on_xhr':
-    case 'remove_xhr_breakpoint':
-      return argSpecs.url ? [makeArgSlot('url', argSpecs.url)] : undefined;
-
-    case 'mock_network':
-    case 'remove_network_mock':
-      return argSpecs.route
-        ? [makeArgSlot('route', argSpecs.route)]
-        : undefined;
-
-    case 'wasm_dump':
-      return argSpecs.moduleIndex
-        ? [makeArgSlot('moduleIndex', argSpecs.moduleIndex)]
-        : undefined;
-
-    default:
-      return undefined;
-  }
+  if (!Object.hasOwn(OVERRIDE_SLOT_BUILDERS, toolName)) return undefined;
+  return OVERRIDE_SLOT_BUILDERS[toolName](argSpecs);
 }
 
 /**
@@ -504,6 +475,8 @@ function isSlotSatisfied(
         toolArgs.uid !== undefined ||
         toolArgs.selector !== undefined
       );
+    default:
+      return assertNever(slot.target);
   }
 }
 
@@ -517,6 +490,59 @@ function assignElementTarget(
     toolArgs[uidArg] = rawValue;
   } else {
     toolArgs[selectorArg] = rawValue;
+  }
+}
+
+function applyPositionalSlot(
+  slot: PositionalSlot,
+  raw: string,
+  toolArgs: Record<string, unknown>,
+  argSpecs: ToolArgSpecMap,
+  coerce: (raw: unknown, spec?: ToolArgSpec) => unknown,
+): void {
+  switch (slot.target.kind) {
+    case 'element':
+      assignElementTarget(
+        toolArgs,
+        raw,
+        slot.target.uidArg,
+        slot.target.selectorArg,
+      );
+      break;
+
+    case 'nav':
+      if (NAV_ACTIONS.has(raw)) {
+        toolArgs.type = raw;
+      } else {
+        toolArgs.url = raw;
+      }
+      break;
+
+    case 'clickAtX':
+      if (NUMBER_RE.test(raw)) {
+        toolArgs.x = Number(raw);
+      } else if (toolArgs.y === undefined) {
+        assignElementTarget(toolArgs, raw, 'uid', 'selector');
+      } else {
+        toolArgs.x = coerce(raw, argSpecs.x);
+      }
+      break;
+
+    case 'uploadFiles':
+      toolArgs.filePath = raw;
+      break;
+
+    case 'arg': {
+      const argName = slot.target.argName;
+      const coerced = coerce(raw, argSpecs[argName]);
+      if (coerced !== undefined) {
+        toolArgs[argName] = coerced;
+      }
+      break;
+    }
+
+    default:
+      assertNever(slot.target);
   }
 }
 
@@ -584,42 +610,6 @@ export function applyPositionalArgs(
     }
 
     const raw = positionals[posIdx++];
-    switch (slot.target.kind) {
-      case 'element':
-        assignElementTarget(
-          toolArgs,
-          raw,
-          slot.target.uidArg,
-          slot.target.selectorArg,
-        );
-        break;
-
-      case 'nav':
-        if (NAV_ACTIONS.has(raw)) {
-          toolArgs.type = raw;
-        } else {
-          toolArgs.url = raw;
-        }
-        break;
-
-      case 'clickAtX':
-        if (NUMBER_RE.test(raw)) {
-          toolArgs.x = Number(raw);
-        } else if (toolArgs.y === undefined) {
-          assignElementTarget(toolArgs, raw, 'uid', 'selector');
-        } else {
-          toolArgs.x = coerce(raw, argSpecs.x);
-        }
-        break;
-
-      case 'arg': {
-        const argName = slot.target.argName;
-        const coerced = coerce(raw, argSpecs[argName]);
-        if (coerced !== undefined) {
-          toolArgs[argName] = coerced;
-        }
-        break;
-      }
-    }
+    applyPositionalSlot(slot, raw, toolArgs, argSpecs, coerce);
   }
 }

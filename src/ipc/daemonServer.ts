@@ -30,8 +30,8 @@ import {
   parseBrowserDisconnectBody,
 } from '../worker/browserRequests.js';
 import type {JobStore} from '../worker/JobStore.js';
+import type {SessionContext} from '../worker/SessionContext.js';
 import type {ToolAdapter} from '../worker/ToolAdapter.js';
-import type {ToolContextProvider} from '../worker/ToolContext.js';
 import {
   raceWithAbort,
   WorkerBusyError,
@@ -45,7 +45,7 @@ export interface DaemonDeps {
   sessionName: string;
   version: string;
   startedAt: number;
-  contextProvider: ToolContextProvider;
+  contextProvider: SessionContext;
   toolAdapter: Pick<ToolAdapter, 'executeTool'>;
   jobStore: JobStore;
   wsHub: WsHub;

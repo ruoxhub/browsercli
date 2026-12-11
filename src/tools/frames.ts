@@ -6,39 +6,12 @@
 
 import {type Frame, zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
-import type {ToolContextProvider} from '../worker/ToolContext.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import {definePageTool} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
-
-/** Frame 条目信息 */
-export interface FrameInfo {
-  /** 在 page.frames() 中的索引 */
-  index: number;
-  /** Frame URL */
-  url: string;
-  /** Frame name（可能为空） */
-  name?: string;
-  /** 嵌套深度（0 = 主 frame） */
-  depth: number;
-  /** 是否为当前选中的 Frame */
-  selected?: boolean;
-}
-
-/** list_frames 返回的 data 结构 */
-export interface ListFramesData {
-  frameInfos: FrameInfo[];
-  selectedIndex: number;
-}
-
-/** select_frame 返回的 data 结构 */
-export interface SelectFrameData {
-  selectedIndex: number;
-  selectedName?: string;
-}
 
 // ─── listFrames.ts ───────────────────────────────────────
 
@@ -69,9 +42,7 @@ export const listFrames = definePageTool({
   },
   schema: {},
   handler: async (request, response, context) => {
-    const runtime = context as unknown as ToolContextProvider;
-
-    const page = request.page?.rawPage ?? runtime.getSelectedPage();
+    const page = request.page?.rawPage ?? context.getSelectedPage();
     if (!page) {
       throw createToolError(
         ErrorCodes.PAGE_REQUIRED,
@@ -83,7 +54,7 @@ export const listFrames = definePageTool({
     try {
       const frames = page.frames();
       const currentFrame =
-        request.page?.getSelectedFrame() ?? runtime.getSelectedFrame();
+        request.page?.getSelectedFrame() ?? context.getSelectedFrame();
 
       if (frames.length === 0) {
         response.setStructuredContent({

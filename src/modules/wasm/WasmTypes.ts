@@ -351,30 +351,3 @@ export interface WasmAnalysisResult {
   fingerprints: WasmFunctionFingerprint[];
   summaryLines: string[];
 }
-
-export interface WasmFunctionDisassemblySummary {
-  name: string;
-  index?: number;
-  paramCount: number;
-  resultCount: number;
-  instructionCount: number;
-  callCount: number;
-  indirectCallCount: number;
-  memoryLoadCount: number;
-  memoryStoreCount: number;
-  localAccessCount: number;
-  suspiciousTags: string[];
-  preview: string[];
-}
-
-export interface WasmDecompileResult {
-  moduleId?: string;
-  hash?: string;
-  size: number;
-  wat: string;
-  lineCount: number;
-  functionCount: number;
-  importCount: number;
-  exportCount: number;
-  functionSummaries: WasmFunctionDisassemblySummary[];
-}

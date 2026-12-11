@@ -34,14 +34,6 @@ export type SmartMode = 'summary' | 'priority' | 'incremental' | 'full';
 /** 返回模式 */
 export type ReturnMode = 'full' | 'summary' | 'pattern' | 'top-priority';
 
-/** 文件类型 */
-export type ScriptType =
-  | 'inline'
-  | 'external'
-  | 'dynamic'
-  | 'service-worker'
-  | 'web-worker';
-
 /** collectCode 参数 */
 export interface CollectCodeParams {
   url: string;
@@ -117,17 +109,6 @@ export interface CollectCodeResult extends CollectorResult {
   tooltype: 'collect_code';
   data: CollectCodeData | null;
   suggestion?: string;
-}
-
-/** collectionDiff 返回结果 */
-export interface CollectionDiffResult extends CollectorResult {
-  tooltype: 'collection_diff';
-  data: CollectionDiffData;
-}
-
-/** Collector 运行时服务（依赖注入） */
-export interface CollectorRuntimeServices {
-  collector: CodeCollector;
 }
 
 // ─── collectCode.ts ──────────────────────────────────────

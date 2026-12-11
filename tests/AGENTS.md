@@ -12,7 +12,6 @@ This AGENTS.md scopes guidance to `tests`. Parent AGENTS guidance still applies 
 ## Current Layout
 
 ### Files
-- `new-tools.test.js`
 - `README.md`
 - `setup.js`
 - `setup.ts`
@@ -21,6 +20,8 @@ This AGENTS.md scopes guidance to `tests`. Parent AGENTS guidance still applies 
 - `.tmp/`
 - `bin/`
 - `daemon/`
+- `e2e/`
+- `fixtures/`
 - `integration/`
 - `manual/`
 - `performance/`

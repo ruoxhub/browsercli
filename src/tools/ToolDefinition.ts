@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {TrafficSummary} from '../formatters/websocketFormatter.js';
 import type {BrowserTargetInspector} from '../modules/browser/BrowserTargetInspector.js';
 import type {
   ScreenRecorderData,
@@ -22,8 +21,6 @@ import type {
   WaitForEventsResult,
 } from '../modules/browser/WaitForHelper.js';
 import type {CodeCollector} from '../modules/collector/CodeCollector.js';
-import type {DOMInspector} from '../modules/collector/DOMInspector.js';
-import type {PageController} from '../modules/collector/PageController.js';
 import type {DebuggerManager} from '../modules/debugger/DebuggerManager.js';
 import type {
   Logpoint,
@@ -33,7 +30,6 @@ import type {
   HookDataRecord,
   HookManager,
   HookStore,
-  HookTypeRegistry,
   PersistentHookRegistry,
 } from '../modules/hook/index.js';
 import type {NetworkModule} from '../modules/network/index.js';
@@ -47,18 +43,10 @@ import type {
   RequestInitiator,
   WebSocketData,
 } from '../modules/network/NetworkTypes.js';
-import type {
-  ExtendedSnapshotOptions,
-  PageSnapshotManager,
-} from '../modules/snapshot/PageSnapshotManager.js';
-import type {TextSnapshotResult} from '../modules/snapshot/types.js';
-import type {WasmAnalyzer} from '../modules/wasm/WasmAnalyzer.js';
+import type {ExtendedSnapshotOptions, TextSnapshotResult} from '../modules/snapshot/PageSnapshotManager.js';
 import type {WasmCollector} from '../modules/wasm/WasmCollector.js';
-import type {WasmDecompiler} from '../modules/wasm/WasmDecompiler.js';
-import type {WasmRuntimeInspector} from '../modules/wasm/WasmRuntimeInspector.js';
 import {zod} from '../third_party/index.js';
 import type {
-  Browser,
   BrowserContext,
   ConsoleMessage,
   Dialog,
@@ -66,7 +54,7 @@ import type {
   HTTPRequest,
   Page,
 } from '../third_party/index.js';
-import type {PaginationOptions} from '../utils/types.js';
+import type {PaginationOptions} from '../types/index.js';
 
 import type {ToolCategory} from './categories.js';
 
@@ -324,11 +312,6 @@ export interface Response {
 export type Context = Readonly<{
   getBrowserTargetInspector(): BrowserTargetInspector;
   /**
-   * 返回当前目标页聚合根（支持显式 pageId 路由）。
-   */
-  getTargetPage?(): ContextPage | null;
-  resolveBrowserPage?(selector?: PageSelector): ContextPage;
-  /**
    * 返回当前选中的页面；若未选中任何页面则返回 null。
    * 调用方必须在使用前做 null 检查，否则会在运行时得到 TypeError。
    */
@@ -337,10 +320,8 @@ export type Context = Readonly<{
   getPersistentHookRegistry(): PersistentHookRegistry;
   getDialog(): Dialog | undefined;
   clearDialog(): void;
-  getPageByIdx(idx: number): Page;
   getPageId(page: Page): string;
   resolvePage(selector: PageSelector): ResolvedPage;
-  isPageSelected(page: Page): boolean;
   newPage(options?: NewPageOptions): Promise<Page>;
   closePage(pageIdx: number): Promise<void>;
   closePageBySelector?(selector: PageSelector): Promise<void>;
@@ -349,7 +330,6 @@ export type Context = Readonly<{
   syncPageContext(page: Page): void;
   getPages(): Page[];
   isBrowserConnected?(): boolean;
-  ensureConnectedBrowser?(): Promise<Browser | null>;
   getSelectedFrame(): Frame;
   selectFrame(frame: Frame): void;
   resetSelectedFrame(): void;
@@ -378,11 +358,6 @@ export type Context = Readonly<{
     timeout?: number | undefined;
     visible?: boolean | undefined;
   }): Promise<Element | void>;
-  getDevToolsData(): Promise<DevToolsData>;
-  /**
-   * Returns a reqid for a cdpRequestId.
-   */
-  resolveCdpRequestId(cdpRequestId: string): number | undefined;
   /**
    * Get the debugger context for script/breakpoint management.
    * Returns a promise because the underlying CDP session must be attached
@@ -398,19 +373,9 @@ export type Context = Readonly<{
    */
   getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined;
   /**
-   * Get the initiator by request ID.
-   */
-  getRequestInitiatorById(requestId: number): RequestInitiator | undefined;
-  /**
    * Get network request by ID.
    */
   getNetworkRequestById(reqid: number): HTTPRequest;
-  /**
-   * Get captured requests without selecting an individual request.
-   */
-  getNetworkRequests?(includePreservedRequests?: boolean): HTTPRequest[];
-  getNetworkRequestStableId?(request: unknown): number;
-  clearNetworkRequests?(pageIdx?: number): void;
   /**
    * Console data accessors (for DeclarativeResponse & console tools)
    */
@@ -430,27 +395,6 @@ export type Context = Readonly<{
    * Logpoint methods
    */
   setLogpoints?(desired: LogpointOptions[]): Promise<Logpoint[]>;
-  getLogpoints?(): Logpoint[];
-  /**
-   * Get all WebSocket connections for the selected page.
-   */
-  getWebSocketConnections(includePreservedData?: boolean): WebSocketData[];
-  /**
-   * Get a WebSocket connection by stable ID.
-   */
-  getWebSocketById(wsid: number): WebSocketData;
-  /**
-   * Get stable ID for a WebSocket connection.
-   */
-  getWebSocketStableId(ws: WebSocketData): number;
-  /**
-   * Cache traffic summary for a WebSocket connection.
-   */
-  cacheTrafficSummary(wsid: number, summary: TrafficSummary): void;
-  /**
-   * Get cached traffic summary for a WebSocket connection.
-   */
-  getCachedTrafficSummary(wsid: number): TrafficSummary | undefined;
   /**
    * Extension management methods
    */
@@ -464,20 +408,13 @@ export type Context = Readonly<{
    */
   getBrowserManager?(): BrowserManager | null;
   getCodeCollector?(): CodeCollector;
-  getDOMInspector?(): DOMInspector;
-  getPageController?(): PageController;
   getHookManager?(): HookManager;
-  getHookTypeRegistry?(): HookTypeRegistry;
   getPageHookStore?(): HookStore<HookDataRecord> | null;
   getNetworkModule?(): NetworkModule;
   getNetworkServices?(): NetworkServices;
   isCollectorRunning?(): Promise<boolean>;
   recordPageHealthy?(pageId?: string): void;
   getWasmCollector?(): WasmCollector;
-  getWasmAnalyzer?(): WasmAnalyzer;
-  getWasmDecompiler?(): WasmDecompiler;
-  getWasmRuntimeInspector?(): WasmRuntimeInspector;
-  getSnapshotManager?(): PageSnapshotManager;
 }>;
 
 /**

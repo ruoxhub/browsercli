@@ -373,8 +373,6 @@ function requestEventPriority(event: string): number {
 
 export const HOOK_STORE_KEY = '__hookStore';
 
-export const DEFAULT_HOOK_STORE_MAX_RECORDS = 500;
-
 export interface HookStoreSummaryItem {
   hookId: string;
   type: string;
@@ -396,74 +394,6 @@ export interface HookStoreFilterParams {
   event?: string;
   phase?: string;
   preserveEmpty?: boolean;
-}
-
-interface BrowserHookStoreRuntimeOptions {
-  hookId: string;
-  type: string;
-  target: string;
-  maxRecords?: number;
-  showStack?: boolean;
-  triggerDebugger?: boolean;
-}
-
-export function buildHookStoreRuntime(
-  options: BrowserHookStoreRuntimeOptions,
-): string {
-  const runtime = {
-    ...options,
-    maxRecords:
-      typeof options.maxRecords === 'number' && options.maxRecords > 0
-        ? Math.floor(options.maxRecords)
-        : DEFAULT_HOOK_STORE_MAX_RECORDS,
-    showStack: options.showStack === true,
-    triggerDebugger: options.triggerDebugger === true,
-  };
-
-  return [
-    `  const __hookRuntime = ${JSON.stringify(runtime)};`,
-    `  const __hookStoreKey = ${JSON.stringify(HOOK_STORE_KEY)};`,
-    `  if (!window[__hookStoreKey] || typeof window[__hookStoreKey] !== 'object') {`,
-    `    window[__hookStoreKey] = {};`,
-    `  }`,
-    `  const __hookStore = window[__hookStoreKey];`,
-    `  if (!Array.isArray(__hookStore[__hookRuntime.hookId])) {`,
-    `    __hookStore[__hookRuntime.hookId] = [];`,
-    `  }`,
-    `  function __captureHookStack() {`,
-    `    const stack = new Error().stack;`,
-    `    return typeof stack === 'string' ? stack.split('\\n').slice(2, 12).join('\\n') : undefined;`,
-    `  }`,
-    `  function __cloneHookValue(value) {`,
-    `    if (value === null || value === undefined) return value;`,
-    `    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;`,
-    `    if (Array.isArray(value)) {`,
-    `      return value.map(__cloneHookValue);`,
-    `    }`,
-    `    try {`,
-    `      return JSON.parse(JSON.stringify(value));`,
-    `    } catch (_error) {`,
-    `      return String(value);`,
-    `    }`,
-    `  }`,
-    `  function __pushHookRecord(record) {`,
-    `    const entry = Object.assign({`,
-    `      hookId: __hookRuntime.hookId,`,
-    `      type: __hookRuntime.type,`,
-    `      target: __hookRuntime.target,`,
-    `      timestamp: Date.now(),`,
-    `    }, record || {});`,
-    `    if (__hookRuntime.showStack && entry.stack === undefined) {`,
-    `      entry.stack = __captureHookStack();`,
-    `    }`,
-    `    const __records = __hookStore[__hookRuntime.hookId];`,
-    `    if (__records.length >= __hookRuntime.maxRecords) __records.shift();`,
-    `    __records.push(entry);`,
-    `    if (__hookRuntime.triggerDebugger) debugger;`,
-    `    return entry;`,
-    `  }`,
-    ``,
-  ].join('\n');
 }
 
 export async function readHookStore(
@@ -733,4 +663,3 @@ function inferHookType(hookId: string, records: unknown[]): string {
   if (hookId.includes('storage')) return 'storage';
   return 'unknown';
 }
-

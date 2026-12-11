@@ -8,7 +8,6 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {NetworkModule} from '../../../src/modules/network/NetworkModule.js';
-import {getRuntime} from '../../../src/runtime.js';
 import {
   listPages,
   navigatePage,
@@ -83,7 +82,6 @@ interface TestFrameHarness {
 }
 
 interface _PageToolContextHarness {
-  getPageByIdx(idx: number): TestPageHarness;
   selectPage(page: TestPageHarness): void;
   newPage(): Promise<TestPageHarness>;
   waitForEventsAfterAction(action: () => Promise<void>): Promise<void>;
@@ -183,7 +181,6 @@ describe('tools extended coverage', () => {
     const context = {
       getPages: () => [page],
       getPageId: () => 'page-1',
-      getPageByIdx: () => page,
       resolvePage: ({pageIdx}: {pageId?: string; pageIdx?: number}) => ({
         page,
         pageId: pageIdx !== undefined ? String(pageIdx + 1) : 'page-1',
@@ -204,135 +201,116 @@ describe('tools extended coverage', () => {
       getSelectedPage: () => page,
     };
 
-    const runtime = getRuntime();
-    const originalProvider = runtime.contextProvider;
-    runtime.contextProvider = context as any;
+    await listPages.handler(
+      {params: {}},
+      response as unknown as Parameters<typeof listPages.handler>[1],
+      context as unknown as Parameters<typeof listPages.handler>[2],
+    );
+    const listPagesResult = parseLastJsonResult(response);
+    assert.strictEqual(listPagesResult.success, true);
+    assert.strictEqual(listPagesResult.tooltype, 'list_pages');
 
-    try {
-      await listPages.handler(
+    await selectPage.handler(
+      {params: {pageIdx: 0}},
+      response as unknown as Parameters<typeof selectPage.handler>[1],
+      context as unknown as Parameters<typeof selectPage.handler>[2],
+    );
+    assert.strictEqual(selected.idx, 2);
+    assert.deepStrictEqual(syncedPages, [page]);
+
+    await newPage.handler(
+      {params: {url: 'https://a.com'}},
+      response as unknown as Parameters<typeof newPage.handler>[1],
+      context as unknown as Parameters<typeof newPage.handler>[2],
+    );
+    const newPageResult = parseLastJsonResult(response);
+    assert.strictEqual(newPageResult.success, true);
+    assert.strictEqual(newPageResult.tooltype, 'new_page');
+
+    await assert.rejects(async () => {
+      await navigatePage.handler(
         {params: {}},
-        response as unknown as Parameters<typeof listPages.handler>[1],
-        context as unknown as Parameters<typeof listPages.handler>[2],
-        runtime as unknown as Parameters<typeof listPages.handler>[3],
+        response as unknown as Parameters<typeof navigatePage.handler>[1],
+        context as unknown as Parameters<typeof navigatePage.handler>[2],
       );
-      const listPagesResult = parseLastJsonResult(response);
-      assert.strictEqual(listPagesResult.success, true);
-      assert.strictEqual(listPagesResult.tooltype, 'list_pages');
+    }, /导航类型为 url 时必须提供 url 参数/);
 
-      await selectPage.handler(
-        {params: {pageIdx: 0}},
-        response as unknown as Parameters<typeof selectPage.handler>[1],
-        context as unknown as Parameters<typeof selectPage.handler>[2],
-        runtime as unknown as Parameters<typeof selectPage.handler>[3],
-      );
-      assert.strictEqual(selected.idx, 2);
-      assert.deepStrictEqual(syncedPages, [page]);
+    await navigatePage.handler(
+      {params: {url: 'https://b.com'}},
+      response as unknown as Parameters<typeof navigatePage.handler>[1],
+      context as unknown as Parameters<typeof navigatePage.handler>[2],
+    );
+    assert.strictEqual(parseLastJsonResult(response).success, true);
 
-      await newPage.handler(
-        {params: {url: 'https://a.com'}},
-        response as unknown as Parameters<typeof newPage.handler>[1],
-        context as unknown as Parameters<typeof newPage.handler>[2],
-        runtime as unknown as Parameters<typeof newPage.handler>[3],
-      );
-      const newPageResult = parseLastJsonResult(response);
-      assert.strictEqual(newPageResult.success, true);
-      assert.strictEqual(newPageResult.tooltype, 'new_page');
-
-      await assert.rejects(async () => {
-        await navigatePage.handler(
-          {params: {}},
+    page.goto = async () => {
+      throw new Error('goto failed');
+    };
+    await assert.rejects(
+      () =>
+        navigatePage.handler(
+          {params: {type: 'url', url: 'https://c.com'}},
           response as unknown as Parameters<typeof navigatePage.handler>[1],
           context as unknown as Parameters<typeof navigatePage.handler>[2],
-          runtime as unknown as Parameters<typeof navigatePage.handler>[3],
-        );
-      }, /导航类型为 url 时必须提供 url 参数/);
+        ),
+      /goto failed/,
+    );
 
-      await navigatePage.handler(
-        {params: {url: 'https://b.com'}},
-        response as unknown as Parameters<typeof navigatePage.handler>[1],
-        context as unknown as Parameters<typeof navigatePage.handler>[2],
-        runtime as unknown as Parameters<typeof navigatePage.handler>[3],
-      );
-      assert.strictEqual(parseLastJsonResult(response).success, true);
+    page.goBack = async () => {
+      throw new Error('back failed');
+    };
+    await assert.rejects(
+      () =>
+        navigatePage.handler(
+          {params: {type: 'back'}},
+          response as unknown as Parameters<typeof navigatePage.handler>[1],
+          context as unknown as Parameters<typeof navigatePage.handler>[2],
+        ),
+      /back failed/,
+    );
 
-      page.goto = async () => {
-        throw new Error('goto failed');
-      };
-      await assert.rejects(
-        () =>
-          navigatePage.handler(
-            {params: {type: 'url', url: 'https://c.com'}},
-            response as unknown as Parameters<typeof navigatePage.handler>[1],
-            context as unknown as Parameters<typeof navigatePage.handler>[2],
-            runtime as unknown as Parameters<typeof navigatePage.handler>[3],
-          ),
-        /goto failed/,
-      );
+    page.goForward = async () => {
+      throw new Error('forward failed');
+    };
+    await assert.rejects(
+      () =>
+        navigatePage.handler(
+          {params: {type: 'forward'}},
+          response as unknown as Parameters<typeof navigatePage.handler>[1],
+          context as unknown as Parameters<typeof navigatePage.handler>[2],
+        ),
+      /forward failed/,
+    );
 
-      page.goBack = async () => {
-        throw new Error('back failed');
-      };
-      await assert.rejects(
-        () =>
-          navigatePage.handler(
-            {params: {type: 'back'}},
-            response as unknown as Parameters<typeof navigatePage.handler>[1],
-            context as unknown as Parameters<typeof navigatePage.handler>[2],
-            runtime as unknown as Parameters<typeof navigatePage.handler>[3],
-          ),
-        /back failed/,
-      );
+    // ignoreCache=true 走 CDP Page.reload，不调用 page.reload
+    page.context = () => ({
+      newCDPSession: async () => ({
+        send: async () => undefined,
+        detach: async () => undefined,
+      }),
+    });
+    await navigatePage.handler(
+      {params: {type: 'reload', ignoreCache: true}},
+      response as unknown as Parameters<typeof navigatePage.handler>[1],
+      context as unknown as Parameters<typeof navigatePage.handler>[2],
+    );
+    assert.strictEqual(parseLastJsonResult(response).success, true);
 
-      page.goForward = async () => {
-        throw new Error('forward failed');
-      };
-      await assert.rejects(
-        () =>
-          navigatePage.handler(
-            {params: {type: 'forward'}},
-            response as unknown as Parameters<typeof navigatePage.handler>[1],
-            context as unknown as Parameters<typeof navigatePage.handler>[2],
-            runtime as unknown as Parameters<typeof navigatePage.handler>[3],
-          ),
-        /forward failed/,
-      );
-
-      // ignoreCache=true 走 CDP Page.reload，不调用 page.reload
-      page.context = () => ({
-        newCDPSession: async () => ({
-          send: async () => undefined,
-          detach: async () => undefined,
-        }),
-      });
-      await navigatePage.handler(
-        {params: {type: 'reload', ignoreCache: true}},
-        response as unknown as Parameters<typeof navigatePage.handler>[1],
-        context as unknown as Parameters<typeof navigatePage.handler>[2],
-        runtime as unknown as Parameters<typeof navigatePage.handler>[3],
-      );
-      assert.strictEqual(parseLastJsonResult(response).success, true);
-
-      page.reload = async () => {
-        throw new Error('reload failed');
-      };
-      await assert.rejects(
-        () =>
-          navigatePage.handler(
-            {params: {type: 'reload'}},
-            response as unknown as Parameters<typeof navigatePage.handler>[1],
-            context as unknown as Parameters<typeof navigatePage.handler>[2],
-            runtime as unknown as Parameters<typeof navigatePage.handler>[3],
-          ),
-        /reload failed/,
-      );
-    } finally {
-      runtime.contextProvider = originalProvider;
-    }
+    page.reload = async () => {
+      throw new Error('reload failed');
+    };
+    await assert.rejects(
+      () =>
+        navigatePage.handler(
+          {params: {type: 'reload'}},
+          response as unknown as Parameters<typeof navigatePage.handler>[1],
+          context as unknown as Parameters<typeof navigatePage.handler>[2],
+        ),
+      /reload failed/,
+    );
   });
 
   it('covers network list/get branches', async () => {
     const response = makeResponse();
-    const runtime = getRuntime();
 
     const mockRequest = {
       url: () => 'https://example.com/api',
@@ -384,65 +362,56 @@ describe('tools extended coverage', () => {
       resolveCdpRequestId: (id: string) => (id === 'abc' ? 12 : undefined),
     };
 
-    const originalProvider = runtime.contextProvider;
-    runtime.contextProvider = context as any;
-
-    try {
-      await listNetworkRequests.handler(
-        {
-          params: {
-            pageSize: 10,
-            pageIdx: 1,
-            resourceTypes: ['xhr'],
-            includePreservedRequests: true,
-          },
+    await listNetworkRequests.handler(
+      {
+        params: {
+          pageSize: 10,
+          pageIdx: 1,
+          resourceTypes: ['xhr'],
+          includePreservedRequests: true,
         },
-        response as unknown as Parameters<
-          typeof listNetworkRequests.handler
-        >[1],
-        context,
-      );
+      },
+      response as unknown as Parameters<typeof listNetworkRequests.handler>[1],
+      context,
+    );
 
-      const listResult = parseLastJsonResult(response);
-      assert.strictEqual(listResult.success, true);
-      assert.strictEqual(listResult.tooltype, 'list_network_requests');
-      assert.strictEqual(listResult.data.targetPageIdx, 12);
+    const listResult = parseLastJsonResult(response);
+    assert.strictEqual(listResult.success, true);
+    assert.strictEqual(listResult.tooltype, 'list_network_requests');
+    assert.strictEqual(listResult.data.targetPageIdx, 12);
 
-      await getNetworkRequest.handler(
-        {params: {reqid: 33}},
-        response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
-        context,
-      );
-      const getResult33 = parseLastJsonResult(response);
-      assert.strictEqual(getResult33.success, true);
-      assert.strictEqual(getResult33.data.reqid, 33);
-      assert.ok(getResult33.data.stack);
-      assert.strictEqual(
-        getResult33.data.stack.callFrames[0].functionName,
-        'foo',
-      );
+    await getNetworkRequest.handler(
+      {params: {reqid: 33}},
+      response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
+      context,
+    );
+    const getResult33 = parseLastJsonResult(response);
+    assert.strictEqual(getResult33.success, true);
+    assert.strictEqual(getResult33.data.reqid, 33);
+    assert.ok(getResult33.data.stack);
+    assert.strictEqual(
+      getResult33.data.stack.callFrames[0].functionName,
+      'foo',
+    );
 
-      await getNetworkRequest.handler(
-        {params: {}},
-        response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
-        context,
-      );
-      const getResultDefault = parseLastJsonResult(response);
-      assert.strictEqual(getResultDefault.success, true);
-      assert.strictEqual(getResultDefault.data.reqid, 12);
+    await getNetworkRequest.handler(
+      {params: {}},
+      response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
+      context,
+    );
+    const getResultDefault = parseLastJsonResult(response);
+    assert.strictEqual(getResultDefault.success, true);
+    assert.strictEqual(getResultDefault.data.reqid, 12);
 
-      context.getDevToolsData = async () => ({});
-      await getNetworkRequest.handler(
-        {params: {}},
-        response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
-        context,
-      );
-      const getResultNone = parseLastJsonResult(response);
-      assert.strictEqual(getResultNone.success, false);
-      assert.ok(getResultNone.message.includes('未指定 reqid'));
-    } finally {
-      runtime.contextProvider = originalProvider;
-    }
+    context.getDevToolsData = async () => ({});
+    await getNetworkRequest.handler(
+      {params: {}},
+      response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
+      context,
+    );
+    const getResultNone = parseLastJsonResult(response);
+    assert.strictEqual(getResultNone.success, false);
+    assert.ok(getResultNone.message.includes('未指定 reqid'));
   });
 
   it('covers screenshot branches: save file, temp file and attach image', async () => {
@@ -475,47 +444,39 @@ describe('tools extended coverage', () => {
       saveTemporaryFile: async () => ({filename: '/tmp/shot.png'}),
     };
 
-    const runtime = getRuntime();
-    const originalProvider = runtime.contextProvider;
-    runtime.contextProvider = context as any;
+    await screenshot.handler(
+      {params: {format: 'png', fullPage: true, filePath: '/tmp/a.png'}},
+      response as unknown as Parameters<typeof screenshot.handler>[1],
+      context as any,
+    );
+    const res1 = parseLastJsonResult(response);
+    assert.strictEqual(res1.success, true);
+    assert.ok(res1.message.includes('full current page'));
+    assert.ok(res1.data.savedPath.replace(/\\/g, '/').endsWith('/tmp/a.png'));
 
-    try {
-      await screenshot.handler(
-        {params: {format: 'png', fullPage: true, filePath: '/tmp/a.png'}},
-        response as unknown as Parameters<typeof screenshot.handler>[1],
-        context as any,
-      );
-      const res1 = parseLastJsonResult(response);
-      assert.strictEqual(res1.success, true);
-      assert.ok(res1.message.includes('full current page'));
-      assert.ok(res1.data.savedPath.replace(/\\/g, '/').endsWith('/tmp/a.png'));
+    await screenshot.handler(
+      {params: {format: 'jpeg', quality: 80, fullPage: false}},
+      response as unknown as Parameters<typeof screenshot.handler>[1],
+      context as any,
+    );
+    const res2 = parseLastJsonResult(response);
+    assert.strictEqual(res2.success, true);
+    assert.ok(
+      res2.data.savedPath.replace(/\\/g, '/').endsWith('/tmp/shot.png'),
+    );
 
-      await screenshot.handler(
-        {params: {format: 'jpeg', quality: 80, fullPage: false}},
-        response as unknown as Parameters<typeof screenshot.handler>[1],
-        context as any,
-      );
-      const res2 = parseLastJsonResult(response);
-      assert.strictEqual(res2.success, true);
-      assert.ok(
-        res2.data.savedPath.replace(/\\/g, '/').endsWith('/tmp/shot.png'),
-      );
-
-      await screenshot.handler(
-        {params: {format: 'webp', fullPage: false}},
-        response as unknown as Parameters<typeof screenshot.handler>[1],
-        context as any,
-      );
-      const res3 = parseLastJsonResult(response);
-      assert.strictEqual(res3.success, true);
-      assert.ok(
-        response.attached.some(
-          x => 'mimeType' in x && x.mimeType === 'image/webp',
-        ),
-      );
-    } finally {
-      runtime.contextProvider = originalProvider;
-    }
+    await screenshot.handler(
+      {params: {format: 'webp', fullPage: false}},
+      response as unknown as Parameters<typeof screenshot.handler>[1],
+      context as any,
+    );
+    const res3 = parseLastJsonResult(response);
+    assert.strictEqual(res3.success, true);
+    assert.ok(
+      response.attached.some(
+        x => 'mimeType' in x && x.mimeType === 'image/webp',
+      ),
+    );
   });
 
   it('covers evaluateScript success and dispose-on-error path', async () => {
@@ -553,19 +514,11 @@ describe('tools extended coverage', () => {
       },
     };
 
-    const runtime = getRuntime();
-    const originalProvider = runtime.contextProvider;
-    runtime.contextProvider = contextSuccess as any;
-
-    try {
-      await evaluateScript.handler(
-        {params: {function: '() => ({ ok: true })'}},
-        response as unknown as Parameters<typeof evaluateScript.handler>[1],
-        contextSuccess,
-      );
-    } finally {
-      runtime.contextProvider = originalProvider;
-    }
+    await evaluateScript.handler(
+      {params: {function: '() => ({ ok: true })'}},
+      response as unknown as Parameters<typeof evaluateScript.handler>[1],
+      contextSuccess,
+    );
 
     assert.ok(
       response.lines.some(x => x.includes('Script ran on page and returned')),
@@ -601,30 +554,15 @@ describe('tools extended coverage', () => {
       },
     };
 
-    runtime.contextProvider = contextError as any;
-    try {
-      await assert.rejects(
-        () =>
-          evaluateScript.handler(
-            {params: {function: '() => { throw new Error("x") }'}},
-            response as unknown as Parameters<typeof evaluateScript.handler>[1],
-            contextError,
-          ),
-        /eval failed/,
-      );
-    } finally {
-      runtime.contextProvider = originalProvider;
-    }
+    await assert.rejects(
+      () =>
+        evaluateScript.handler(
+          {params: {function: '() => { throw new Error("x") }'}},
+          response as unknown as Parameters<typeof evaluateScript.handler>[1],
+          contextError,
+        ),
+      /eval failed/,
+    );
     assert.strictEqual(disposed, 2);
-  });
-
-  it('covers jshook runtime singleton creation', () => {
-    const first = getRuntime();
-    const second = getRuntime();
-
-    assert.ok(first.browserManager);
-    assert.ok(first.collector);
-    assert.ok(first.hookManager);
-    assert.strictEqual(first, second);
   });
 });

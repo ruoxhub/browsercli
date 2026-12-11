@@ -4,32 +4,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import {parseEnvBoolean} from './browserInvariants.js';
-import {defaultConfigLocator} from './ConfigLocator.js';
 import {loadUserConfigFile} from './ConfigParser.js';
 import {RUNTIME_DIR_NAME} from './constants.js';
 import {getRuntimeConfigStore} from './RuntimeConfigStore.js';
-import {
-  type GlobalConfig,
-  type SystemConfig,
-  validateGlobalConfig,
-} from './schema.js';
+import {type GlobalConfig, type SystemConfig, validateGlobalConfig} from './schema.js';
 
-// ==========================================================================
-// 第一部分：类型定义与默认值
-// ==========================================================================
+export type {GlobalConfig, SystemConfig};
 
-/** 用户级全局配置结构（配置文件可写的所有字段） */
-export type {GlobalConfig};
-
-/** 系统配置（Browser + Debug） */
-export type {SystemConfig};
-
-/** CLI 层解析后的完整配置 */
 export interface ResolvedConfig {
   browserUrl?: string;
   wsEndpoint?: string;
@@ -37,11 +22,8 @@ export interface ResolvedConfig {
   executablePath?: string;
   runtimeDirName: string;
   debug: boolean;
-  /** 启用 CloakBrowser 二进制 + 49 C++ patch。 */
   cloak: boolean;
-  /** Opt-in StealthScripts2025 JS 注入。 */
   jsStealth: boolean;
-  /** 回退到历史 60+ 启动参数集。 */
   fullStealthArgs: boolean;
 }
 
@@ -50,258 +32,49 @@ export interface ResolvedToolResultRecordingConfig {
   outputDir: string;
 }
 
-/** 内置默认值 */
-const DEFAULTS: Readonly<ResolvedConfig> = {
-  headless: false,
-  runtimeDirName: RUNTIME_DIR_NAME,
-  debug: false,
-  cloak: false,
-  jsStealth: false,
-  fullStealthArgs: false,
-} as const;
-
-// ==========================================================================
-// 第二部分：环境变量读取 + 配置解析
-// ==========================================================================
-
-/** 所有已知环境变量 → GlobalConfig 键映射 */
-const ENV_MAP: Readonly<Record<string, keyof GlobalConfig>> = {
-  BROWSER_URL: 'browserUrl',
-  BROWSER_WS_ENDPOINT: 'wsEndpoint',
-  BROWSER_HEADLESS: 'headless',
-  BROWSER_EXECUTABLE_PATH: 'executablePath',
-  BROWSER_RUNTIME_DIR: 'runtimeDirName',
-  BROWSER_DEBUG: 'debug',
-  // Browser 扩展
-  BROWSER_ISOLATED: 'browser',
-  USE_STEALTH_SCRIPTS: 'browser',
-  BROWSER_CHANNEL: 'browser',
-  REMOTE_DEBUGGING_URL: 'browser',
-  REMOTE_DEBUGGING_PORT: 'browser',
-  // 日志与会话
-  LOG_LEVEL: 'logLevel',
-  BROWSER_OUTPUT_DIR: 'outputDir',
-  BROWSER_RECORD_TOOL_RESULTS: 'toolResultRecording',
-  BROWSER_TOOL_RESULTS_DIR: 'toolResultRecording',
-};
-
-const BROWSER_ENV_MAP = {
-  BROWSER_HEADLESS: 'headless',
-  BROWSER_EXECUTABLE_PATH: 'executablePath',
-  BROWSER_WS_ENDPOINT: 'wsEndpoint',
-  BROWSER_ISOLATED: 'isolated',
-  USE_STEALTH_SCRIPTS: 'useStealthScripts',
-  BROWSER_CHANNEL: 'channel',
-  REMOTE_DEBUGGING_URL: 'remoteDebuggingUrl',
-  REMOTE_DEBUGGING_PORT: 'remoteDebuggingPort',
-  BROWSER_USER_DATA_DIR: 'userDataDir',
-  BROWSER_PATH: 'browserPath',
-  BROWSER_USER_AGENT: 'userAgent',
-  BROWSER_ACCEPT_INSECURE_CERTS: 'acceptInsecureCerts',
-  BROWSER_DEVTOOLS: 'devtools',
-  BROWSER_AUTO_LAUNCH: 'autoLaunch',
-  BROWSER_WAIT_TIMEOUT_MS: 'waitForBrowserTimeoutMs',
-  BROWSER_WAIT_POLL_MS: 'waitForBrowserPollMs',
-  BROWSER_TIMEOUT: 'timeout',
-  BROWSER_MAX_COLLECTED_URLS: 'maxCollectedUrls',
-  BROWSER_MAX_FILES_PER_COLLECT: 'maxFilesPerCollect',
-  BROWSER_MAX_TOTAL_CONTENT_SIZE: 'maxTotalContentSize',
-  BROWSER_MAX_SINGLE_FILE_SIZE: 'maxSingleFileSize',
-  BROWSER_JS_STEALTH: 'jsStealth',
-  BROWSER_CLOAK: 'cloak',
-  BROWSER_FULL_STEALTH_ARGS: 'fullStealthArgs',
-  BROWSER_MINIMAL_STEALTH: 'minimalStealth',
-} as const;
-
-/**
- * 统一读取环境变量（字符串）
- *
- * @param key 环境变量名
- * @param defaultValue 默认值
- * @returns 环境变量值或默认值
- */
-export function getEnvValue(
-  key: string,
-  defaultValue?: string,
-): string | undefined {
+export function getEnvValue(key: string, defaultValue?: string): string | undefined {
   const value = process.env[key];
-  if (value === undefined || value === '') return defaultValue;
-  return value;
+  return value === undefined || value === '' ? defaultValue : value;
 }
 
-/**
- * 统一读取环境变量（数字）
- *
- * @param key 环境变量名
- * @param defaultValue 默认值
- * @returns 解析后的数字或默认值
- */
-export function getEnvNumber(
-  key: string,
-  defaultValue?: number,
-): number | undefined {
+export function getEnvNumber(key: string, defaultValue?: number): number | undefined {
   const value = process.env[key];
   if (value === undefined || value === '') return defaultValue;
   const parsed = Number(value);
-  if (Number.isNaN(parsed)) return defaultValue;
-  return parsed;
+  return Number.isNaN(parsed) ? defaultValue : parsed;
 }
 
-/**
- * 统一读取环境变量（布尔）
- *
- * 支持 'true' / '1' / 'yes' / 'on' 为 true，'false' / '0' / 'no' / 'off' 为 false
- *
- * 词表与解析逻辑来自 `browserInvariants.parseEnvBoolean`（CLI 也要读同一批
- * 布尔环境变量，但不能引入本模块的依赖图）—— 只此一份，不会漂移。
- *
- * @param key 环境变量名
- * @param defaultValue 默认值
- * @returns 解析后的布尔值或默认值
- */
-export function getEnvBoolean(
-  key: string,
-  defaultValue?: boolean,
-): boolean | undefined {
+export function getEnvBoolean(key: string, defaultValue?: boolean): boolean | undefined {
   return parseEnvBoolean(process.env[key]) ?? defaultValue;
 }
 
-/** GlobalConfig keys that must be coerced to boolean when read from env. */
-const BOOLEAN_CONFIG_KEYS = new Set<keyof GlobalConfig>(['headless', 'debug']);
-
-/** 从环境变量提取配置 */
-export function configFromEnv(): GlobalConfig {
-  const result: GlobalConfig = {};
-
-  for (const [envKey, configKey] of Object.entries(ENV_MAP)) {
-    const value = process.env[envKey];
-    if (value === undefined || value === '') continue;
-    if (configKey === 'browser' || configKey === 'toolResultRecording')
-      continue;
-
-    if (BOOLEAN_CONFIG_KEYS.has(configKey)) {
-      const parsedBool = parseEnvBoolean(value);
-      if (parsedBool !== undefined) {
-        (result as Record<string, unknown>)[configKey] = parsedBool;
-      }
-    } else {
-      (result as Record<string, unknown>)[configKey] = value;
-    }
-  }
-
-  const browser: NonNullable<GlobalConfig['browser']> = {};
-  for (const [envKey, browserKey] of Object.entries(BROWSER_ENV_MAP)) {
-    const value = process.env[envKey];
-    if (value === undefined || value === '') continue;
-    (browser as Record<string, unknown>)[browserKey] = value;
-  }
-
-  const envBrowserURL = getEnvValue('BROWSER_URL');
-  if (envBrowserURL !== undefined) browser.browserURL = envBrowserURL;
-
-  const envWsHeaders = getEnvValue('BROWSER_WS_HEADERS');
-  if (envWsHeaders !== undefined) {
-    try {
-      browser.wsHeaders = JSON.parse(
-        envWsHeaders.replace(/^\uFEFF/, ''),
-      ) as Record<string, string>;
-    } catch {
-      // 忽略非法 JSON
-    }
-  }
-
-  const envArgs = getEnvValue('BROWSER_ARGS');
-  if (envArgs !== undefined) {
-    browser.args = envArgs
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
-  }
-
-  if (Object.keys(browser).length > 0) {
-    result.browser = {
-      ...result.browser,
-      ...browser,
-    };
-  }
-
-  const toolResultRecording: NonNullable<GlobalConfig['toolResultRecording']> =
-    {};
-  const recordToolResults = getEnvBoolean('BROWSER_RECORD_TOOL_RESULTS');
-  const toolResultsDir = getEnvValue('BROWSER_TOOL_RESULTS_DIR');
-  if (recordToolResults !== undefined) {
-    toolResultRecording.enabled = recordToolResults;
-  }
-  if (toolResultsDir !== undefined) {
-    toolResultRecording.outputDir = toolResultsDir;
-  }
-  if (Object.keys(toolResultRecording).length > 0) {
-    result.toolResultRecording = toolResultRecording;
-  }
-
-  return validateGlobalConfig(result);
-}
-
-/** 获取用户级配置文件路径 (~/.browsercli/config.json，支持 BROWSERCLI_CONFIG_DIR 覆盖) */
-export function getUserConfigPath(): string {
-  return defaultConfigLocator.getPrimaryConfigPath();
-}
-
-/** 加载用户级配置文件（未传路径时通过 ConfigLocator 自动发现首个存在的配置文件） */
 export function loadUserConfig(filePath?: string): GlobalConfig {
   return loadUserConfigFile(filePath);
 }
 
-/** 写入用户级配置文件 (~/.browsercli/config.json) */
-export function writeUserConfig(
-  config: GlobalConfig,
-  filePath = getUserConfigPath(),
-): void {
-  const dir = path.dirname(filePath);
-  if (!existsSync(dir)) {
-    mkdirSync(dir, {recursive: true});
-  }
-  const parsed = validateGlobalConfig(config);
-  writeFileSync(filePath, JSON.stringify(parsed, null, 2) + '\n', 'utf-8');
-}
-
-/**
- * 解析最终 CLI 配置 — 合并配置文件与 CLI 参数，应用默认值
- *
- * 优先级（高→低）：envArgs > ~/.browsercli/config.json > 默认值
- *
- * @param envArgs CLI 参数或显式传入的覆盖值
- */
 export function resolveConfig(envArgs?: Partial<GlobalConfig>): ResolvedConfig {
-  const fileConfig = loadUserConfig();
-  const merged = validateGlobalConfig({...fileConfig, ...envArgs});
-
+  const m = validateGlobalConfig({...loadUserConfig(), ...envArgs});
   return {
-    browserUrl: merged.browserUrl || undefined,
-    wsEndpoint: merged.wsEndpoint || undefined,
-    headless: merged.headless ?? DEFAULTS.headless,
-    executablePath: merged.executablePath,
-    runtimeDirName: merged.runtimeDirName ?? DEFAULTS.runtimeDirName,
-    debug: merged.debug ?? DEFAULTS.debug,
-    cloak: merged.cloak ?? DEFAULTS.cloak,
-    jsStealth: merged.jsStealth ?? DEFAULTS.jsStealth,
-    fullStealthArgs: merged.fullStealthArgs ?? DEFAULTS.fullStealthArgs,
+    browserUrl: m.browserUrl || undefined,
+    wsEndpoint: m.wsEndpoint || undefined,
+    headless: m.headless ?? false,
+    executablePath: m.executablePath,
+    runtimeDirName: m.runtimeDirName ?? RUNTIME_DIR_NAME,
+    debug: m.debug ?? false,
+    cloak: m.cloak ?? false,
+    jsStealth: m.jsStealth ?? false,
+    fullStealthArgs: m.fullStealthArgs ?? false,
   };
 }
 
 export function getToolResultRecordingConfig(): ResolvedToolResultRecordingConfig {
-  const fileConfig = getRuntimeConfigStore().get();
-  const envEnabled = getEnvBoolean('BROWSER_RECORD_TOOL_RESULTS');
-  const envOutputDir = getEnvValue('BROWSER_TOOL_RESULTS_DIR');
+  const cfg = getRuntimeConfigStore().get();
   const outputDir =
-    envOutputDir ??
-    fileConfig.toolResultRecording?.outputDir ??
-    (fileConfig.outputDir
-      ? path.join(fileConfig.outputDir, 'tool-results')
-      : path.join(os.homedir(), '.browsercli', 'tool-results'));
-
+    getEnvValue('BROWSER_TOOL_RESULTS_DIR') ??
+    cfg.toolResultRecording?.outputDir ??
+    (cfg.outputDir ? path.join(cfg.outputDir, 'tool-results') : path.join(os.homedir(), '.browsercli', 'tool-results'));
   return {
-    enabled: envEnabled ?? fileConfig.toolResultRecording?.enabled ?? false,
+    enabled: getEnvBoolean('BROWSER_RECORD_TOOL_RESULTS') ?? cfg.toolResultRecording?.enabled ?? false,
     outputDir,
   };
 }

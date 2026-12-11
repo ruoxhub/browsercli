@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {Page} from '../../third_party/index.js';
 import {zod} from '../../third_party/index.js';
 
 const DEFAULT_OPERATION_TIMEOUT_MS = 5000;
@@ -111,19 +110,4 @@ export async function withDebuggerTrapBypass<T>(
       timeoutMs,
     ).catch(() => undefined);
   }
-}
-
-export async function getActivePageWithGuard(
-  runtime: {getActivePage: () => Promise<Page>},
-  timeoutMs = DEFAULT_OPERATION_TIMEOUT_MS,
-): Promise<Page> {
-  const page = await withOperationTimeout(
-    runtime.getActivePage(),
-    '获取当前页面',
-    timeoutMs,
-  );
-  if (page.isClosed()) {
-    throw new Error('当前页面已关闭');
-  }
-  return page;
 }

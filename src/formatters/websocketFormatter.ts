@@ -5,7 +5,6 @@
  */
 
 import type {
-  WebSocketConnection,
   WebSocketData,
   WebSocketFrame,
 } from '../modules/network/NetworkTypes.js';
@@ -19,77 +18,6 @@ import type {
 export type {MessageGroupV2, SizeCategory, TrafficSummary, WsDecodeMode};
 
 const PAYLOAD_SIZE_LIMIT = 5000;
-
-/**
- * Format a WebSocket connection for short list display.
- */
-export function formatWebSocketConnectionShort(
-  ws: WebSocketData,
-  id: number,
-): string {
-  const statusBadge = getStatusBadge(ws.connection.status);
-  const frameCount = ws.frames.length;
-  const sentCount = ws.frames.filter(f => f.direction === 'sent').length;
-  const receivedCount = ws.frames.filter(
-    f => f.direction === 'received',
-  ).length;
-
-  // 检测是否有二进制消息
-  const hasBinary = ws.frames.some(f => f.opcode === 2);
-  const binaryHint = hasBinary ? ' [binary]' : '';
-
-  return `wsid=${id} ${ws.connection.url} ${statusBadge} (${frameCount} frames: ↑${sentCount} ↓${receivedCount})${binaryHint}`;
-}
-
-/**
- * Format a WebSocket connection with verbose details.
- */
-export function formatWebSocketConnectionVerbose(
-  ws: WebSocketData,
-  id: number,
-): string[] {
-  const lines: string[] = [];
-
-  lines.push(`## WebSocket Connection (wsid=${id})`);
-  lines.push(`URL: ${ws.connection.url}`);
-  lines.push(`Status: ${getStatusBadge(ws.connection.status)}`);
-  lines.push(`Created: ${formatTimestamp(ws.connection.createdAt)}`);
-
-  if (ws.connection.closedAt) {
-    lines.push(`Closed: ${formatTimestamp(ws.connection.closedAt)}`);
-  }
-
-  if (ws.connection.initiator) {
-    lines.push(`### Initiator`);
-    lines.push(`Type: ${ws.connection.initiator.type}`);
-    if (ws.connection.initiator.url) {
-      lines.push(`URL: ${ws.connection.initiator.url}`);
-    }
-    if (ws.connection.initiator.stack?.callFrames.length) {
-      lines.push(`Call Stack:`);
-      for (const frame of ws.connection.initiator.stack.callFrames.slice(
-        0,
-        5,
-      )) {
-        lines.push(
-          `  - ${frame.functionName || '(anonymous)'} at ${frame.url}:${frame.lineNumber + 1}:${frame.columnNumber + 1}`,
-        );
-      }
-    }
-  }
-
-  lines.push(`### Statistics`);
-  const frameCount = ws.frames.length;
-  const sentCount = ws.frames.filter(f => f.direction === 'sent').length;
-  const receivedCount = ws.frames.filter(
-    f => f.direction === 'received',
-  ).length;
-  lines.push(`Total frames: ${frameCount}`);
-  lines.push(`Sent: ${sentCount}`);
-  lines.push(`Received: ${receivedCount}`);
-
-  return lines;
-}
 
 /**
  * Format a single frame in detail.
@@ -113,19 +41,6 @@ export function formatWebSocketFrameDetail(
   );
 
   return lines;
-}
-
-function getStatusBadge(status: WebSocketConnection['status']): string {
-  switch (status) {
-    case 'connecting':
-      return '[connecting]';
-    case 'open':
-      return '[open]';
-    case 'closed':
-      return '[closed]';
-    default:
-      return '[unknown]';
-  }
 }
 
 function getOpcodeLabel(opcode: number): string {

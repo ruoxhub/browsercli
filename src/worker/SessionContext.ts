@@ -11,14 +11,10 @@
  * DebuggerContextProvider + ServiceLocator + DefineToolContextFactory + getRuntime()：
  * - 持有浏览器连接、默认与隔离 BrowserContext、稳定 pageId 分配与 1:1 BrowserPage 表
  * - 持有跨页复用资产（HookTypeRegistry / PersistentHookRegistry / CodeCollector 共享缓存 /
- *   WasmAnalyzer / WasmDecompiler / PageSnapshotManager /
+ *   WasmAnalyzer / PageSnapshotManager /
  *   PageHealthTracker / ExtensionManager）
  * - 通过 `toToolContext(targetPage?)` 为工具执行生成绑定目标 BrowserPage 的 Context 视图
  */
-
-import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 
 import type {
   Browser,
@@ -29,9 +25,7 @@ import type {
   Page,
 } from 'patchright';
 
-import {getRuntimeConfigStore} from '../config/RuntimeConfigStore.js';
 import {getBrowserManagerConfig} from '../config/servicesConfig.js';
-import type {TrafficSummary} from '../formatters/websocketFormatter.js';
 import type {EmulateOptions} from '../modules/browser/EmulationManager.js';
 import {
   BrowserManager,
@@ -47,8 +41,6 @@ import type {
   WaitForEventsResult,
 } from '../modules/browser/WaitForHelper.js';
 import {CodeCollector} from '../modules/collector/CodeCollector.js';
-import {DOMInspector} from '../modules/collector/DOMInspector.js';
-import {PageController} from '../modules/collector/PageController.js';
 import type {DebuggerManager} from '../modules/debugger/DebuggerManager.js';
 import type {
   Logpoint,
@@ -57,7 +49,6 @@ import type {
 import {ExtensionManager} from '../modules/extension/ExtensionManager.js';
 import {
   HookManager,
-  type HookTypeRegistry,
   type PersistentHookRegistry,
 } from '../modules/hook/index.js';
 import {NetworkModule} from '../modules/network/index.js';
@@ -76,19 +67,15 @@ import {
 } from '../modules/snapshot/PageSnapshotManager.js';
 import {WasmAnalyzer} from '../modules/wasm/WasmAnalyzer.js';
 import {WasmCollector} from '../modules/wasm/WasmCollector.js';
-import {WasmDecompiler} from '../modules/wasm/WasmDecompiler.js';
 import {WasmRuntimeInspector} from '../modules/wasm/WasmRuntimeInspector.js';
-import type {Runtime} from '../runtime.js';
 import type {HTTPRequest} from '../third_party/index.js';
 import type {
   Context,
-  ContextPage,
   Extension,
   NewPageOptions,
 } from '../tools/ToolDefinition.js';
 import {createAppEventBusOptions, type AppEventMap} from '../types/events.js';
 import {EventBus} from '../utils/EventBus.js';
-import {validateOutputPath} from '../utils/fsSafe.js';
 
 import {BrowserPage} from './BrowserPage.js';
 import type {
@@ -101,17 +88,10 @@ import {
   globalPageHealthTracker,
   type PageHealthTracker,
 } from './context/PageHealthTracker.js';
-import {wrapFrameWithTimeout} from './timeoutUtils.js';
 import type {ToolTabContext} from './ToolCallContextGuard.js';
-
-const MIME_TO_EXT: Record<string, string> = {
-  'image/png': '.png',
-  'image/jpeg': '.jpeg',
-  'image/webp': '.webp',
-};
+import {buildToolContext} from './ToolContextBuilder.js';
 
 export interface SessionContextOptions {
-  runtime?: Runtime;
   snapshotManager?: PageSnapshotManager;
   healthTracker?: PageHealthTracker;
 }
@@ -126,7 +106,6 @@ export class SessionContext {
   private readonly _snapshotManager: PageSnapshotManager;
   private readonly _healthTracker: PageHealthTracker;
   private readonly _isolatedContexts = new Map<string, BrowserContext>();
-  private readonly _trafficSummaryCache = new Map<number, TrafficSummary>();
 
   // 1:1 Page -> BrowserPage 聚合根表
   private _browserPages = new WeakMap<Page, BrowserPage>();
@@ -137,14 +116,10 @@ export class SessionContext {
   private _nextPageId = 1;
 
   // Session 级跨页复用服务（按需惰性创建）
-  private _runtime?: Runtime;
   private _codeCollector?: CodeCollector;
-  private _domInspector?: DOMInspector;
-  private _pageController?: PageController;
   private _hookManager?: HookManager;
   private _networkModule?: NetworkModule;
   private _wasmAnalyzer?: WasmAnalyzer;
-  private _wasmDecompiler?: WasmDecompiler;
   private _wasmRuntimeInspector?: WasmRuntimeInspector;
   private _wasmCollector?: WasmCollector;
   private _browserTargetInspector?: BrowserTargetInspector;
@@ -154,34 +129,11 @@ export class SessionContext {
   private _activeSessionId?: string;
   public readonly eventBus: EventBus<AppEventMap>;
 
-  constructor(runtimeOrOptions?: Runtime | SessionContextOptions) {
-    const isOptions =
-      runtimeOrOptions !== undefined &&
-      ('runtime' in runtimeOrOptions ||
-        'snapshotManager' in runtimeOrOptions ||
-        'healthTracker' in runtimeOrOptions) &&
-      !('browserManager' in runtimeOrOptions);
-
-    const options: SessionContextOptions = isOptions
-      ? (runtimeOrOptions as SessionContextOptions)
-      : {runtime: runtimeOrOptions as Runtime | undefined};
-
-    this._runtime = options.runtime;
+  constructor(options: SessionContextOptions = {}) {
     this._snapshotManager =
       options.snapshotManager ?? globalPageSnapshotManager;
     this._healthTracker = options.healthTracker ?? globalPageHealthTracker;
-
-    if (options.runtime) {
-      this._browserManager = options.runtime.browserManager;
-      this._codeCollector = options.runtime.collector;
-      this._domInspector = options.runtime.domInspector;
-      this._pageController = options.runtime.pageController;
-      this._hookManager = options.runtime.hookManager;
-    }
-
-    this.eventBus =
-      options.runtime?.eventBus ??
-      new EventBus<AppEventMap>(createAppEventBusOptions());
+    this.eventBus = new EventBus<AppEventMap>(createAppEventBusOptions());
   }
 
   // ─── 生命周期 ────────────────────────────────────────
@@ -225,7 +177,6 @@ export class SessionContext {
       void isoCtx.close().catch(() => undefined);
     }
     this._isolatedContexts.clear();
-    this._trafficSummaryCache.clear();
   }
 
   setActiveSession(id: string): void {
@@ -732,10 +683,6 @@ export class SessionContext {
     return await bp.setLogpoints(desired);
   }
 
-  getLogpoints(): Logpoint[] {
-    return this._selectedPage?.getLogpoints() ?? [];
-  }
-
   async getDebuggerContext(page?: Page): Promise<DebuggerManager> {
     const target = page
       ? this.getOrCreateBrowserPage(page)
@@ -919,10 +866,6 @@ export class SessionContext {
 
   getCodeCollector(): CodeCollector {
     if (this._codeCollector) return this._codeCollector;
-    if (this._runtime?.collector) {
-      this._codeCollector = this._runtime.collector;
-      return this._codeCollector;
-    }
     const mgr =
       this._browserManager ??
       BrowserManager.getInstance(getBrowserManagerConfig());
@@ -938,32 +881,12 @@ export class SessionContext {
     return this._codeCollector;
   }
 
-  getDOMInspector(): DOMInspector {
-    return (this._domInspector ??=
-      this._runtime?.domInspector ?? new DOMInspector(this.getCodeCollector()));
-  }
-
-  get pageController(): PageController {
-    return this.getPageController();
-  }
-
-  getPageController(): PageController {
-    return (this._pageController ??=
-      this._runtime?.pageController ??
-      new PageController(this.getCodeCollector()));
-  }
-
   get hookManager(): HookManager {
     return this.getHookManager();
   }
 
   getHookManager(): HookManager {
-    return (this._hookManager ??=
-      this._runtime?.hookManager ?? new HookManager());
-  }
-
-  getHookTypeRegistry(): HookTypeRegistry {
-    return this.getHookManager().getRegistry();
+    return (this._hookManager ??= new HookManager());
   }
 
   getPersistentHookRegistry(): PersistentHookRegistry {
@@ -971,33 +894,23 @@ export class SessionContext {
   }
 
   getNetworkModule(): NetworkModule {
-    return (this._networkModule ??=
-      this._runtime?.networkModule ?? new NetworkModule());
+    return (this._networkModule ??= new NetworkModule());
   }
 
   getWasmAnalyzer(): WasmAnalyzer {
-    return (this._wasmAnalyzer ??=
-      this._runtime?.wasmAnalyzer ?? new WasmAnalyzer());
-  }
-
-  getWasmDecompiler(): WasmDecompiler {
-    return (this._wasmDecompiler ??=
-      this._runtime?.wasmDecompiler ?? new WasmDecompiler());
+    return (this._wasmAnalyzer ??= new WasmAnalyzer());
   }
 
   getWasmRuntimeInspector(): WasmRuntimeInspector {
-    return (this._wasmRuntimeInspector ??=
-      this._runtime?.wasmRuntimeInspector ?? new WasmRuntimeInspector());
+    return (this._wasmRuntimeInspector ??= new WasmRuntimeInspector());
   }
 
   getWasmCollector(): WasmCollector {
-    return (this._wasmCollector ??=
-      this._runtime?.wasmCollector ??
-      new WasmCollector(
-        this.getPageController(),
-        this.getWasmAnalyzer(),
-        this.getWasmRuntimeInspector(),
-      ));
+    return (this._wasmCollector ??= new WasmCollector(
+      () => this.getActivePage(),
+      this.getWasmAnalyzer(),
+      this.getWasmRuntimeInspector(),
+    ));
   }
 
   getExtensionManager(): ExtensionManager {
@@ -1027,255 +940,10 @@ export class SessionContext {
     return this.getExtensionManager().triggerExtensionAction(id);
   }
 
-  // ─── Context 视图构造（替代 DefineToolContextFactory） ───
+  // ─── Context 视图构造（委托 ToolContextBuilder） ──────
 
   toToolContext(targetPage?: BrowserPage): Context {
-    const resolveTarget = (): BrowserPage | null =>
-      targetPage ?? this._selectedPage;
-
-    return {
-      getBrowserTargetInspector: () => this.getBrowserTargetInspector(),
-      getTargetPage: (): ContextPage | null => resolveTarget(),
-      resolveBrowserPage: (selector?: PageSelector): ContextPage =>
-        this.resolveBrowserPage(selector),
-      getSelectedPage: () => {
-        const page = resolveTarget()?.rawPage ?? null;
-        if (!page) throw new Error('没有选中的页面');
-        return page;
-      },
-      getBrowserContext: () => this.getContext(),
-      getPersistentHookRegistry: () => this.getPersistentHookRegistry(),
-      getDialog: () => resolveTarget()?.getDialog(),
-      clearDialog: () => resolveTarget()?.clearDialog(),
-      getPageByIdx: idx => this.getPageByIdx(idx),
-      getPageId: page => this.getPageId(page),
-      resolvePage: selector => this.resolvePage(selector),
-      isPageSelected: page => this.getSelectedPage() === page,
-      newPage: options => this.newPage(options),
-      closePage: async (pageIdx: number) => {
-        await this.closePage(pageIdx);
-      },
-      closePageBySelector: async selector => {
-        await this.closePage(selector);
-      },
-      selectPage: page => this.selectPage(page),
-      bringPageToFront: page => this.bringPageToFront(page),
-      syncPageContext: page => this.syncPageContext(page),
-      getPages: () => this.getPages(),
-      isBrowserConnected: () => this.isBrowserConnected(),
-      ensureConnectedBrowser: () => this.ensureConnectedBrowser(),
-      getSelectedFrame: () => {
-        const frame =
-          resolveTarget()?.getSelectedFrameOrNull() ?? this.getSelectedFrame();
-        if (!frame) {
-          throw new Error('没有可用的 Frame，可能页面未选中或已关闭');
-        }
-        return wrapFrameWithTimeout(frame);
-      },
-      selectFrame: frame => {
-        const bp = resolveTarget();
-        if (bp) bp.selectFrame(frame);
-        else this.setSelectedFrame(frame);
-      },
-      resetSelectedFrame: () => {
-        const bp = resolveTarget();
-        if (bp) bp.selectFrame(null);
-        else this.setSelectedFrame(null);
-      },
-      setNetworkConditions: conditions =>
-        resolveTarget()?.setNetworkConditions(conditions),
-      setCpuThrottlingRate: rate => resolveTarget()?.setCpuThrottlingRate(rate),
-      emulate: async options => {
-        const bp = resolveTarget() ?? (await this.getActiveBrowserPage());
-        await bp.emulate(options);
-      },
-      saveTemporaryFile: async (data, mimeType) => {
-        const ext = MIME_TO_EXT[mimeType] ?? '.bin';
-        const dir = await mkdtemp(path.join(os.tmpdir(), 'browsercli-'));
-        const filename = path.join(dir, `artifact${ext}`);
-        await writeFile(filename, data);
-        return {filename};
-      },
-      saveFile: async (data, filename) => {
-        const resolved = validateOutputPath(filename);
-        await mkdir(path.dirname(resolved), {recursive: true});
-        await writeFile(resolved, data);
-        return {filename: resolved};
-      },
-      ensureExtension: async <Extension extends `.${string}`>(
-        filePath: string,
-        extension: Extension,
-      ): Promise<`${string}${Extension}`> => {
-        const resolved = validateOutputPath(filePath);
-        const currentExtension = path.extname(resolved);
-        return `${resolved.slice(
-          0,
-          resolved.length - currentExtension.length,
-        )}${extension}`;
-      },
-      getScreencastFps: () => {
-        const cfg = getRuntimeConfigStore().get();
-        return (
-          cfg.screencastFps ??
-          cfg.experimentalScreencastFps ??
-          cfg.browser?.screencastFps ??
-          cfg.browser?.experimentalScreencastFps
-        );
-      },
-      waitForEventsAfterAction: async (action, options) => {
-        const bp = resolveTarget() ?? (await this.getActiveBrowserPage());
-        return await bp.waitForEventsAfterAction(action, options);
-      },
-      waitForTextOnPage: async params => {
-        const bp = resolveTarget() ?? (await this.getActiveBrowserPage());
-        await bp.waitForTextOnPage(params);
-      },
-      getDevToolsData: () => this.getDevToolsData(),
-      resolveCdpRequestId: cdpRequestId =>
-        this.resolveCdpRequestId(cdpRequestId),
-      getDebuggerContext: async () => {
-        const bp = resolveTarget() ?? (await this.getActiveBrowserPage());
-        return await bp.ensureDebugger();
-      },
-      getExistingDebuggerContext: () => resolveTarget()?.getExistingDebugger(),
-      getRequestInitiator: request => this.getRequestInitiator(request),
-      getRequestInitiatorById: _requestId => undefined,
-      getNetworkRequestById: reqid =>
-        this.getNetworkRequestById(reqid, resolveTarget()?.rawPage),
-      getNetworkRequests: includePreserved => {
-        const bp = resolveTarget();
-        return bp
-          ? bp.getNetworkRequests(includePreserved)
-          : this.getNetworkRequests(includePreserved);
-      },
-      getNetworkRequestStableId: request =>
-        this.getNetworkRequestStableId(request, resolveTarget()?.rawPage),
-      clearNetworkRequests: pageIdx => {
-        if (typeof pageIdx === 'number') {
-          this.clearNetworkRequests(pageIdx);
-          return;
-        }
-        resolveTarget()?.clearNetworkRequests();
-      },
-      ensureConsoleEnabled: async () => {
-        const bp = resolveTarget();
-        if (bp) await bp.ensureConsoleEnabled();
-        else await this.ensureConsoleEnabled();
-      },
-      getConsoleData: includePreserved => {
-        const bp = resolveTarget();
-        return bp
-          ? bp.getConsoleData(includePreserved)
-          : this.getConsoleData(includePreserved);
-      },
-      getConsoleMessageById: id =>
-        this.getConsoleMessageById(id, resolveTarget()?.rawPage),
-      getConsoleMessageStableId: message =>
-        this.getConsoleMessageStableId(message, resolveTarget()?.rawPage),
-      mockNetwork: async input => {
-        const bp = resolveTarget() ?? (await this.getActiveBrowserPage());
-        return await bp.mockNetwork(input);
-      },
-      listNetworkMocks: filter =>
-        resolveTarget()?.listNetworkMocks(filter) ?? [],
-      removeNetworkMocks: async filter => {
-        const bp = resolveTarget() ?? (await this.getActiveBrowserPage());
-        return await bp.removeNetworkMocks(filter);
-      },
-      setLogpoints: async desired => {
-        const bp = resolveTarget() ?? (await this.getActiveBrowserPage());
-        return await bp.setLogpoints(desired);
-      },
-      getLogpoints: () => resolveTarget()?.getLogpoints() ?? [],
-      getWebSocketConnections: includePreserved => {
-        const bp = resolveTarget();
-        return bp
-          ? bp.getWebSocketConnections(includePreserved)
-          : this.getWebSocketConnections(includePreserved);
-      },
-      getWebSocketById: wsid =>
-        this.getWebSocketConnectionById(wsid, resolveTarget()?.rawPage),
-      getWebSocketStableId: ws =>
-        this.getWebSocketStableId(ws, resolveTarget()?.rawPage),
-      cacheTrafficSummary: (wsid, summary) => {
-        this._trafficSummaryCache.set(wsid, summary);
-      },
-      getCachedTrafficSummary: wsid => this._trafficSummaryCache.get(wsid),
-      installExtension: filePath => this.installExtension(filePath),
-      uninstallExtension: id => this.uninstallExtension(id),
-      listExtensions: () => this.listExtensions(),
-      getExtension: id => this.getExtension(id),
-      triggerExtensionAction: id => this.triggerExtensionAction(id),
-      // Session 级显式服务访问器（ADR-0008）
-      getBrowserManager: () => this.getBrowserManager(),
-      getCodeCollector: () => this.getCodeCollector(),
-      getDOMInspector: () => this.getDOMInspector(),
-      getPageController: () => this.getPageController(),
-      getHookManager: () => this.getHookManager(),
-      getHookTypeRegistry: () => this.getHookTypeRegistry(),
-      getPageHookStore: () => resolveTarget()?.getHookStore() ?? null,
-      getNetworkModule: () => this.getNetworkModule(),
-      getNetworkServices: () => {
-        if (!targetPage) return this;
-        const rawPage = targetPage.rawPage;
-        return {
-          getPages: () => this.getPages(),
-          getSelectedPage: () => rawPage,
-          getPageByIdx: idx => this.getPageByIdx(idx),
-          getPageId: page => this.getPageId(page),
-          resolvePage: selector => {
-            if (
-              selector.pageId === undefined &&
-              selector.pageIdx === undefined &&
-              selector.fallbackToSelected
-            ) {
-              return this.resolvePage({pageId: targetPage.id});
-            }
-            return this.resolvePage(selector);
-          },
-          getNetworkRequests: (includePreserved, pageIdx) =>
-            typeof pageIdx === 'number'
-              ? this.getNetworkRequests(includePreserved, pageIdx)
-              : this.getNetworkRequestsForPage(rawPage, includePreserved),
-          getNetworkRequestsForPage: (page, includePreserved) =>
-            this.getNetworkRequestsForPage(page, includePreserved),
-          getNetworkRequestById: reqid =>
-            this.getNetworkRequestById(reqid, rawPage),
-          getNetworkRequestStableId: request =>
-            this.getNetworkRequestStableId(request, rawPage),
-          clearNetworkRequests: pageIdx => {
-            if (typeof pageIdx === 'number') {
-              this.clearNetworkRequests(pageIdx);
-              return;
-            }
-            this.clearNetworkRequestsForPage(rawPage);
-          },
-          clearNetworkRequestsForPage: page =>
-            this.clearNetworkRequestsForPage(page),
-          getRequestInitiator: request => this.getRequestInitiator(request),
-          getDevToolsData: () => this.getDevToolsData(),
-          resolveCdpRequestId: cdpRequestId =>
-            this.resolveCdpRequestId(cdpRequestId),
-          getWebSocketConnections: includePreserved =>
-            this.getWebSocketConnections(includePreserved, rawPage),
-          getWebSocketConnectionById: wsid =>
-            this.getWebSocketConnectionById(wsid, rawPage),
-          getWebSocketStableId: ws => this.getWebSocketStableId(ws, rawPage),
-        };
-      },
-      isCollectorRunning: () => this.isCollectorRunning(),
-      recordPageHealthy: (pageId?: string) => {
-        const id = pageId ?? resolveTarget()?.id;
-        if (id) {
-          this._healthTracker.recordSuccess(id);
-        }
-      },
-      getWasmCollector: () => this.getWasmCollector(),
-      getWasmAnalyzer: () => this.getWasmAnalyzer(),
-      getWasmDecompiler: () => this.getWasmDecompiler(),
-      getWasmRuntimeInspector: () => this.getWasmRuntimeInspector(),
-      getSnapshotManager: () => this._snapshotManager,
-    };
+    return buildToolContext(this, targetPage);
   }
 
   // ─── 内部页表同步 ────────────────────────────────────
