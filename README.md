@@ -107,8 +107,11 @@ Browser-CLI 与兄弟项目 [jshookmcp](https://github.com/zhizhuodemao/js-rever
 ### 4.2 安装与编译
 
 ```bash
-# 克隆仓库并安装依赖
-git clone https://github.com/zhizhuodemao/js-reverse-mcp.git browser-cli
+# 从 npm 安装（推荐）
+npm install -g browsercli
+
+# 或从源码：克隆仓库并安装依赖
+git clone https://github.com/ruoxhub/browsercli.git browser-cli
 cd browser-cli
 npm install
 
