@@ -1,11 +1,11 @@
 {
-  "name": "browsercli",
+  "name": "@moruoxing/browsercli",
   "version": "2.1.0",
   "description": "JavaScript reverse engineering and debugging",
   "type": "module",
   "bin": {
-    "js-reverse-worker": "./build/src/index.js",
-    "browsercli": "./build/src/cli/bin/browsercli.js"
+    "js-reverse-worker": "build/src/index.js",
+    "browsercli": "build/src/cli/bin/browsercli.js"
   },
   "main": "./build/src/index.js",
   "scripts": {
@@ -63,9 +63,16 @@
     "LICENSE",
     "!*.tsbuildinfo"
   ],
-  "repository": "ruoxhub/browsercli",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ruoxhub/browsercli.git"
+  },
   "author": "moruoxing",
   "license": "Apache-2.0",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
   "bugs": {
     "url": "https://github.com/ruoxhub/browsercli/issues"
   },
