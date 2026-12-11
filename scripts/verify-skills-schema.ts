@@ -5,6 +5,7 @@
  */
 
 import {readdir, readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -50,6 +51,8 @@ export interface ExtractedCall {
   toolName: string;
   isSynopsis: boolean;
   args: ExtractedArg[];
+  /** 非 flag 的位置参数 token（映射规则见 src/cli/cliCommands.ts） */
+  positionals: string[];
   dataPayload?: Record<string, unknown>;
   dataPayloadError?: string;
   rawFlags: Map<string, string | boolean | undefined>;
@@ -115,6 +118,46 @@ function stripTrailingComment(line: string): string {
  * 顶层非工具子命令：验证时跳过，不当成工具名。
  */
 const NON_TOOL_COMMANDS = new Set(['start', 'stop', 'status', 'config']);
+
+/**
+ * 位置参数映射 API（来自 src/cli/cliCommands.ts 的编译产物，零依赖纯函数模块）。
+ * 只声明实际使用的 applyPositionalArgs 签名，避免与源码类型耦合。
+ */
+interface CliPositionalApi {
+  applyPositionalArgs: (
+    toolName: string,
+    toolArgs: Record<string, unknown>,
+    positionals: string[],
+    argSpecs?: Record<string, unknown>,
+    coerce?: (raw: string, spec: unknown) => unknown,
+  ) => void;
+}
+
+let cachedCliPositionalApi: CliPositionalApi | null | undefined;
+
+/**
+ * 同步加载 build/src/cli/cliCommands.js（ESM 但无顶层 await，可用 require(esm)）。
+ * 失败时返回 null：位置参数映射被跳过，行为回退为“只认 flag”。
+ */
+function loadCliPositionalApi(): CliPositionalApi | null {
+  if (cachedCliPositionalApi !== undefined) {
+    return cachedCliPositionalApi;
+  }
+  try {
+    const requireEsm = createRequire(import.meta.url);
+    cachedCliPositionalApi = requireEsm(
+      path.join(REPO_ROOT, 'build/src/cli/cliCommands.js'),
+    ) as CliPositionalApi;
+  } catch (err) {
+    console.warn(
+      `⚠️  无法加载 build/src/cli/cliCommands.js（位置参数映射被跳过），请先执行 npm run build: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+    cachedCliPositionalApi = null;
+  }
+  return cachedCliPositionalApi;
+}
 
 /**
  * Extracts browsercli <tool> invocations from markdown content.
@@ -199,6 +242,8 @@ export function extractCallsFromMarkdown(
 
     const flagRegex = /--([a-zA-Z0-9_-]+)(?:=|\s+)?/g;
     let flagMatch: RegExpExecArray | null;
+    /** 已被 flag 或其取值占用的字符区间，用于提取位置参数 */
+    const consumedRanges: Array<{start: number; end: number}> = [];
 
     while ((flagMatch = flagRegex.exec(restArgs)) !== null) {
       const flagName = flagMatch[1]!;
@@ -248,6 +293,16 @@ export function extractCallsFromMarkdown(
 
       rawFlags.set(flagName, rawValue ?? true);
 
+      consumedRanges.push({start: flagIndex, end: afterFlagIndex});
+      if (rawValue !== undefined) {
+        // rest = restArgs.slice(afterFlagIndex).trimStart()，故其绝对起点为 restArgs.length - rest.length
+        const restStart = restArgs.length - rest.length;
+        consumedRanges.push({
+          start: restStart,
+          end: restStart + rawValue.length,
+        });
+      }
+
       // If flag is --data, parse the JSON payload
       if (flagName === 'data' && rawValue !== undefined) {
         const unquoted = unquote(rawValue);
@@ -271,6 +326,39 @@ export function extractCallsFromMarkdown(
       }
     }
 
+    // 提取位置参数：扫描未被 flag / flag 取值占用的 token
+    const positionals: string[] = [];
+    let scanIndex = 0;
+    while (scanIndex < restArgs.length) {
+      const span = consumedRanges.find(
+        r => scanIndex >= r.start && scanIndex < r.end,
+      );
+      if (span) {
+        scanIndex = span.end;
+        continue;
+      }
+      const ch = restArgs[scanIndex]!;
+      if (/\s/.test(ch) || ch === '[' || ch === ']' || ch === '|') {
+        scanIndex++;
+        continue;
+      }
+      const tokenMatch = restArgs
+        .slice(scanIndex)
+        .match(/^("[^"]*"|'[^']*'|<[^>]*>|[^\s[\]|]+)/);
+      if (!tokenMatch) {
+        scanIndex++;
+        continue;
+      }
+      const token = tokenMatch[1]!;
+      // 裸 `--` 分隔符与未被 flagRegex 识别的短横线 token 交给 unknown_param 逻辑，负数除外
+      if (token.startsWith('-') && !/^-\d/.test(token)) {
+        scanIndex += token.length;
+        continue;
+      }
+      positionals.push(token);
+      scanIndex += token.length;
+    }
+
     calls.push({
       file: path.relative(REPO_ROOT, filePath),
       line: startLineNum,
@@ -278,6 +366,7 @@ export function extractCallsFromMarkdown(
       toolName,
       isSynopsis,
       args,
+      positionals,
       dataPayload,
       dataPayloadError,
       rawFlags,
@@ -440,6 +529,48 @@ export function validateCall(
               `Allowed values: [${paramSchema.enumValues.join(', ')}]`,
           });
         }
+      }
+    }
+  }
+
+  // CLI 支持位置参数：复用 src/cli/cliCommands.ts 的槽位规则，把 positionals 映射为已提供参数
+  if (call.positionals.length > 0) {
+    const cli = loadCliPositionalApi();
+    if (cli) {
+      const argSpecs: Record<string, unknown> = {};
+      for (const [name, param] of tool.parameters) {
+        argSpecs[name] = {
+          type:
+            param.type === 'json' || param.type === 'unknown'
+              ? 'object'
+              : param.type,
+          required: param.required || tool.requiredParams.has(name),
+          defaultValue: param.defaultValue,
+          enum: param.enumValues,
+          description: param.description ?? '',
+        };
+      }
+
+      const toolArgs: Record<string, unknown> = {};
+      for (const arg of call.args) {
+        if (!arg.isBracketed) {
+          toolArgs[arg.name] = arg.rawValue ?? true;
+        }
+      }
+      if (call.dataPayload) {
+        Object.assign(toolArgs, call.dataPayload);
+      }
+
+      cli.applyPositionalArgs(
+        call.toolName,
+        toolArgs,
+        call.positionals,
+        argSpecs,
+        raw => raw,
+      );
+
+      for (const name of Object.keys(toolArgs)) {
+        providedArgs.add(name);
       }
     }
   }

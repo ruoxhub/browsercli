@@ -27,8 +27,9 @@ browsercli [-s <session>] <tool> [positionals] [--flags]
 1. **连接**：Daemon 在首次调用工具时**懒启动**，无需每次先跑 `start`/`status`。只有需要指定连接方式（接管已有 Chrome、无头、Cloak 等）或排障时才显式 `start`。
 2. **定位页面**：`browsercli list_pages` 获取 `pageId`，再 `select_page <pageId>` 或在后续命令带 `--pageId`。
 3. **观察**：`browsercli take_snapshot` 获取元素 `uid`（如 `1_4`）；网络/脚本层面用 `list_network_requests`、`list_scripts`、`search_in_sources`。
-4. **行动**：`click 1_4`、`fill 1_4 "text"` 等；uid 优先，其次用定位器（CSS / `role=` / `text=` / `xpath=`，多匹配追加 `>> nth=N`）。
-5. **取证**：Hook / 断点 / 发起者调用栈拿到真实入参与中间值后，再进入算法还原。
+4. **先现场证伪再读源码**：页面异常排查时，先通过快照、网络详情与最小现场操作验证实际状态与响应，仅在实际行为偏离预期契约后再按需读取后端源码；调用本地接口前先从前端 API 封装或路由定义确认精确路径。
+5. **行动**：`click 1_4`、`fill 1_4 "text"` 等；uid 优先，其次用定位器（CSS / `role=` / `text=` / `xpath=`，多匹配追加 `>> nth=N`）。
+6. **取证**：Hook / 断点 / 发起者调用栈拿到真实入参与中间值后，再进入算法还原。
 
 快照示例：
 
@@ -43,8 +44,8 @@ uid=1_0 RootWebArea "Example Domain" url="https://example.com/"
 ```bash
 browsercli status                                   # 当前会话 Daemon 与浏览器连接状态（--json 可用）
 browsercli start                                    # 启动或重启 Daemon（本地拉起浏览器）
-browsercli start --browserUrl http://127.0.0.1:9222 # 接管已开启远程调试端口的 Chrome（-u 简写）
-browsercli start --wsEndpoint "ws://127.0.0.1:9222/devtools/browser/<id>"  # 按 WS 端点接管（-w）
+browsercli start --browserUrl http://127.0.0.1:12345 # 接管已开启远程调试端口的 Chrome（-u 简写）
+browsercli start --wsEndpoint "ws://127.0.0.1:12345/devtools/browser/<id>"  # 按 WS 端点接管（-w）
 browsercli start --autoConnect                      # 自动连接本机运行中的 Chrome（Chrome 144+）
 browsercli start --headless --isolated              # 无头 + 临时 user-data-dir（退出即清理）
 browsercli start --channel canary --viewport 1280x720
@@ -149,8 +150,10 @@ browsercli list_network_requests --urlFilter api --pageSize 50 --pageIdx 0  # �
 browsercli list_network_requests --headerFilter x-sign --includeSignatureEvidence  # 签名参数线索
 browsercli list_network_requests --waitForRequest api/login --waitTimeoutMs 15000  # 等待目标请求出现
 browsercli list_network_requests --includePreservedRequests        # 含最近 3 次导航保留的请求
-browsercli get_network_request 12                                  # 请求详情（响应体默认截断 300 字符）
+browsercli get_network_request 12                                  # 请求详情（响应体默认截断 300 字符；cookie/authorization 默认脱敏）
 browsercli get_network_request 12 --fullBody
+browsercli get_network_request 12 --includeSecrets                 # 确需核查凭据头时显式输出 cookie/authorization 原文
+browsercli get_network_request 12 --json | jq 'del(.requestHeaders)' # 仅关注响应状态与内容时剔除请求头
 browsercli get_network_request 12 --requestFilePath artifacts/req.bin --responseFilePath artifacts/res.json
 browsercli get_request_initiator 12                                # ★ 发起者 JS 调用栈：定位签名生成代码
 browsercli clear_network_requests
