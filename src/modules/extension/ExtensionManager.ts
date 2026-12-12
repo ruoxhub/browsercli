@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {promises as fs} from 'node:fs';
+import {existsSync, promises as fs} from 'node:fs';
 import path from 'node:path';
 
 import type {Browser, Page} from '../../third_party/index.js';
@@ -30,6 +30,27 @@ export interface ExtensionManagerOptions {
 export class ExtensionManager {
   private readonly extensions = new Map<string, Extension>();
 
+  /**
+   * 浏览器可能运行在 WSL 之外（Windows 侧 Chrome），Extensions.loadUnpacked 需要浏览器自身能解析的路径。
+   * Windows 盘符路径原样透传，其余路径按当前进程解析。
+   */
+  private static toBrowserPath(rawPath: string): string {
+    if (/^[A-Za-z]:[\\/]/.test(rawPath)) return rawPath.replaceAll('/', '\\');
+    const wslMatch = rawPath.match(/^\/mnt\/([A-Za-z])\/(.*)$/);
+    if (wslMatch)
+      return `${wslMatch[1].toUpperCase()}:\\${wslMatch[2].replaceAll('/', '\\')}`;
+    return path.resolve(rawPath);
+  }
+
+  /** 读取 manifest 需要本进程可访问的路径：Windows 盘符路径转 /mnt/<drive>/... */
+  private static toLocalPath(rawPath: string): string {
+    const match = rawPath.match(/^([A-Za-z]):[\\/](.*)$/);
+    if (match) {
+      const wslPath = `/mnt/${match[1].toLowerCase()}/${match[2].replaceAll('\\', '/')}`;
+      if (existsSync(wslPath)) return wslPath;
+    }
+    return path.resolve(rawPath);
+  }
   constructor(private readonly options: ExtensionManagerOptions) {}
 
   private async readManifestInfo(
@@ -65,7 +86,8 @@ export class ExtensionManager {
   }
 
   async installExtension(extensionPath: string): Promise<string> {
-    const resolvedPath = path.resolve(extensionPath);
+    const browserPath = ExtensionManager.toBrowserPath(extensionPath);
+    const resolvedPath = ExtensionManager.toLocalPath(extensionPath);
     const {name, version} = await this.readManifestInfo(resolvedPath);
 
     let id: string | undefined;
@@ -73,7 +95,7 @@ export class ExtensionManager {
     if (session) {
       try {
         const res = await session.send('Extensions.loadUnpacked', {
-          path: resolvedPath,
+          path: browserPath,
         });
         id = res?.id;
       } finally {
@@ -82,7 +104,7 @@ export class ExtensionManager {
     }
 
     if (!id) {
-      id = Buffer.from(resolvedPath).toString('hex').slice(0, 32);
+      id = Buffer.from(browserPath).toString('hex').slice(0, 32);
     }
 
     const extension: Extension = {
@@ -90,7 +112,7 @@ export class ExtensionManager {
       name,
       version,
       enabled: true,
-      path: resolvedPath,
+      path: browserPath,
     };
     this.extensions.set(id, extension);
     return id;

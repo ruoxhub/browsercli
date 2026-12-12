@@ -72,6 +72,56 @@ describe('ExtensionManager', () => {
     assert.equal(ext.path, path.resolve(tempDir));
   });
 
+  it('passes Windows drive paths through to Extensions.loadUnpacked', async () => {
+    const cdpCalls: Array<{method: string; params?: any}> = [];
+    const mockSession = {
+      send: async (method: string, params?: any) => {
+        cdpCalls.push({method, params});
+        return method === 'Extensions.loadUnpacked' ? {id: 'win-ext'} : {};
+      },
+      detach: async () => {
+        void 0;
+      },
+    };
+    const mockBrowser = {
+      newBrowserCDPSession: async () => mockSession,
+    } as unknown as Browser;
+    const manager = new ExtensionManager({
+      getBrowser: () => mockBrowser,
+      getSelectedPage: () => null,
+    });
+
+    await manager.installExtension('D:/work/ext/chrome-mv3');
+
+    const loadCall = cdpCalls.find(c => c.method === 'Extensions.loadUnpacked');
+    assert.equal(loadCall?.params?.path, 'D:\\work\\ext\\chrome-mv3');
+  });
+
+  it('converts WSL /mnt paths to Windows paths for Extensions.loadUnpacked', async () => {
+    const cdpCalls: Array<{method: string; params?: any}> = [];
+    const mockSession = {
+      send: async (method: string, params?: any) => {
+        cdpCalls.push({method, params});
+        return method === 'Extensions.loadUnpacked' ? {id: 'wsl-ext'} : {};
+      },
+      detach: async () => {
+        void 0;
+      },
+    };
+    const mockBrowser = {
+      newBrowserCDPSession: async () => mockSession,
+    } as unknown as Browser;
+    const manager = new ExtensionManager({
+      getBrowser: () => mockBrowser,
+      getSelectedPage: () => null,
+    });
+
+    await manager.installExtension('/mnt/d/work/ext/chrome-mv3');
+
+    const loadCall = cdpCalls.find(c => c.method === 'Extensions.loadUnpacked');
+    assert.equal(loadCall?.params?.path, 'D:\\work\\ext\\chrome-mv3');
+  });
+
   it('uninstalls extension via CDP and local registry', async () => {
     const cdpCalls: Array<{method: string; params?: unknown}> = [];
     const mockSession = {
