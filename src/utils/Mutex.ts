@@ -23,7 +23,11 @@ export class Mutex {
       this.#locked = true;
       return new Mutex.Guard(this);
     }
-    const {resolve, promise} = Promise.withResolvers<void>();
+    // 内联 deferred：Promise.withResolvers 需 Node >=22，engines 仍声明 ^20.19.0。
+    let resolve!: () => void;
+    const promise = new Promise<void>(r => {
+      resolve = r;
+    });
     this.#acquirers.push(resolve);
     await promise;
     return new Mutex.Guard(this);
