@@ -345,7 +345,16 @@ describe('get_script_source filePath param', () => {
     assert.equal(content.data.bytesWritten, content.data.sourceLength);
   });
 
-  it('leaves the pre-existing target unchanged when the atomic write fails', async () => {
+  it('leaves the pre-existing target unchanged when the atomic write fails', async t => {
+    if (
+      process.platform !== 'win32' &&
+      typeof process.getuid === 'function' &&
+      process.getuid() === 0
+    ) {
+      t.skip('POSIX root bypasses chmod(0o555) directory write restrictions');
+      return;
+    }
+
     const target = path.join(tmpDir, 'old-target.js');
     writeFileSync(target, 'OLD CONTENT');
 

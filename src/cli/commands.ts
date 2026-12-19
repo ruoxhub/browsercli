@@ -5,38 +5,26 @@
  */
 
 /**
- * 扩展子命令（config）的精简实现。
+ * 扩展子命令（config）的薄适配实现，所有键白名单与类型校验委托给 `SessionConfig`。
  */
 
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 
-import {isOutputFormat} from './formatResponse.js';
+import {
+  getSettableConfigKeys,
+  isSettableConfigKey,
+  parseConfigSetEntry,
+  SessionConfigError,
+} from '../config/SessionConfig.js';
+
 import {cliConfigPath, loadCliConfig, type CliConfig} from './sessionPaths.js';
 import {CliError} from './toolInvoke.js';
 
-// ---------------------------------------------------------------------------
-// config
-// ---------------------------------------------------------------------------
-
-const VALID_CONFIG_KEYS = new Set<string>([
-  'workerEntry',
-  'headless',
-  'cloak',
-  'jsStealth',
-  'fullStealthArgs',
-  'minimalStealth',
-  'browserUrl',
-  'wsEndpoint',
-  'executablePath',
-  'isolate_workspace',
-  'outputFormat',
-]);
-
 function validateConfigKey(key: string): void {
-  if (VALID_CONFIG_KEYS.has(key)) return;
+  if (isSettableConfigKey(key)) return;
   throw new CliError(`未知配置键：${key}`, 'VALIDATION_ERROR', [
-    '合法的键：' + [...VALID_CONFIG_KEYS].join(', '),
+    '合法的键：' + getSettableConfigKeys().join(', '),
   ]);
 }
 
@@ -85,19 +73,27 @@ export function runConfig(opts: {
         '正确格式：--set key=value',
       ]);
     }
-    const key = setRaw.slice(0, eq);
-    const value = setRaw.slice(eq + 1);
-    validateConfigKey(key);
-    if (key === 'outputFormat' && !isOutputFormat(value)) {
-      throw new CliError(
-        `无效的 outputFormat 值：${value}（支持 md、json 或 toon）`,
-        'VALIDATION_ERROR',
-      );
+    const rawKey = setRaw.slice(0, eq);
+    const rawValue = setRaw.slice(eq + 1);
+    validateConfigKey(rawKey);
+    let parsed: {key: string; value: unknown};
+    try {
+      parsed = parseConfigSetEntry(rawKey, rawValue);
+    } catch (err) {
+      if (err instanceof SessionConfigError) {
+        throw new CliError(err.message, 'VALIDATION_ERROR');
+      }
+      throw err;
     }
     const config = loadCliConfig();
-    (config as Record<string, string>)[key] = value;
+    (config as Record<string, unknown>)[parsed.key] = parsed.value;
     writeCliConfig(config);
-    return {action: 'set', key, value, path: cliConfigPath()};
+    return {
+      action: 'set',
+      key: parsed.key,
+      value: parsed.value,
+      path: cliConfigPath(),
+    };
   }
 
   if (getKey !== undefined) {

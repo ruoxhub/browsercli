@@ -14,7 +14,6 @@ import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import {getRuntimeConfigStore} from '../config/RuntimeConfigStore.js';
 import type {NetworkServices} from '../modules/network/NetworkTypes.js';
 import type {Context} from '../tools/ToolDefinition.js';
 import {validateOutputPath} from '../utils/fsSafe.js';
@@ -161,15 +160,7 @@ export function buildToolContext(
         resolved.length - currentExtension.length,
       )}${extension}`;
     },
-    getScreencastFps: () => {
-      const cfg = getRuntimeConfigStore().get();
-      return (
-        cfg.screencastFps ??
-        cfg.experimentalScreencastFps ??
-        cfg.browser?.screencastFps ??
-        cfg.browser?.experimentalScreencastFps
-      );
-    },
+    getScreencastFps: () => session.sessionConfig.getScreencastFps(),
     waitForEventsAfterAction: async (action, options) => {
       const bp = resolveTarget() ?? (await session.getActiveBrowserPage());
       return await bp.waitForEventsAfterAction(action, options);

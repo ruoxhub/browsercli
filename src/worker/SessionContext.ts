@@ -25,7 +25,7 @@ import type {
   Page,
 } from 'patchright';
 
-import {getBrowserManagerConfig} from '../config/servicesConfig.js';
+import {SessionConfig} from '../config/SessionConfig.js';
 import type {EmulateOptions} from '../modules/browser/EmulationManager.js';
 import {
   BrowserManager,
@@ -94,6 +94,7 @@ import {buildToolContext} from './ToolContextBuilder.js';
 export interface SessionContextOptions {
   snapshotManager?: PageSnapshotManager;
   healthTracker?: PageHealthTracker;
+  sessionConfig?: SessionConfig;
 }
 
 export class SessionContext {
@@ -101,6 +102,7 @@ export class SessionContext {
   private _context: BrowserContext | null = null;
   private _browserManager: BrowserManager | null = null;
   private _browserConnector?: () => Promise<Browser | null>;
+  private readonly _sessionConfig: SessionConfig;
 
   private readonly _collectorContext = new CollectorContextProvider();
   private readonly _snapshotManager: PageSnapshotManager;
@@ -133,7 +135,13 @@ export class SessionContext {
     this._snapshotManager =
       options.snapshotManager ?? globalPageSnapshotManager;
     this._healthTracker = options.healthTracker ?? globalPageHealthTracker;
+    this._sessionConfig =
+      options.sessionConfig ?? SessionConfig.create({validate: false});
     this.eventBus = new EventBus<AppEventMap>(createAppEventBusOptions());
+  }
+
+  get sessionConfig(): SessionConfig {
+    return this._sessionConfig;
   }
 
   // ─── 生命周期 ────────────────────────────────────────
@@ -868,7 +876,7 @@ export class SessionContext {
     if (this._codeCollector) return this._codeCollector;
     const mgr =
       this._browserManager ??
-      BrowserManager.getInstance(getBrowserManagerConfig());
+      BrowserManager.getInstance(this._sessionConfig.toBrowserManagerConfig());
     const config = {
       timeout: 30000,
       maxCollectedUrls: 10000,

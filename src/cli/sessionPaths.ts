@@ -16,6 +16,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {defaultConfigLocator} from '../config/ConfigLocator.js';
+import type {SessionConfigData} from '../config/schema.js';
+import {loadUserConfigFile} from '../config/SessionConfig.js';
 
 /** 向上查找最近的 package.json 读取版本号（CLI 与 Daemon 共享单一实现）。 */
 export function readPackageVersion(fallback = '2.0.3'): string {
@@ -108,33 +110,12 @@ export function cliConfigPath(): string {
   );
 }
 
-export interface CliConfig {
-  workerEntry?: string;
-  headless?: string;
-  cloak?: string;
-  jsStealth?: string;
-  fullStealthArgs?: string;
-  minimalStealth?: string;
-  browserUrl?: string;
-  wsEndpoint?: string;
-  executablePath?: string;
-  isolate_workspace?: string;
-  outputFormat?: string;
-}
+export type CliConfig = SessionConfigData;
 
 export function loadCliConfig(): CliConfig {
   const located = defaultConfigLocator.locate();
   if (!located) return {};
-  try {
-    const content = fs.readFileSync(located, 'utf-8').replace(/^\uFEFF/, '');
-    const parsed = JSON.parse(content);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as CliConfig;
-    }
-  } catch {
-    // 无配置文件或损坏 → 视为空
-  }
-  return {};
+  return loadUserConfigFile(located);
 }
 
 export function isWorkspaceIsolationEnabled(): boolean {
@@ -148,7 +129,7 @@ export function isWorkspaceIsolationEnabled(): boolean {
     return envOverride === 'true' || envOverride === '1';
   }
   const cfg = loadCliConfig();
-  return cfg.isolate_workspace === 'true' || cfg.isolate_workspace === '1';
+  return cfg.isolate_workspace === true;
 }
 
 export function computeClientInfo(

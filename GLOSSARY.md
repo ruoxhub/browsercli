@@ -10,6 +10,10 @@
 由工作区路径与会话名唯一标识的本地守护进程实例，通过命名管道或 Unix Socket 接收 CLI 的工具调用请求。
 _Avoid_: Session, WorkerSession, MCP Server
 
+**SessionConfig**:
+单次 **DaemonSession** 及其关联 CLI 调用按四级优先级（CLI 参数、环境变量、用户配置文件、系统默认值）合并后的统一生效配置契约，包含浏览器连接目标与 CLI 偏好，并支持热重载。
+_Avoid_: GlobalConfig, SystemConfig, CliConfig, ServerConfig, ResolvedConfig
+
 **SessionContext**:
 单次守护进程生命周期内的浏览器级聚合根，持有浏览器连接、隔离上下文、页表、并发调度与跨页复用资产。
 _Avoid_: Runtime, ToolContextProvider, ServiceLocator, GlobalContext

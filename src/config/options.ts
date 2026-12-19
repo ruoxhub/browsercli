@@ -13,7 +13,8 @@ import {CHANNELS, type ChannelInput, RUNTIME_DIR_NAME} from './constants.js';
 import {
   type BrowserConfig,
   BrowserConfigSchema,
-  type GlobalConfig,
+  OUTPUT_FORMATS,
+  type SessionConfigData,
   type ToolResultRecordingConfig,
   ToolResultRecordingConfigSchema,
 } from './schema.js';
@@ -497,6 +498,19 @@ export const serverOptions = {
     coerce: (raw: unknown): BrowserConfig | undefined =>
       parseJsonObject(raw, 'browser', v => BrowserConfigSchema.parse(v)),
   }),
+  workerEntry: strOpt('自定义 daemon worker 入口脚本路径', {
+    hidden: true,
+    reloadable: false,
+  }),
+  isolate_workspace: boolOpt('按当前工作目录隔离 daemon 会话注册表', false, {
+    hidden: true,
+    reloadable: false,
+  }),
+  outputFormat: strOpt('CLI 默认输出格式（md, json, toon）', {
+    choices: OUTPUT_FORMATS,
+    hidden: true,
+    reloadable: true,
+  }),
 } satisfies Record<string, ConfigOption>;
 
 export type ServerOptions = typeof serverOptions;
@@ -529,6 +543,9 @@ export function getCliOptions(): Partial<
     'logLevel',
     'outputDir',
     'viaCli',
+    'workerEntry',
+    'isolate_workspace',
+    'outputFormat',
   ] as const)
     delete options[k];
   return options;
@@ -658,5 +675,6 @@ export function getKnownConfigKeys(): Set<string> {
   return keys;
 }
 
-export const CONFIG_OPTIONS: Partial<Record<keyof GlobalConfig, ConfigOption>> =
-  serverOptions as Partial<Record<keyof GlobalConfig, ConfigOption>>;
+export const CONFIG_OPTIONS: Partial<
+  Record<keyof SessionConfigData, ConfigOption>
+> = serverOptions as Partial<Record<keyof SessionConfigData, ConfigOption>>;

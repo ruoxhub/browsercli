@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 
+import {SessionConfig} from '../config/SessionConfig.js';
 import type {ToolMeta} from '../tools/tools-meta.js';
 import type {ToolRecovery} from '../utils/errors.js';
 import {
@@ -46,6 +47,7 @@ export interface DaemonDeps {
   version: string;
   startedAt: number;
   contextProvider: SessionContext;
+  sessionConfig?: SessionConfig;
   toolAdapter: Pick<ToolAdapter, 'executeTool'>;
   jobStore: JobStore;
   wsHub: WsHub;
@@ -178,6 +180,10 @@ export async function startDaemonServer(
   if (process.platform !== 'win32') {
     await fs.promises.unlink(socketPath).catch(() => undefined);
   }
+  const sessionConfig =
+    deps.sessionConfig ??
+    deps.contextProvider?.sessionConfig ??
+    SessionConfig.create({validate: false});
   let activeJob: ActiveJob | undefined;
   const liveSockets = new Set<net.Socket>();
   const clearActiveJob = (jobId: string) => {
@@ -259,7 +265,7 @@ export async function startDaemonServer(
       case 'browser.status':
         return getBrowserConnectionStatus(
           deps.contextProvider,
-          effectiveBrowserConfig(),
+          effectiveBrowserConfig(sessionConfig),
         );
       case 'browser.connect':
         return await handleBrowserConnect(params);
@@ -347,7 +353,7 @@ export async function startDaemonServer(
       if (error instanceof BrowserConfigRequestError) throw error;
       throw error;
     }
-    const {commit, config} = candidateBrowserConfig(patch);
+    const {commit, config} = candidateBrowserConfig(sessionConfig, patch);
     const inFlightTarget = getInFlightBrowserConnectTarget();
     const isConnectingSameTarget =
       !force &&
@@ -398,7 +404,7 @@ export async function startDaemonServer(
       await disconnectBrowser(deps.contextProvider, {force});
       const status = getBrowserConnectionStatus(
         deps.contextProvider,
-        effectiveBrowserConfig(),
+        effectiveBrowserConfig(sessionConfig),
       );
       deps.wsHub.broadcast('worker.status', {browser: status});
       return status;

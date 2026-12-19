@@ -131,7 +131,7 @@ export function getBrowserConnectionStatus(
  * 用最新配置连接浏览器（断开旧实例若有）。
  *
  * @param contextProvider 工具上下文提供者，连接后更新其 BrowserManager/Browser/Context 引用
- * @param config 浏览器配置（从 RuntimeConfigStore 读取）
+ * @param config 浏览器配置（由 SessionConfig 解析）
  */
 export async function connectBrowser(
   contextProvider: SessionContext,

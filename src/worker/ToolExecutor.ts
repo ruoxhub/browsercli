@@ -113,7 +113,11 @@ export class ToolExecutor {
     this.prerequisiteChecker =
       options.prerequisiteChecker ??
       new ToolPrerequisiteChecker(options.session, this.healthTracker);
-    this.resultRecorder = options.resultRecorder ?? new ToolResultRecorder();
+    this.resultRecorder =
+      options.resultRecorder ??
+      new ToolResultRecorder(() =>
+        options.session.sessionConfig.toToolResultRecordingConfig(),
+      );
     this.activityCoordinator =
       options.activityCoordinator ?? workerActivityCoordinator;
     this.staticHandlers = options.staticHandlers ?? STATIC_TOOL_HANDLERS;

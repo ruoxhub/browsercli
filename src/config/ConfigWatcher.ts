@@ -8,7 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const readContent = (filePath: string): string | undefined => {
-  try { return fs.readFileSync(filePath, 'utf8'); } catch { return undefined; }
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return undefined;
+  }
 };
 
 export interface ConfigWatcherOptions {
@@ -29,7 +33,11 @@ export class ConfigWatcher implements Disposable {
   #pending = Promise.resolve();
   #disposed = false;
 
-  constructor(configPath: string, onChange: (content: string) => Promise<void>, options: ConfigWatcherOptions = {}) {
+  constructor(
+    configPath: string,
+    onChange: (content: string) => Promise<void>,
+    options: ConfigWatcherOptions = {},
+  ) {
     this.#configPath = configPath;
     this.#onChange = onChange;
     this.#debounceMs = options.debounceMs ?? 200;
@@ -37,7 +45,9 @@ export class ConfigWatcher implements Disposable {
     this.#logger = options.logger;
   }
 
-  get isWatching(): boolean { return this.#watcher !== undefined; }
+  get isWatching(): boolean {
+    return this.#watcher !== undefined;
+  }
 
   start(): void {
     if (this.#watcher) return;
@@ -57,17 +67,26 @@ export class ConfigWatcher implements Disposable {
         this.#content = content;
         this.#pending = this.#pending
           .then(() => this.#onChange(content))
-          .catch(err => this.#onError(`Failed to apply ${this.#configPath}:`, err));
+          .catch(err =>
+            this.#onError(`Failed to apply ${this.#configPath}:`, err),
+          );
       }, this.#debounceMs);
       this.#timer.unref?.();
     };
 
-    this.#watcher = fs.watch(path.dirname(realPath), {persistent: false}, (_ev, changed) => {
-      if (changed !== null && changed !== fileName) return;
-      scheduleCheck();
-    });
+    this.#watcher = fs.watch(
+      path.dirname(realPath),
+      {persistent: false},
+      (_ev, changed) => {
+        if (changed !== null && changed !== fileName) return;
+        scheduleCheck();
+      },
+    );
     this.#watcher.on('error', err => {
-      this.#onError(`Stopped watching ${this.#configPath}: ${err instanceof Error ? err.message : String(err)}`, err);
+      this.#onError(
+        `Stopped watching ${this.#configPath}: ${err instanceof Error ? err.message : String(err)}`,
+        err,
+      );
       this.dispose();
     });
     this.#logger?.(`Watching ${realPath} for config changes`);
@@ -75,10 +94,15 @@ export class ConfigWatcher implements Disposable {
 
   dispose(): void {
     this.#disposed = true;
-    if (this.#timer !== undefined) { clearTimeout(this.#timer); this.#timer = undefined; }
+    if (this.#timer !== undefined) {
+      clearTimeout(this.#timer);
+      this.#timer = undefined;
+    }
     this.#watcher?.close();
     this.#watcher = undefined;
   }
 
-  [Symbol.dispose](): void { this.dispose(); }
+  [Symbol.dispose](): void {
+    this.dispose();
+  }
 }

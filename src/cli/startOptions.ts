@@ -5,22 +5,28 @@
  */
 
 /**
- * `browsercli start` 选项的单一事实来源（对齐 chrome-devtools-mcp 的 mcp-options + serializeArgs）：
- * 同时驱动 yargs 参数解析/help、daemon spawn flag 序列化与 browser.connect 配置校验。
+ * `browsercli start` 选项的 CLI 侧薄适配器：
+ * - 从 `src/config/options.ts` 派生 yargs 选项表；
+ * - 仅将显式传入的 CLI flag 序列化给 daemon spawn（不回填 config.json，ADR-0004）；
+ * - 构造 `browser.connect` 负载时将优先级合并、URL 规范化与目标互斥校验统一委托给 `SessionConfig`。
  */
 
 import type {Options} from 'yargs';
 
-import {parseEnvBoolean} from '../config/browserInvariants.js';
 import {CHANNELS} from '../config/constants.js';
 import {getCliOptions, toKebabCase} from '../config/options.js';
+import {parseEnvBoolean, type SessionConfigData} from '../config/schema.js';
+import {
+  mergeConfigTiers,
+  normalizeBrowserConnectPatch,
+  normalizeBrowserUrl,
+  parseEnvConfig,
+} from '../config/SessionConfig.js';
 
 import type {CliConfig} from './sessionPaths.js';
 import type {BrowserConnectOptions} from './types.js';
 
 export {CHANNELS};
-
-const CHANNEL_SET = new Set<string>(CHANNELS);
 
 function buildStartYargsOptions(): Record<string, Options> {
   const derived: Record<string, Options> = {};
@@ -43,7 +49,6 @@ function buildStartYargsOptions(): Record<string, Options> {
     ...derived,
     noConsole: {type: 'boolean', hidden: true},
     consolePort: {type: 'number', hidden: true},
-    // 控制与输出
     force: {type: 'boolean', describe: '强制重新连接浏览器'},
     json: {type: 'boolean', describe: '以 JSON 格式输出结果'},
   };
@@ -76,57 +81,10 @@ const BROWSER_CONNECT_KEYS = new Set([
 /** 仅 CLI 侧消费、不透传给 daemon spawn 的选项 */
 const NON_SPAWN_KEYS = new Set(['json', 'force', 'viewport']);
 
-const CONFIG_BOOL_KEYS = [
-  'headless',
-  'cloak',
-  'jsStealth',
-  'fullStealthArgs',
-  'minimalStealth',
-] as const;
-
-const CONFIG_VALUE_KEYS = [
-  'browserUrl',
-  'wsEndpoint',
-  'executablePath',
-] as const;
-
-interface ExtendedCliConfig extends CliConfig {
-  autoConnect?: boolean | string;
-  browserURL?: string;
-  channel?: string;
-  wsHeaders?: Record<string, string>;
-  viewport?: {width: number; height: number};
-  userDataDir?: string;
-  acceptInsecureCerts?: boolean | string;
-  isolated?: boolean | string;
-  browser?: Record<string, unknown>;
-}
-
 function parseBool(val: unknown): boolean | undefined {
   if (typeof val === 'boolean') return val;
   if (typeof val === 'string') return parseEnvBoolean(val);
   return undefined;
-}
-
-function normalizeUrl(
-  raw: string,
-  protocols: string[],
-  source: string,
-): string {
-  const normalized =
-    !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) && protocols.includes('http:')
-      ? `http://${raw}`
-      : raw;
-  let protocol: string;
-  try {
-    protocol = new URL(normalized).protocol;
-  } catch {
-    throw new Error(`${source} 不是合法 URL`);
-  }
-  if (!protocols.includes(protocol)) {
-    throw new Error(`${source} 必须使用 ${protocols.join(' 或 ')}`);
-  }
-  return normalized;
 }
 
 function parseStringArray(val: unknown): string[] | undefined {
@@ -138,19 +96,14 @@ function parseStringArray(val: unknown): string[] | undefined {
     .filter(Boolean);
 }
 
-/** 将已解析的 yargs argv 序列化为 daemon spawn 参数，并回填 config.json 默认项。 */
-export function serializeStartFlags(
-  argv: Record<string, unknown>,
-  config: CliConfig = {},
-): string[] {
+/** 仅将显式传入的 yargs CLI 参数序列化为 daemon spawn 参数（不回填 config.json）。 */
+export function serializeStartFlags(argv: Record<string, unknown>): string[] {
   const args: string[] = [];
-  const present = new Set<string>();
 
   for (const key of Object.keys(START_YARGS_OPTIONS)) {
     if (NON_SPAWN_KEYS.has(key)) continue;
     const value = argv[key];
     if (value === undefined || value === null) continue;
-    present.add(key);
     const kebab = toKebabCase(key);
     if (typeof value === 'boolean') {
       args.push(value ? `--${kebab}` : `--no-${kebab}`);
@@ -165,17 +118,6 @@ export function serializeStartFlags(
     }
   }
 
-  for (const key of CONFIG_BOOL_KEYS) {
-    if (!present.has(key) && config[key] === 'true') {
-      args.push(`--${toKebabCase(key)}`);
-    }
-  }
-  for (const key of CONFIG_VALUE_KEYS) {
-    const val = config[key];
-    if (!present.has(key) && val) {
-      args.push(`--${key}=${val}`);
-    }
-  }
   return args;
 }
 
@@ -189,109 +131,31 @@ export function hasExplicitBrowserFlags(
   return false;
 }
 
-/** 构造并校验 `browser.connect` 请求体（优先级：CLI > env > config.json）。 */
-export function buildBrowserConnectOptions(
+function parseCliBrowserTier(
   argv: Record<string, unknown>,
-  rawConfigInput: CliConfig = {},
-): BrowserConnectOptions {
-  const rawConfig = rawConfigInput as ExtendedCliConfig;
-  const nested =
-    rawConfig.browser &&
-    typeof rawConfig.browser === 'object' &&
-    !Array.isArray(rawConfig.browser)
-      ? rawConfig.browser
-      : undefined;
+): Partial<SessionConfigData> {
+  const cli: Partial<SessionConfigData> = {};
 
-  let browserURL =
-    typeof argv.browserUrl === 'string'
-      ? normalizeUrl(argv.browserUrl, ['http:', 'https:'], '--browserUrl')
-      : undefined;
-  let wsEndpoint =
-    typeof argv.wsEndpoint === 'string'
-      ? normalizeUrl(argv.wsEndpoint, ['ws:', 'wss:'], '--wsEndpoint')
-      : undefined;
-  let autoConnect = parseBool(argv.autoConnect);
-  let channel = typeof argv.channel === 'string' ? argv.channel : undefined;
-  let executablePath =
-    typeof argv.executablePath === 'string' ? argv.executablePath : undefined;
-
-  const cliHasTarget =
-    browserURL !== undefined ||
-    wsEndpoint !== undefined ||
-    autoConnect !== undefined ||
-    channel !== undefined ||
-    executablePath !== undefined;
-
-  if (!cliHasTarget) {
-    if (process.env.BROWSER_URL) {
-      browserURL = normalizeUrl(
-        process.env.BROWSER_URL,
-        ['http:', 'https:'],
-        'BROWSER_URL',
-      );
-    } else if (process.env.BROWSER_WS_ENDPOINT) {
-      wsEndpoint = normalizeUrl(
-        process.env.BROWSER_WS_ENDPOINT,
-        ['ws:', 'wss:'],
-        'BROWSER_WS_ENDPOINT',
-      );
-    } else if (parseBool(process.env.BROWSER_AUTO_CONNECT)) {
-      autoConnect = true;
-    } else if (process.env.BROWSER_CHANNEL) {
-      channel = process.env.BROWSER_CHANNEL;
-    } else if (process.env.BROWSER_EXECUTABLE_PATH) {
-      executablePath = process.env.BROWSER_EXECUTABLE_PATH;
-    } else {
-      const cfgUrl =
-        (nested?.browserURL as string | undefined) ??
-        (nested?.browserUrl as string | undefined) ??
-        rawConfig.browserUrl ??
-        rawConfig.browserURL;
-      const cfgWs =
-        (nested?.wsEndpoint as string | undefined) ?? rawConfig.wsEndpoint;
-      const cfgAuto = nested?.autoConnect ?? rawConfig.autoConnect;
-      const cfgExe =
-        (nested?.executablePath as string | undefined) ??
-        rawConfig.executablePath;
-      const cfgChannel =
-        (nested?.channel as string | undefined) ?? rawConfig.channel;
-
-      if (cfgUrl) {
-        browserURL = normalizeUrl(cfgUrl, ['http:', 'https:'], 'browserUrl');
-      } else if (cfgWs) {
-        wsEndpoint = normalizeUrl(cfgWs, ['ws:', 'wss:'], 'wsEndpoint');
-      } else if (parseBool(cfgAuto)) {
-        autoConnect = true;
-      } else if (cfgExe) {
-        executablePath = cfgExe;
-      } else if (cfgChannel) {
-        channel = cfgChannel;
-      }
-    }
+  if (typeof argv.browserUrl === 'string') {
+    cli.browserUrl = normalizeBrowserUrl(
+      argv.browserUrl,
+      ['http:', 'https:'],
+      '--browserUrl',
+    );
   }
-
-  const remote =
-    browserURL !== undefined ||
-    wsEndpoint !== undefined ||
-    autoConnect === true;
-  const local = channel !== undefined || executablePath !== undefined;
-  if (
-    (browserURL !== undefined && wsEndpoint !== undefined) ||
-    (channel !== undefined && executablePath !== undefined) ||
-    (remote && local)
-  ) {
-    throw new Error('连接目标参数互斥');
+  if (typeof argv.wsEndpoint === 'string') {
+    cli.wsEndpoint = normalizeBrowserUrl(
+      argv.wsEndpoint,
+      ['ws:', 'wss:'],
+      '--wsEndpoint',
+    );
   }
-  if (channel !== undefined && !CHANNEL_SET.has(channel)) {
-    throw new Error(`不支持的浏览器 channel：${channel}`);
+  const autoConnect = parseBool(argv.autoConnect);
+  if (autoConnect !== undefined) cli.autoConnect = autoConnect;
+  if (typeof argv.channel === 'string') cli.channel = argv.channel;
+  if (typeof argv.executablePath === 'string') {
+    cli.executablePath = argv.executablePath;
   }
-
-  const options: BrowserConnectOptions = {};
-  if (browserURL !== undefined) options.browserURL = browserURL;
-  if (wsEndpoint !== undefined) options.wsEndpoint = wsEndpoint;
-  if (autoConnect !== undefined) options.autoConnect = autoConnect;
-  if (channel !== undefined) options.channel = channel;
-  if (executablePath !== undefined) options.executablePath = executablePath;
 
   if (typeof argv.wsHeaders === 'string') {
     let parsed: unknown;
@@ -308,20 +172,7 @@ export function buildBrowserConnectOptions(
     ) {
       throw new Error('--ws-headers 必须是字符串键值对象');
     }
-    options.wsHeaders = parsed as Record<string, string>;
-  } else if (process.env.BROWSER_WS_HEADERS) {
-    try {
-      options.wsHeaders = JSON.parse(
-        process.env.BROWSER_WS_HEADERS.replace(/^\uFEFF/, ''),
-      ) as Record<string, string>;
-    } catch {
-      // ignore invalid env json
-    }
-  } else {
-    const cfgHeaders =
-      (nested?.wsHeaders as Record<string, string> | undefined) ??
-      rawConfig.wsHeaders;
-    if (cfgHeaders !== undefined) options.wsHeaders = cfgHeaders;
+    cli.wsHeaders = parsed as Record<string, string>;
   }
 
   if (typeof argv.viewport === 'string') {
@@ -330,53 +181,94 @@ export function buildBrowserConnectOptions(
     const width = Number(m[1]);
     const height = Number(m[2]);
     if (width < 1 || height < 1) throw new Error('--viewport 宽高必须大于 0');
-    options.viewport = {width, height};
-  } else {
-    const cfgVp =
-      (nested?.viewport as {width: number; height: number} | undefined) ??
-      rawConfig.viewport;
-    if (cfgVp !== undefined) options.viewport = cfgVp;
+    cli.viewport = {width, height};
   }
 
-  const userDataDir =
-    (typeof argv.userDataDir === 'string' ? argv.userDataDir : undefined) ??
-    process.env.BROWSER_USER_DATA_DIR ??
-    (nested?.userDataDir as string | undefined) ??
-    rawConfig.userDataDir;
-  if (userDataDir !== undefined) options.userDataDir = userDataDir;
-  if (typeof argv.proxyServer === 'string')
-    options.proxyServer = argv.proxyServer;
+  if (typeof argv.userDataDir === 'string') cli.userDataDir = argv.userDataDir;
+  if (typeof argv.proxyServer === 'string') cli.proxyServer = argv.proxyServer;
 
   const chromeArg = parseStringArray(argv.chromeArg);
-  if (chromeArg !== undefined) options.chromeArg = chromeArg;
+  if (chromeArg !== undefined) cli.chromeArg = chromeArg;
   const ignoreDefaultChromeArg = parseStringArray(argv.ignoreDefaultChromeArg);
   if (ignoreDefaultChromeArg !== undefined) {
-    options.ignoreDefaultChromeArg = ignoreDefaultChromeArg;
+    cli.ignoreDefaultChromeArg = ignoreDefaultChromeArg;
   }
 
-  const boolFields = [
-    ['acceptInsecureCerts', 'BROWSER_ACCEPT_INSECURE_CERTS'],
-    ['cloak', 'BROWSER_CLOAK'],
-    ['force', ''],
-    ['fullStealthArgs', 'BROWSER_FULL_STEALTH_ARGS'],
-    ['headless', 'BROWSER_HEADLESS'],
-    ['isolated', 'BROWSER_ISOLATED'],
-    ['jsStealth', 'BROWSER_JS_STEALTH'],
-    ['minimalStealth', 'BROWSER_MINIMAL_STEALTH'],
+  const boolKeys = [
+    'acceptInsecureCerts',
+    'cloak',
+    'fullStealthArgs',
+    'headless',
+    'isolated',
+    'jsStealth',
+    'minimalStealth',
   ] as const;
-
-  for (const [prop, envKey] of boolFields) {
-    let val = parseBool(argv[prop]);
-    if (val === undefined && envKey && process.env[envKey] !== undefined) {
-      val = parseBool(process.env[envKey]);
-    }
-    if (val === undefined) {
-      val = parseBool(nested?.[prop]) ?? parseBool(rawConfig[prop]);
-    }
+  for (const prop of boolKeys) {
+    const val = parseBool(argv[prop]);
     if (val !== undefined) {
-      (options as Record<string, unknown>)[prop] = val;
+      (cli as Record<string, unknown>)[prop] = val;
     }
   }
+
+  return cli;
+}
+
+/** 构造并校验 `browser.connect` 请求体（严格按 ADR-0004：CLI > env > config.json）。 */
+export function buildBrowserConnectOptions(
+  argv: Record<string, unknown>,
+  rawConfigInput: CliConfig = {},
+  env: NodeJS.ProcessEnv = process.env,
+): BrowserConnectOptions {
+  const cliTier = parseCliBrowserTier(argv);
+  const envTier = parseEnvConfig(env);
+  const merged = mergeConfigTiers(rawConfigInput, envTier, cliTier);
+
+  const candidate: Record<string, unknown> = {};
+  if (merged.browserUrl !== undefined) candidate.browserURL = merged.browserUrl;
+  if (merged.wsEndpoint !== undefined) candidate.wsEndpoint = merged.wsEndpoint;
+  if (merged.autoConnect !== undefined) {
+    candidate.autoConnect = merged.autoConnect;
+  }
+  if (merged.channel !== undefined) candidate.channel = merged.channel;
+  if (merged.executablePath !== undefined) {
+    candidate.executablePath = merged.executablePath;
+  }
+  if (merged.wsHeaders !== undefined) candidate.wsHeaders = merged.wsHeaders;
+  if (merged.viewport !== undefined) candidate.viewport = merged.viewport;
+  if (merged.userDataDir !== undefined) {
+    candidate.userDataDir = merged.userDataDir;
+  }
+  if (merged.proxyServer !== undefined) {
+    candidate.proxyServer = merged.proxyServer;
+  }
+  if (merged.chromeArg !== undefined) candidate.chromeArg = merged.chromeArg;
+  if (merged.ignoreDefaultChromeArg !== undefined) {
+    candidate.ignoreDefaultChromeArg = merged.ignoreDefaultChromeArg;
+  }
+  for (const prop of [
+    'acceptInsecureCerts',
+    'cloak',
+    'fullStealthArgs',
+    'headless',
+    'isolated',
+    'jsStealth',
+    'minimalStealth',
+  ] as const) {
+    if (merged[prop] !== undefined) {
+      candidate[prop] = merged[prop];
+    }
+  }
+
+  const normalized = normalizeBrowserConnectPatch(candidate);
+  const options: BrowserConnectOptions = {};
+  for (const [k, v] of Object.entries(normalized)) {
+    if (v !== undefined) {
+      (options as Record<string, unknown>)[k] = v;
+    }
+  }
+
+  const force = parseBool(argv.force);
+  if (force !== undefined) options.force = force;
 
   return options;
 }

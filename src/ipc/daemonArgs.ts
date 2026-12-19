@@ -5,23 +5,19 @@
  */
 
 /**
- * Daemon 模式 argv 解析（纯函数）。与 browsercli/src/sessionArgs.ts 的
- * spawnFlagsFromArgv 白名单配对：CLI 侧透传的 flag 必须在这里被识别。
- * daemon 专属 token（--daemon/--browsercli-daemon/--session/--no-console/
- * --console-port）在此消费掉，其余参数进 plan.spawnFlags 交由
- * parseWorkerArgs 播种配置 —— 与非 daemon 模式的未知参数告警语义一致。
+ * Daemon 模式 argv 解析（纯函数）：
+ * 仅消费 daemon 进程级启动令牌（--daemon/--browsercli-daemon/--session/--no-console/--console-port），
+ * 其余参数原样放入 `plan.spawnFlags` 交由 `SessionConfig` 统一解析。
  */
 
 export interface DaemonPlan {
   daemon: boolean;
-  /** CLI spawn 时必带；手动起的 daemon 没有该标记（kill-all 靠它识别）。 */
+  /** CLI spawn 时必带；手动起的 daemon 没有该标记（stop --all 靠它识别）。 */
   browsercliDaemon: boolean;
   session: string;
   noConsole: boolean;
-  /** --minimal-stealth：daemonMain 播种到 browser 配置（GlobalConfig 顶层无此键） */
-  minimalStealth: boolean;
   consolePort?: number;
-  /** 去掉 daemon 专属 token 后的剩余参数，供 parseWorkerArgs 消费 */
+  /** 去掉 daemon 专属 token 后的剩余参数，供 SessionConfig 消费 */
   spawnFlags: string[];
 }
 
@@ -33,7 +29,6 @@ export function buildDaemonArgPlan(argv: readonly string[]): DaemonPlan {
   let daemon = false;
   let browsercliDaemon = false;
   let noConsole = false;
-  let minimalStealth = false;
   let session: string | undefined;
   let consolePort: number | undefined;
   const spawnFlags: string[] = [];
@@ -67,10 +62,6 @@ export function buildDaemonArgPlan(argv: readonly string[]): DaemonPlan {
       noConsole = true;
       continue;
     }
-    if (arg === '--minimal-stealth') {
-      minimalStealth = true;
-      continue;
-    }
     spawnFlags.push(arg);
   }
 
@@ -83,7 +74,6 @@ export function buildDaemonArgPlan(argv: readonly string[]): DaemonPlan {
       process.env.PROXYCLI_SESSION ||
       'default',
     noConsole,
-    minimalStealth,
     consolePort,
     spawnFlags,
   };

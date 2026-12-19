@@ -1,6 +1,6 @@
 # Issue 跟踪器：GitHub
 
-本仓库的 issue 和 spec 作为 GitHub issue 存在（`mrh30000/browsercli`）。所有操作都用 `gh` CLI。
+本仓库的 issue 和 spec 作为 GitHub issue 存在（`ruoxhub/browsercli`）。所有操作都用 `gh` CLI。
 
 ## 约定
 

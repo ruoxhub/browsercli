@@ -8,10 +8,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import {describe, it, mock} from 'node:test';
 
-import {
-  resetRuntimeConfigStore,
-  RuntimeConfigStore,
-} from '../../../src/config/RuntimeConfigStore.js';
+import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {
   startDaemonServer,
   type DaemonDeps,
@@ -399,7 +396,6 @@ describe('daemonServer', () => {
 
   it('a rejected connect leaves no trace: later status/disconnect still work', async () => {
     const stub = stubBrowserManager();
-    resetRuntimeConfigStore({});
     try {
       await withFixture(async (_fixture, client) => {
         const rejectedId = await client.request('browser.connect', {
@@ -432,16 +428,21 @@ describe('daemonServer', () => {
       });
     } finally {
       stub.restore();
-      resetRuntimeConfigStore({});
     }
   });
 
   it('a store commit failure is not reported as a connect failure', async () => {
     const stub = stubBrowserManager();
-    const commit = mock.method(RuntimeConfigStore.prototype, 'commit', () => {
-      throw new Error('disk is full');
-    });
-    resetRuntimeConfigStore({});
+    const preview = mock.method(
+      SessionConfig.prototype,
+      'previewBrowserPatch',
+      () => ({
+        commit: () => {
+          throw new Error('disk is full');
+        },
+        config: {headless: true},
+      }),
+    );
     try {
       await withFixture(async (_fixture, client) => {
         const id = await client.request('browser.connect', {
@@ -454,9 +455,8 @@ describe('daemonServer', () => {
         assert.strictEqual(stub.configs.length, 0);
       });
     } finally {
-      commit.mock.restore();
+      preview.mock.restore();
       stub.restore();
-      resetRuntimeConfigStore({});
     }
   });
 });

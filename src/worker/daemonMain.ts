@@ -6,22 +6,16 @@
 
 /**
  * Daemon 模式入口：由 src/index.ts 调用。
- * 单向引导链：配置播种 → BrowserManager + SessionContext → ToolAdapter →
- * 本地 IPC 管道监听 → 写会话注册表（零 getRuntime() 依赖，ADR-0008）。
+ * 单向引导链：SessionConfig → BrowserManager + SessionContext → ToolAdapter →
+ * 本地 IPC 管道监听 → 写会话注册表（零 getRuntime() / 全局配置单例依赖，ADR-0008）。
  */
 
 import {existsSync, rmSync} from 'node:fs';
 import net from 'node:net';
-import path from 'node:path';
 
-import {defaultConfigLocator} from '../config/ConfigLocator.js';
-import {loadUserConfigFile, parseConfigFile} from '../config/ConfigParser.js';
+import {type ConfigLocator} from '../config/ConfigLocator.js';
 import {ConfigWatcher} from '../config/ConfigWatcher.js';
-import {loadCachedRuntimeConfig} from '../config/runtimeConfigPersistence.js';
-import {getRuntimeConfigStore} from '../config/RuntimeConfigStore.js';
-import {type GlobalConfig} from '../config/schema.js';
-import {ServerConfig} from '../config/ServerConfig.js';
-import {getBrowserManagerConfig} from '../config/servicesConfig.js';
+import {parseConfigFile, SessionConfig} from '../config/SessionConfig.js';
 import type {DaemonPlan} from '../ipc/daemonArgs.js';
 import {startDaemonServer, type DaemonHandle} from '../ipc/daemonServer.js';
 import {WsHub} from '../ipc/eventHub.js';
@@ -48,7 +42,6 @@ import {connectBrowser} from './BrowserConnectionManager.js';
 import {JobStore} from './JobStore.js';
 import {SessionContext} from './SessionContext.js';
 import {ToolAdapter} from './ToolAdapter.js';
-import {parseWorkerArgs} from './WorkerArgs.js';
 import {createGracefulShutdown} from './WorkerLifecycle.js';
 
 export interface DaemonRunResult {
@@ -57,65 +50,39 @@ export interface DaemonRunResult {
 }
 
 /**
- * 播种分层配置（`CLI > 配置文件 > 持久化运行缓存`）：
+ * 按 ADR-0004 四级优先级（`CLI > env > config.json > defaults`）构建本次
+ * `DaemonSession` 的生效 `SessionConfig` 实例：
  * - 显式 `--config <path>` 按严格模式解析并校验冲突；
  * - 未显式传 `--config` 时，通过 `ConfigLocator` 自动发现用户级配置文件；
- * - 绑定分层 `ServerConfig` 到 `RuntimeConfigStore`，以支持 `--watch-config` 热重载保留 CLI 优先级。
+ * - 返回的实例可直接驱动 `--watch-config` 热重载并注入 `SessionContext`。
  */
-export function seedConfig(plan: DaemonPlan): GlobalConfig {
-  const cachedArgs = loadCachedRuntimeConfig() ?? {};
-  const cliConfig = parseWorkerArgs(plan.spawnFlags);
-  const cliSeed: GlobalConfig = {
-    viaCli: true,
-    ...cliConfig,
-  };
-  if (plan.minimalStealth) {
-    cliSeed.browser = {...(cliSeed.browser ?? {}), minimalStealth: true};
-  }
-
-  const explicitConfigPath = cliConfig.config
-    ? path.resolve(cliConfig.config)
-    : undefined;
-  const configPath = explicitConfigPath ?? defaultConfigLocator.locate();
-  const fileArgs = explicitConfigPath
-    ? parseConfigFile(explicitConfigPath, undefined, {strict: true})
-    : configPath
-      ? loadUserConfigFile(configPath)
-      : {};
-
-  const serverConfig = ServerConfig.create({
-    cliArgs: cliSeed,
-    fileArgs,
-    cachedArgs,
-    configPath,
-    env: process.env,
-    suppressUsageStatisticsNotice: true,
-    validate: Boolean(explicitConfigPath),
-  });
-  getRuntimeConfigStore().setServerConfig(serverConfig);
-  return cliConfig;
+export function seedConfig(
+  plan: DaemonPlan,
+  options?: {env?: NodeJS.ProcessEnv; locator?: ConfigLocator},
+): SessionConfig {
+  return SessionConfig.fromDaemonPlan(plan, options);
 }
 
 /**
  * 若启用 `--watch-config` 且存在已定位的配置文件，启动热重载监听：
- * - 仅应用 `reloadable: true` 的配置变更，保留 CLI 高优先级覆盖；
+ * - 仅应用 `reloadable: true` 的配置变更，保留 CLI 与 env 高优先级覆盖；
  * - 对无效配置变更保留旧配置并输出清晰错误；
  * - 对需重启才能生效的变更打印告警日志。
  */
 export function startDaemonConfigWatcher(
-  serverConfig: ServerConfig | undefined,
+  sessionConfig: SessionConfig | undefined,
 ): ConfigWatcher | undefined {
-  if (!serverConfig?.resolved.watchConfig || !serverConfig.configPath) {
+  if (!sessionConfig?.resolved.watchConfig || !sessionConfig.configPath) {
     return undefined;
   }
-  const watchPath = serverConfig.configPath;
+  const watchPath = sessionConfig.configPath;
   const watcher = new ConfigWatcher(watchPath, async content => {
-    let candidate: ServerConfig;
-    let merged: ServerConfig;
+    let candidate: SessionConfig;
+    let merged: SessionConfig;
     try {
       const nextFileArgs = parseConfigFile(watchPath, content, {strict: true});
-      candidate = serverConfig.withFileArgs(nextFileArgs);
-      merged = serverConfig.mergeReloadable(candidate);
+      candidate = sessionConfig.withFileArgs(nextFileArgs);
+      merged = sessionConfig.mergeReloadable(candidate);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(
@@ -123,9 +90,8 @@ export function startDaemonConfigWatcher(
       );
       return;
     }
-    const restartRequired = serverConfig.getRestartRequiredChanges(candidate);
-    serverConfig.commit(merged);
-    getRuntimeConfigStore().setServerConfig(serverConfig);
+    const restartRequired = sessionConfig.getRestartRequiredChanges(candidate);
+    sessionConfig.commit(merged);
     if (restartRequired.length > 0) {
       console.warn(
         `[Daemon] 配置项 ${restartRequired.map(name => `--${String(name)}`).join(', ')} 的变更需要重启 daemon 后生效`,
@@ -189,19 +155,19 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   }
 
   const startedAt = Date.now();
-  seedConfig(plan);
-  const configWatcher = startDaemonConfigWatcher(
-    getRuntimeConfigStore().getServerConfig(),
-  );
+  const sessionConfig = seedConfig(plan);
+  const configWatcher = startDaemonConfigWatcher(sessionConfig);
 
-  // 2. 直接构造两层聚合根 SessionContext（无 getRuntime() 全局旁路）
-  const browserManager = BrowserManager.getInstance(getBrowserManagerConfig());
-  const session = new SessionContext();
+  // 2. 直接构造两层聚合根 SessionContext（显式注入 SessionConfig）
+  const browserManager = BrowserManager.getInstance(
+    sessionConfig.toBrowserManagerConfig(),
+  );
+  const session = new SessionContext({sessionConfig});
   session.setBrowserManager(browserManager);
   await session.init();
 
   session.setBrowserConnector(async () => {
-    await connectBrowser(session, getBrowserManagerConfig());
+    await connectBrowser(session, sessionConfig.toBrowserManagerConfig());
     return session.getBrowser();
   });
 
@@ -252,6 +218,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
       version,
       startedAt,
       contextProvider: session,
+      sessionConfig,
       toolAdapter,
       jobStore,
       wsHub,

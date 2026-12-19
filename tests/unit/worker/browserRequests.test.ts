@@ -5,9 +5,9 @@
  */
 
 import assert from 'node:assert/strict';
-import {afterEach, describe, it} from 'node:test';
+import {describe, it} from 'node:test';
 
-import {resetRuntimeConfigStore} from '../../../src/config/RuntimeConfigStore.js';
+import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {
   BrowserConfigRequestError,
   candidateBrowserConfig,
@@ -45,11 +45,22 @@ describe('parseBrowserConnectBody', () => {
     assert.strictEqual(channel.executablePath, undefined);
     assert.strictEqual(channel.remoteDebuggingUrl, undefined);
 
-    const path = parseBrowserConnectBody({executablePath: 'new-browser.exe'});
-    assert.strictEqual(path.executablePath, 'new-browser.exe');
-    assert.strictEqual(path.browserURL, undefined);
-    assert.strictEqual(path.channel, undefined);
-    assert.strictEqual(path.wsEndpoint, undefined);
+    const exe = parseBrowserConnectBody({executablePath: 'new-browser.exe'});
+    assert.strictEqual(exe.executablePath, 'new-browser.exe');
+    assert.strictEqual(exe.browserURL, undefined);
+    assert.strictEqual(exe.channel, undefined);
+    assert.strictEqual(exe.wsEndpoint, undefined);
+  });
+
+  it('accepts proxyServer and chromeArg fields forwarded by CLI start', () => {
+    const patch = parseBrowserConnectBody({
+      proxyServer: 'http://127.0.0.1:8080',
+      chromeArg: ['--no-sandbox'],
+      ignoreDefaultChromeArg: ['--enable-automation'],
+    });
+    assert.strictEqual(patch.proxyServer, 'http://127.0.0.1:8080');
+    assert.deepEqual(patch.chromeArg, ['--no-sandbox']);
+    assert.deepEqual(patch.ignoreDefaultChromeArg, ['--enable-automation']);
   });
 
   it('rejects conflicts, invalid values, and unknown fields', () => {
@@ -110,31 +121,41 @@ describe('parseBrowserDisconnectBody', () => {
 });
 
 describe('effectiveBrowserConfig and candidateBrowserConfig', () => {
-  afterEach(() => {
-    resetRuntimeConfigStore({});
-  });
-
-  it('merges runtime store browser overrides over the base config', () => {
-    resetRuntimeConfigStore({
-      browser: {headless: true, wsEndpoint: 'ws://runtime/devtools'},
+  it('merges SessionConfig browser settings cleanly without global state', () => {
+    const sessionConfig = SessionConfig.create({
+      fileArgs: {
+        browser: {headless: true, wsEndpoint: 'ws://runtime/devtools'},
+      },
+      env: {},
+      suppressUsageStatisticsNotice: true,
     });
-    const config = effectiveBrowserConfig();
+    const config = effectiveBrowserConfig(sessionConfig);
     assert.strictEqual(config.headless, true);
     assert.strictEqual(config.wsEndpoint, 'ws://runtime/devtools');
   });
 
-  it('candidateBrowserConfig commits the previewed config to store', () => {
-    const {commit, config} = candidateBrowserConfig({headless: false});
+  it('candidateBrowserConfig commits the previewed patch onto SessionConfig', () => {
+    const sessionConfig = SessionConfig.create({
+      cliArgs: {viaCli: true},
+      env: {},
+      suppressUsageStatisticsNotice: true,
+    });
+    const {commit, config} = candidateBrowserConfig(sessionConfig, {
+      headless: false,
+    });
     assert.strictEqual(config.headless, false);
+    assert.strictEqual(effectiveBrowserConfig(sessionConfig).headless, true);
     commit();
-    assert.strictEqual(effectiveBrowserConfig().headless, false);
+    assert.strictEqual(effectiveBrowserConfig(sessionConfig).headless, false);
   });
 
   it('suppresses base target when patch provides a mutually exclusive target', () => {
-    resetRuntimeConfigStore({
-      browserUrl: 'http://127.0.0.1:9222',
+    const sessionConfig = SessionConfig.create({
+      fileArgs: {browserUrl: 'http://127.0.0.1:9222'},
+      env: {},
+      suppressUsageStatisticsNotice: true,
     });
-    const {config} = candidateBrowserConfig({channel: 'stable'});
+    const {config} = candidateBrowserConfig(sessionConfig, {channel: 'stable'});
     assert.strictEqual(config.channel, 'stable');
     assert.strictEqual(config.browserURL, undefined);
     assert.strictEqual(config.wsEndpoint, undefined);

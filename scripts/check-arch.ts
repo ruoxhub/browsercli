@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
+
+import ts from 'typescript';
 
 // Layer definitions matching §3 of 2026-09-04-architecture-master-spec.md
 const Layer = {
@@ -77,47 +79,82 @@ interface ImportEdge {
   line: number;
 }
 
+function resolveRelativeTs(filePath: string, specifier: string): string {
+  const fileDir = path.dirname(filePath);
+  let resolved = path
+    .normalize(path.join(fileDir, specifier))
+    .replace(/\\/g, '/');
+  if (resolved.endsWith('.js')) {
+    resolved = resolved.slice(0, -3) + '.ts';
+  } else if (!resolved.endsWith('.ts')) {
+    resolved = resolved + '.ts';
+  }
+  if (!existsSync(resolved)) {
+    const indexCandidate = resolved.replace(/\.ts$/, '/index.ts');
+    if (existsSync(indexCandidate)) return indexCandidate;
+  }
+  return resolved;
+}
+
 function parseImports(filePath: string): ImportEdge[] {
   const content = readFileSync(filePath, 'utf8');
-  const lines = content.split('\n');
+  const sf = ts.createSourceFile(
+    filePath,
+    content,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  );
   const edges: ImportEdge[] = [];
 
-  const importRegex =
-    /^\s*(import\s+(type\s+)?(?:[\s\S]*?from\s+)?|export\s+(?:type\s+)?[\s\S]*?from\s+)['"]([^'"]+)['"]/;
+  for (const stmt of sf.statements) {
+    let specifier: string | undefined;
+    let isTypeOnly = false;
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const match = line.match(importRegex);
-    if (!match) continue;
-
-    const targetSpecifier = match[3];
-    // Only trace local relative imports
-    if (!targetSpecifier.startsWith('.')) continue;
-
-    // Resolve target path
-    const fileDir = path.dirname(filePath);
-    let resolved = path
-      .normalize(path.join(fileDir, targetSpecifier))
-      .replace(/\\/g, '/');
-    if (resolved.endsWith('.js')) {
-      resolved = resolved.slice(0, -3) + '.ts';
-    } else if (!resolved.endsWith('.ts')) {
-      resolved = resolved + '.ts';
+    if (
+      ts.isImportDeclaration(stmt) &&
+      ts.isStringLiteral(stmt.moduleSpecifier)
+    ) {
+      specifier = stmt.moduleSpecifier.text;
+      const clause = stmt.importClause;
+      if (clause?.isTypeOnly) {
+        isTypeOnly = true;
+      } else if (
+        clause &&
+        !clause.name &&
+        clause.namedBindings &&
+        ts.isNamedImports(clause.namedBindings) &&
+        clause.namedBindings.elements.length > 0 &&
+        clause.namedBindings.elements.every(el => el.isTypeOnly)
+      ) {
+        isTypeOnly = true;
+      }
+    } else if (
+      ts.isExportDeclaration(stmt) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteral(stmt.moduleSpecifier)
+    ) {
+      specifier = stmt.moduleSpecifier.text;
+      if (stmt.isTypeOnly) {
+        isTypeOnly = true;
+      } else if (
+        stmt.exportClause &&
+        ts.isNamedExports(stmt.exportClause) &&
+        stmt.exportClause.elements.length > 0 &&
+        stmt.exportClause.elements.every(el => el.isTypeOnly)
+      ) {
+        isTypeOnly = true;
+      }
     }
 
-    // Determine type-only
-    const trimmed = line.trim();
-    const isTypeOnly =
-      trimmed.startsWith('import type ') ||
-      trimmed.startsWith('export type ') ||
-      trimmed.startsWith('import type{') ||
-      trimmed.startsWith('export type{');
+    if (!specifier || !specifier.startsWith('.')) continue;
 
+    const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1;
     edges.push({
       from: filePath,
-      to: resolved,
+      to: resolveRelativeTs(filePath, specifier),
       isTypeOnly,
-      line: i + 1,
+      line,
     });
   }
 
@@ -248,58 +285,185 @@ function main() {
     }
   }
 
-  // 1b. Check Rule D2 (ADR-0008): src/tools/ and daemon entry must NOT bypass SessionContext via src/runtime.ts
-  const runtimeBypassViolations: ImportEdge[] = [];
+  // 1b. Check Rule D2 (ADR-0008): src/tools/ and daemon entry must NOT bypass SessionContext via retired global singletons
+  const RETIRED_SINGLETON_PATTERNS: ReadonlyArray<{
+    name: string;
+    regex: RegExp;
+  }> = [
+    {name: 'src/runtime.ts', regex: /from\s+['"][^'"]*\/runtime\.js['"]/},
+    {name: 'globalPageSnapshotManager', regex: /\bglobalPageSnapshotManager\b/},
+    {name: 'globalPageHealthTracker', regex: /\bglobalPageHealthTracker\b/},
+    {
+      name: 'BrowserManager.getInstance',
+      regex: /\bBrowserManager\.getInstance\b/,
+    },
+    {name: 'workerActivityCoordinator', regex: /\bworkerActivityCoordinator\b/},
+  ];
+  // Legacy ADR-0008 debt ratchet: remove entries as each migration finishes; new bypasses fail immediately.
+  const LEGACY_SINGLETON_ALLOWLIST = new Set<string>([
+    'src/tools/dom.ts::globalPageSnapshotManager',
+    'src/tools/script.ts::globalPageSnapshotManager',
+    'src/tools/shared/elementLocator.ts::globalPageSnapshotManager',
+    'src/tools/prerequisites/ToolPrerequisiteChecker.ts::globalPageHealthTracker',
+    'src/worker/daemonMain.ts::BrowserManager.getInstance',
+  ]);
+
+  const singletonViolations: Array<{file: string; symbol: string}> = [];
+  const hitSingletonAllowlist = new Set<string>();
+  for (const file of files) {
+    const norm = file.replace(/\\/g, '/');
+    if (!norm.startsWith('src/tools/') && norm !== 'src/worker/daemonMain.ts') {
+      continue;
+    }
+    const content = readFileSync(file, 'utf8');
+    for (const pat of RETIRED_SINGLETON_PATTERNS) {
+      if (!pat.regex.test(content)) continue;
+      const key = `${norm}::${pat.name}`;
+      if (LEGACY_SINGLETON_ALLOWLIST.has(key)) {
+        hitSingletonAllowlist.add(key);
+      } else {
+        singletonViolations.push({file: norm, symbol: pat.name});
+      }
+    }
+  }
+  const staleSingletonAllowlist = [...LEGACY_SINGLETON_ALLOWLIST].filter(
+    k => !hitSingletonAllowlist.has(k),
+  );
+
+  console.log(
+    '\n[Rule D2: No Retired Global Singletons in src/tools/ & daemonMain (ADR-0008)]',
+  );
+  if (
+    singletonViolations.length === 0 &&
+    staleSingletonAllowlist.length === 0
+  ) {
+    console.log(
+      `  PASS: 0 new violations (${hitSingletonAllowlist.size} tracked legacy entries remaining)`,
+    );
+  } else {
+    hasError = true;
+    for (const v of singletonViolations) {
+      console.error(
+        `  FAIL: ${v.file} references retired singleton ${v.symbol}`,
+      );
+    }
+    for (const stale of staleSingletonAllowlist) {
+      console.error(
+        `  FAIL: stale LEGACY_SINGLETON_ALLOWLIST entry (remove to tighten ratchet): ${stale}`,
+      );
+    }
+  }
+
+  // 1c. Check Rule D3: one-way cli -> ipc (src/ipc/ must not import src/cli/)
+  const LEGACY_IPC_TO_CLI_ALLOWLIST = new Set<string>([
+    'src/ipc/registry.ts -> src/cli/sessionPaths.ts',
+  ]);
+  const ipcToCliViolations: ImportEdge[] = [];
+  const hitIpcAllowlist = new Set<string>();
+  for (const edge of allEdges) {
+    const fromNorm = edge.from.replace(/\\/g, '/');
+    const toNorm = edge.to.replace(/\\/g, '/');
+    if (fromNorm.startsWith('src/ipc/') && toNorm.startsWith('src/cli/')) {
+      const key = `${fromNorm} -> ${toNorm}`;
+      if (LEGACY_IPC_TO_CLI_ALLOWLIST.has(key)) {
+        hitIpcAllowlist.add(key);
+      } else {
+        ipcToCliViolations.push(edge);
+      }
+    }
+  }
+  const staleIpcAllowlist = [...LEGACY_IPC_TO_CLI_ALLOWLIST].filter(
+    k => !hitIpcAllowlist.has(k),
+  );
+
+  console.log('\n[Rule D3: One-Way CLI -> IPC Direction]');
+  if (ipcToCliViolations.length === 0 && staleIpcAllowlist.length === 0) {
+    console.log(
+      `  PASS: 0 new violations (${hitIpcAllowlist.size} tracked legacy entry remaining)`,
+    );
+  } else {
+    hasError = true;
+    for (const v of ipcToCliViolations) {
+      console.error(
+        `  FAIL: ${v.from}:${v.line} -> ${v.to} (src/ipc/ must not import src/cli/)`,
+      );
+    }
+    for (const stale of staleIpcAllowlist) {
+      console.error(
+        `  FAIL: stale LEGACY_IPC_TO_CLI_ALLOWLIST entry (remove to tighten ratchet): ${stale}`,
+      );
+    }
+  }
+
+  // 1d. Check Rule D4: no cross-tool imports between domain tool files under src/tools/*.ts
+  const TOOL_INFRA_FILES = new Set<string>([
+    'src/tools/index.ts',
+    'src/tools/generated-tools-index.ts',
+    'src/tools/tools-meta.ts',
+    'src/tools/ToolDefinition.ts',
+    'src/tools/categories.ts',
+    'src/tools/manifest.ts',
+    'src/tools/tool-aliases.ts',
+    'src/tools/tool-arg-validator.ts',
+    'src/tools/zod-introspect.ts',
+  ]);
+  const isDomainToolFile = (norm: string): boolean =>
+    norm.startsWith('src/tools/') &&
+    norm.split('/').length === 3 &&
+    !TOOL_INFRA_FILES.has(norm);
+
+  const LEGACY_CROSS_TOOL_ALLOWLIST = new Set<string>([
+    'src/tools/hook.ts -> src/tools/debugger.ts',
+    'src/tools/navigation.ts -> src/tools/script.ts',
+    'src/tools/script.ts -> src/tools/debugger.ts',
+  ]);
+  const crossToolViolations: ImportEdge[] = [];
+  const hitCrossToolAllowlist = new Set<string>();
   for (const edge of allEdges) {
     const fromNorm = edge.from.replace(/\\/g, '/');
     const toNorm = edge.to.replace(/\\/g, '/');
     if (
-      (fromNorm.startsWith('src/tools/') ||
-        fromNorm === 'src/worker/daemonMain.ts') &&
-      toNorm === 'src/runtime.ts'
+      fromNorm !== toNorm &&
+      isDomainToolFile(fromNorm) &&
+      isDomainToolFile(toNorm)
     ) {
-      runtimeBypassViolations.push(edge);
+      const key = `${fromNorm} -> ${toNorm}`;
+      if (LEGACY_CROSS_TOOL_ALLOWLIST.has(key)) {
+        hitCrossToolAllowlist.add(key);
+      } else {
+        crossToolViolations.push(edge);
+      }
     }
   }
-
-  console.log(
-    '\n[Rule D2: No getRuntime() Bypass in src/tools/ & daemonMain (ADR-0008)]',
+  const staleCrossToolAllowlist = [...LEGACY_CROSS_TOOL_ALLOWLIST].filter(
+    k => !hitCrossToolAllowlist.has(k),
   );
-  if (runtimeBypassViolations.length === 0) {
+
+  console.log('\n[Rule D4: No Cross-Tool Imports Between Domain Tool Files]');
+  if (
+    crossToolViolations.length === 0 &&
+    staleCrossToolAllowlist.length === 0
+  ) {
     console.log(
-      '  PASS: 0 violations (tools and daemon entry use SessionContext exclusively)',
+      `  PASS: 0 new violations (${hitCrossToolAllowlist.size} tracked legacy entries remaining)`,
     );
   } else {
     hasError = true;
-    console.error(
-      `  FAIL: ${runtimeBypassViolations.length} violations found:`,
-    );
-    for (const v of runtimeBypassViolations) {
+    for (const v of crossToolViolations) {
       console.error(
-        `    ${v.from}:${v.line} -> ${v.to} [${v.isTypeOnly ? 'type' : 'VALUE'}]`,
+        `  FAIL: ${v.from}:${v.line} -> ${v.to} (move shared logic into src/modules/ or src/tools/shared/)`,
+      );
+    }
+    for (const stale of staleCrossToolAllowlist) {
+      console.error(
+        `  FAIL: stale LEGACY_CROSS_TOOL_ALLOWLIST entry (remove to tighten ratchet): ${stale}`,
       );
     }
   }
 
   // 2. Check Value-only SCCs (Runtime cycles)
   console.log('\n[Rule no-circular: Runtime Value-only Cycles]');
-  const sccs = findSCCs(allEdges);
-
-  const unexpectedSCCs: string[][] = [];
-  for (const scc of sccs) {
-    const isDocumented =
-      scc.length === 2 &&
-      scc.some(f => f.endsWith('RuntimeConfigStore.ts')) &&
-      scc.some(f => f.endsWith('resolver.ts'));
-
-    if (isDocumented) {
-      console.log(
-        '  INFO: Found documented initialization cycle exception: RuntimeConfigStore.ts <-> resolver.ts (Spec §2.1 & §5.1 Resolution A)',
-      );
-    } else {
-      unexpectedSCCs.push(scc);
-    }
-  }
+  const unexpectedSCCs = findSCCs(allEdges);
 
   if (unexpectedSCCs.length === 0) {
     console.log('  PASS: 0 unexpected runtime value cycles');

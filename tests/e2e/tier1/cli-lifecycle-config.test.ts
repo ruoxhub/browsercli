@@ -222,7 +222,8 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
         insight: {name: string},
       ) => {formatInsight: () => string};
     };
-    const traceSummary = new mcpMod.PerformanceTraceFormatter().formatTraceSummary();
+    const traceSummary =
+      new mcpMod.PerformanceTraceFormatter().formatTraceSummary();
     assert.ok(traceSummary.length > 0);
     const insightText = new mcpMod.PerformanceInsightFormatter(
       {},
@@ -261,42 +262,51 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
       };
       assert.equal(init2Json.created, false);
 
-      const keyValues: Record<(typeof VALID_CONFIG_KEYS)[number], string> = {
-        workerEntry: envCtx.daemonEntry,
-        headless: 'true',
-        cloak: 'false',
-        jsStealth: 'true',
-        fullStealthArgs: 'false',
-        minimalStealth: 'true',
-        browserUrl: 'http://127.0.0.1:9222',
-        wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/abc',
-        executablePath: '/custom/chrome',
-        isolate_workspace: 'true',
-        outputFormat: 'json',
+      const keyValues: Record<
+        (typeof VALID_CONFIG_KEYS)[number],
+        {raw: string; expected: string | boolean}
+      > = {
+        workerEntry: {raw: envCtx.daemonEntry, expected: envCtx.daemonEntry},
+        headless: {raw: 'true', expected: true},
+        cloak: {raw: 'false', expected: false},
+        jsStealth: {raw: 'true', expected: true},
+        fullStealthArgs: {raw: 'false', expected: false},
+        minimalStealth: {raw: 'true', expected: true},
+        browserUrl: {
+          raw: 'http://127.0.0.1:9222',
+          expected: 'http://127.0.0.1:9222',
+        },
+        wsEndpoint: {
+          raw: 'ws://127.0.0.1:9222/devtools/browser/abc',
+          expected: 'ws://127.0.0.1:9222/devtools/browser/abc',
+        },
+        executablePath: {raw: '/custom/chrome', expected: '/custom/chrome'},
+        isolate_workspace: {raw: 'true', expected: true},
+        outputFormat: {raw: 'json', expected: 'json'},
       };
 
       for (const key of VALID_CONFIG_KEYS) {
-        const val = keyValues[key];
+        const {raw, expected} = keyValues[key];
         const setJson = (await runConfigJson(
-          ['set', `${key}=${val}`],
+          ['set', `${key}=${raw}`],
           envCtx,
         )) as {
           action: string;
           key: string;
-          value: string;
+          value: string | boolean;
         };
         assert.equal(setJson.action, 'set');
         assert.equal(setJson.key, key);
-        assert.equal(setJson.value, val);
+        assert.equal(setJson.value, expected);
 
         const getJson = (await runConfigJson(['--get', key], envCtx)) as {
           action: string;
           key: string;
-          value: string | null;
+          value: string | boolean | null;
         };
         assert.equal(getJson.action, 'get');
         assert.equal(getJson.key, key);
-        assert.equal(getJson.value, val);
+        assert.equal(getJson.value, expected);
       }
 
       for (const fmt of ['md', 'json', 'toon']) {
@@ -440,13 +450,7 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
       assert.equal((stopB.json as {stopped: boolean}).stopped, true);
 
       const unisoStart = await runCliJson(
-        [
-          'start',
-          '--headless',
-          '--isolated',
-          '--executablePath',
-          exe,
-        ],
+        ['start', '--headless', '--isolated', '--executablePath', exe],
         unisolatedCtx,
       );
       const unisoJson = unisoStart.json as {socketPath: string};

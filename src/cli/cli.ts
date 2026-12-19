@@ -274,7 +274,7 @@ export async function runCli(
             await stopSession(existing, daemonDir);
           }
         }
-        const spawnFlags = serializeStartFlags(argv, config);
+        const spawnFlags = serializeStartFlags(argv);
         const cfg = await ensureDaemon({session, spawnFlags, daemonDir});
 
         let browser: BrowserConnectionStatus | undefined;
@@ -626,7 +626,7 @@ export async function runCli(
             positionals,
             controlFlags: extractControlFlags(restoredFlags),
             defaultOutputFormat: config.outputFormat,
-            connect: makeConnect(session, serializeStartFlags({}, config)),
+            connect: makeConnect(session),
           });
           stdout(res.rendered);
         } catch (err) {
@@ -660,10 +660,7 @@ export async function runCli(
           positionals,
           controlFlags: extractControlFlags(restoredFlags),
           defaultOutputFormat: config.outputFormat,
-          connect: makeConnect(
-            String(argv.session),
-            serializeStartFlags({}, config),
-          ),
+          connect: makeConnect(String(argv.session)),
         });
         stdout(res.rendered);
       } catch (err) {

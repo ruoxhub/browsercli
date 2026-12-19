@@ -1,0 +1,413 @@
+/**
+ * @license
+ * Copyright 2026 Browser-CLI
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {describe, it} from 'node:test';
+
+import {ConfigLocator} from '../../../src/config/ConfigLocator.js';
+import {
+  getSettableConfigKeys,
+  isSettableConfigKey,
+  normalizeBrowserConnectPatch,
+  normalizeBrowserUrl,
+  parseCliFlagArgs,
+  parseConfigFileContent,
+  parseConfigSetEntry,
+  parseEnvConfig,
+  SessionConfig,
+  SessionConfigError,
+} from '../../../src/config/SessionConfig.js';
+
+describe('SessionConfig (deep module interface)', () => {
+  describe('ADR-0004 four-tier precedence (CLI > env > config.json > defaults)', () => {
+    it('lets explicit CLI flags beat environment variables and file config in both resolved and BrowserManagerConfig', () => {
+      const env: NodeJS.ProcessEnv = {
+        BROWSER_HEADLESS: 'false',
+        BROWSER_URL: 'http://env:9222',
+        BROWSER_MINIMAL_STEALTH: 'false',
+        BROWSER_CLOAK: 'true',
+      };
+
+      const cfg = SessionConfig.create({
+        cliArgs: {
+          viaCli: true,
+          headless: true,
+          browserUrl: 'http://cli:9555',
+          minimalStealth: true,
+          cloak: false,
+        },
+        fileArgs: {
+          headless: false,
+          browserUrl: 'http://file:9111',
+          cloak: true,
+        },
+        env,
+        suppressUsageStatisticsNotice: true,
+      });
+
+      assert.equal(cfg.resolved.headless, true);
+      assert.equal(cfg.resolved.browserUrl, 'http://cli:9555');
+      assert.equal(cfg.resolved.minimalStealth, true);
+      assert.equal(cfg.resolved.cloak, false);
+
+      const bm = cfg.toBrowserManagerConfig();
+      assert.equal(bm.headless, true);
+      assert.equal(bm.browserURL, 'http://cli:9555');
+      assert.equal(bm.minimalStealth, true);
+      assert.equal(bm.cloak, false);
+    });
+
+    it('lets environment variables beat config.json (both flat and nested browser) and defaults', () => {
+      const env: NodeJS.ProcessEnv = {
+        BROWSER_HEADLESS: 'false',
+        BROWSER_URL: 'http://env:9333',
+        BROWSER_TIMEOUT: '45000',
+        BROWSER_ARGS: '--disable-gpu,--no-sandbox',
+        BROWSER_RECORD_TOOL_RESULTS: 'true',
+        BROWSER_TOOL_RESULTS_DIR: '/tmp/env-records',
+      };
+
+      const cfg = SessionConfig.create({
+        cliArgs: {viaCli: true},
+        fileArgs: {
+          headless: true,
+          browser: {
+            browserURL: 'http://file:9222',
+            timeout: 15000,
+          },
+          toolResultRecording: {
+            enabled: false,
+            outputDir: '/tmp/file-records',
+          },
+        },
+        env,
+        suppressUsageStatisticsNotice: true,
+      });
+
+      const bm = cfg.toBrowserManagerConfig();
+      assert.equal(bm.headless, false);
+      assert.equal(bm.browserURL, 'http://env:9333');
+      assert.equal(bm.timeout, 45000);
+      assert.deepEqual(bm.args, ['--disable-gpu', '--no-sandbox']);
+
+      const rec = cfg.toToolResultRecordingConfig();
+      assert.deepEqual(rec, {enabled: true, outputDir: '/tmp/env-records'});
+    });
+
+    it('suppresses lower-tier mutually exclusive browser targets when a higher tier declares one', () => {
+      const cfg = SessionConfig.create({
+        cliArgs: {wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/cli'},
+        fileArgs: {
+          browserUrl: 'http://127.0.0.1:9222',
+          browser: {browserURL: 'http://127.0.0.1:9222'},
+        },
+        env: {BROWSER_CHANNEL: 'beta'},
+        suppressUsageStatisticsNotice: true,
+      });
+
+      assert.equal(
+        cfg.resolved.wsEndpoint,
+        'ws://127.0.0.1:9222/devtools/browser/cli',
+      );
+      assert.equal(cfg.resolved.browserUrl, undefined);
+      assert.equal(cfg.resolved.channel, undefined);
+
+      const bm = cfg.toBrowserManagerConfig();
+      assert.equal(bm.wsEndpoint, 'ws://127.0.0.1:9222/devtools/browser/cli');
+      assert.equal(bm.browserURL, undefined);
+      assert.equal(bm.channel, undefined);
+    });
+
+    it('clears stale wsHeaders when a higher tier replaces wsEndpoint with browserUrl', () => {
+      const cfg = SessionConfig.create({
+        cliArgs: {browserUrl: 'http://127.0.0.1:9222'},
+        fileArgs: {
+          wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/old',
+          wsHeaders: {Authorization: 'Bearer old'},
+        },
+        env: {},
+        suppressUsageStatisticsNotice: true,
+      });
+      assert.equal(cfg.resolved.browserUrl, 'http://127.0.0.1:9222');
+      assert.equal(cfg.resolved.wsEndpoint, undefined);
+      assert.equal(cfg.resolved.wsHeaders, undefined);
+    });
+
+    it('rejects same-tier target conflicts and unsatisfied implications', () => {
+      assert.throws(
+        () =>
+          SessionConfig.create({
+            cliArgs: {
+              browserUrl: 'http://127.0.0.1:9222',
+              wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/1',
+            },
+            env: {},
+          }),
+        /mutually exclusive/,
+      );
+
+      assert.throws(
+        () =>
+          SessionConfig.create({
+            cliArgs: {wsHeaders: {Authorization: 'Bearer tok'}},
+            env: {},
+          }),
+        /wsHeaders -> wsEndpoint/,
+      );
+    });
+
+    it('applies viaCli defaults and CI usageStatistics suppression', () => {
+      const cfg = SessionConfig.create({
+        cliArgs: {viaCli: true},
+        env: {CI: '1'},
+        suppressUsageStatisticsNotice: true,
+      });
+      assert.equal(cfg.resolved.headless, true);
+      assert.equal(cfg.resolved.isolated, true);
+      assert.equal(cfg.resolved.pageIdRouting, true);
+      assert.equal(cfg.resolved.allowUnrestrictedPaths, true);
+      assert.equal(cfg.resolved.categoryExtensions, true);
+      assert.equal(cfg.resolved.usageStatistics, false);
+    });
+  });
+
+  describe('Unified ~/.browsercli/config.json schema & config --set round-trip', () => {
+    it('coerces CLI and DaemonSession keys to canonical types that pass strict config parsing', () => {
+      const entries: Array<[string, string, unknown]> = [
+        [
+          'workerEntry',
+          '/opt/browsercli/worker.js',
+          '/opt/browsercli/worker.js',
+        ],
+        ['isolate_workspace', 'true', true],
+        ['outputFormat', 'toon', 'toon'],
+        ['headless', 'false', false],
+        ['autoConnect', 'true', true],
+        ['channel', 'beta', 'beta'],
+        ['browserUrl', '127.0.0.1:9222', 'http://127.0.0.1:9222'],
+        ['proxyServer', 'http://127.0.0.1:8080', 'http://127.0.0.1:8080'],
+        ['viewport', '1440x900', {width: 1440, height: 900}],
+        ['screenshotQuality', '85', 85],
+        ['watchConfig', 'true', true],
+        [
+          'chromeArg',
+          '--no-sandbox,--disable-gpu',
+          ['--no-sandbox', '--disable-gpu'],
+        ],
+      ];
+
+      const assembled: Record<string, unknown> = {};
+      for (const [key, raw, expected] of entries) {
+        assert.equal(isSettableConfigKey(key), true);
+        const parsed = parseConfigSetEntry(key, raw);
+        assert.equal(parsed.key, key);
+        assert.deepEqual(parsed.value, expected);
+        assembled[parsed.key] = parsed.value;
+      }
+
+      // Remove mutually exclusive targets before strict file validation of the whole file
+      const strictFile = {...assembled};
+      delete strictFile.autoConnect;
+      delete strictFile.channel;
+
+      const parsedStrict = parseConfigFileContent(JSON.stringify(strictFile), {
+        strict: true,
+      });
+      assert.equal(parsedStrict.workerEntry, '/opt/browsercli/worker.js');
+      assert.equal(parsedStrict.isolate_workspace, true);
+      assert.equal(parsedStrict.outputFormat, 'toon');
+      assert.equal(parsedStrict.headless, false);
+      assert.equal(parsedStrict.browserUrl, 'http://127.0.0.1:9222');
+      assert.deepEqual(parsedStrict.viewport, {width: 1440, height: 900});
+    });
+
+    it('rejects unknown keys, forbidden keys, and invalid typed values', () => {
+      assert.equal(isSettableConfigKey('config'), false);
+      assert.equal(isSettableConfigKey('viaCli'), false);
+      assert.equal(isSettableConfigKey('unknownKey'), false);
+      assert.ok(getSettableConfigKeys().includes('outputFormat'));
+      assert.ok(getSettableConfigKeys().includes('watchConfig'));
+
+      const invalidCases: Array<[string, string]> = [
+        ['unknownKey', '1'],
+        ['config', '/tmp/a.json'],
+        ['headless', 'not-a-bool'],
+        ['screenshotQuality', '150'],
+        ['outputFormat', 'yaml'],
+        ['channel', 'invalid-browser'],
+        ['browserUrl', 'ftp://host'],
+        ['wsEndpoint', 'http://host'],
+      ];
+      for (const [k, v] of invalidCases) {
+        assert.throws(
+          () => parseConfigSetEntry(k, v),
+          err => err instanceof SessionConfigError && err.code === 'VALIDATION',
+          `expected VALIDATION error for ${k}=${v}`,
+        );
+      }
+    });
+
+    it('strict mode rejects unknown keys and forbidden meta keys in JSON files', () => {
+      assert.throws(
+        () => parseConfigFileContent('{"bogus":true}', {strict: true}),
+        /Unknown config option/,
+      );
+      assert.throws(
+        () =>
+          parseConfigFileContent('{"config":"/etc/x.json"}', {strict: true}),
+        /cannot be specified inside a config file/,
+      );
+    });
+  });
+
+  describe('CLI flag parsing & fromDaemonPlan', () => {
+    it('parses kebab, camel, short aliases, negated flags, arrays, and --minimal-stealth uniformly', () => {
+      const parsed = parseCliFlagArgs([
+        '--no-headless',
+        '--minimal-stealth',
+        '--no-cloak',
+        '-u',
+        'http://127.0.0.1:9222',
+        '--chrome-arg=--no-sandbox,--disable-gpu',
+        '--screenshot-format=webp',
+        '--watch-config',
+      ]);
+
+      assert.equal(parsed.headless, false);
+      assert.equal(parsed.minimalStealth, true);
+      assert.equal(parsed.cloak, false);
+      assert.equal(parsed.browserUrl, 'http://127.0.0.1:9222');
+      assert.deepEqual(parsed.chromeArg, ['--no-sandbox', '--disable-gpu']);
+      assert.equal(parsed.screenshotFormat, 'webp');
+      assert.equal(parsed.watchConfig, true);
+
+      const negated = parseCliFlagArgs(['--no-minimal-stealth']);
+      assert.equal(negated.minimalStealth, false);
+    });
+
+    it('fromDaemonPlan merges explicit --config file, env, and CLI flags in strict ADR-0004 order', () => {
+      const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'bcli-sc-'));
+      try {
+        const cfgPath = path.join(tmpDir, 'config.json');
+        writeFileSync(
+          cfgPath,
+          JSON.stringify({
+            workerEntry: '/custom/worker.js',
+            outputFormat: 'json',
+            headless: false,
+            screenshotFormat: 'png',
+            redactNetworkHeaders: false,
+          }),
+          'utf-8',
+        );
+
+        const cfg = SessionConfig.fromDaemonPlan(
+          {
+            spawnFlags: [
+              `--config=${cfgPath}`,
+              '--headless',
+              '--screenshot-format=jpeg',
+            ],
+          },
+          {
+            env: {
+              BROWSER_HEADLESS: 'false',
+              BROWSER_URL: 'http://env:9222',
+            },
+            locator: new ConfigLocator(),
+          },
+        );
+
+        assert.equal(cfg.configPath, path.resolve(cfgPath));
+        assert.equal(cfg.resolved.workerEntry, '/custom/worker.js');
+        assert.equal(cfg.resolved.outputFormat, 'json');
+        assert.equal(cfg.resolved.headless, true);
+        assert.equal(cfg.resolved.screenshotFormat, 'jpeg');
+        assert.equal(cfg.toBrowserManagerConfig().headless, true);
+        assert.equal(
+          cfg.toBrowserManagerConfig().browserURL,
+          'http://env:9222',
+        );
+      } finally {
+        rmSync(tmpDir, {recursive: true, force: true});
+      }
+    });
+  });
+
+  describe('Runtime browser patch & hot-reload semantics', () => {
+    it('previewBrowserPatch isolates uncommitted state, commits cleanly, and survives reloadable hot-reload', () => {
+      const cfg = SessionConfig.create({
+        cliArgs: {screenshotFormat: 'jpeg'},
+        fileArgs: {
+          browserUrl: 'http://127.0.0.1:9222',
+          redactNetworkHeaders: false,
+          headless: true,
+        },
+        env: {},
+        suppressUsageStatisticsNotice: true,
+      });
+
+      const patch = normalizeBrowserConnectPatch({
+        channel: 'stable',
+        headless: false,
+        proxyServer: 'http://127.0.0.1:8080',
+      });
+      const preview = cfg.previewBrowserPatch(patch);
+
+      // Before commit, active config is untouched
+      assert.equal(
+        cfg.toBrowserManagerConfig().browserURL,
+        'http://127.0.0.1:9222',
+      );
+      assert.equal(preview.config.channel, 'stable');
+      assert.equal(preview.config.browserURL, undefined);
+      assert.equal(preview.config.proxyServer, 'http://127.0.0.1:8080');
+
+      preview.commit();
+      assert.equal(cfg.toBrowserManagerConfig().channel, 'stable');
+      assert.equal(cfg.toBrowserManagerConfig().browserURL, undefined);
+
+      // Hot-reload updates reloadable keys, reports non-reloadable ones, preserves CLI & runtime patch
+      const candidate = cfg.withFileArgs({
+        browserUrl: 'http://127.0.0.1:9222',
+        screenshotFormat: 'webp',
+        redactNetworkHeaders: true,
+        headless: false,
+      });
+      const restartRequired = cfg.getRestartRequiredChanges(candidate);
+      assert.deepEqual(restartRequired, ['headless']);
+
+      const merged = cfg.mergeReloadable(candidate);
+      cfg.commit(merged);
+      assert.equal(cfg.resolved.screenshotFormat, 'jpeg'); // CLI wins
+      assert.equal(cfg.resolved.redactNetworkHeaders, true); // reloadable updated
+      assert.equal(cfg.resolved.headless, true); // non-reloadable kept
+      assert.equal(cfg.toBrowserManagerConfig().channel, 'stable'); // runtime patch preserved
+    });
+
+    it('parseEnvConfig and normalizeBrowserUrl handle bare host:port and malformed env JSON safely', () => {
+      assert.equal(
+        normalizeBrowserUrl(
+          '127.0.0.1:9222',
+          ['http:', 'https:'],
+          'browserUrl',
+        ),
+        'http://127.0.0.1:9222',
+      );
+      const envParsed = parseEnvConfig({
+        BROWSER_WS_HEADERS: '{invalid-json',
+        BROWSERCLI_OUTPUT_FORMAT: 'md',
+        BROWSERCLI_ISOLATE_WORKSPACE: '1',
+      });
+      assert.equal(envParsed.wsHeaders, undefined);
+      assert.equal(envParsed.outputFormat, 'md');
+      assert.equal(envParsed.isolate_workspace, true);
+    });
+  });
+});

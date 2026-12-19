@@ -12,8 +12,9 @@ import {afterEach, beforeEach, describe, it} from 'node:test';
 
 import {runConfig} from '../../../src/cli/commands.js';
 import {resolveDeprecatedToolHint} from '../../../src/cli/deprecatedHints.js';
-import {loadCliConfig} from '../../../src/cli/sessionPaths.js';
+import {cliConfigPath, loadCliConfig} from '../../../src/cli/sessionPaths.js';
 import {CliError} from '../../../src/cli/toolInvoke.js';
+import {parseConfigFile} from '../../../src/config/SessionConfig.js';
 
 describe('auxiliary CLI commands', () => {
   let tmpDir: string;
@@ -31,16 +32,29 @@ describe('auxiliary CLI commands', () => {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   });
 
-  it('runConfig supports --set, --get, positional set/get, and PROXYCLI_ENTRY fallback', () => {
+  it('runConfig coerces typed values, accepts full SessionConfig keys, and stays strict-parse compatible', () => {
     runConfig({set: 'isolate_workspace=true'});
-    assert.equal(loadCliConfig().isolate_workspace, 'true');
+    assert.equal(loadCliConfig().isolate_workspace, true);
 
     runConfig({action: 'set', arg: 'cloak=true'});
-    assert.equal(runConfig({action: 'get', arg: 'cloak'}).value, 'true');
+    assert.equal(runConfig({action: 'get', arg: 'cloak'}).value, true);
+
+    runConfig({set: 'watchConfig=true'});
+    assert.equal(runConfig({get: 'watchConfig'}).value, true);
 
     runConfig({set: 'outputFormat=toon'});
     assert.equal(loadCliConfig().outputFormat, 'toon');
     assert.equal(runConfig({get: 'outputFormat'}).value, 'toon');
+
+    // File written by `config --set` must pass daemon `--config` / `--watch-config` strict mode
+    const parsedStrict = parseConfigFile(cliConfigPath(), undefined, {
+      strict: true,
+    });
+    assert.equal(parsedStrict.isolate_workspace, true);
+    assert.equal(parsedStrict.cloak, true);
+    assert.equal(parsedStrict.watchConfig, true);
+    assert.equal(parsedStrict.outputFormat, 'toon');
+
     assert.throws(
       () => runConfig({set: 'outputFormat=invalid'}),
       (err: unknown) =>

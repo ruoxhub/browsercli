@@ -9,9 +9,9 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-  getToolResultRecordingConfig,
+  SessionConfig,
   type ResolvedToolResultRecordingConfig,
-} from '../config.js';
+} from '../config/SessionConfig.js';
 import {
   formatConsoleMessageDetail,
   formatConsoleMessages,
@@ -516,7 +516,8 @@ export interface ToolResultRecord {
 
 export class ToolResultRecorder {
   constructor(
-    private readonly configProvider = getToolResultRecordingConfig,
+    private readonly configProvider: () => ResolvedToolResultRecordingConfig = () =>
+      SessionConfig.create({validate: false}).toToolResultRecordingConfig(),
     private readonly now = () => new Date(),
   ) {}
 

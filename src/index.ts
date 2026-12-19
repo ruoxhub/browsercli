@@ -8,7 +8,7 @@
  * Worker — 本地 daemon 进程入口（ADR-0006 / ADR-0008）
  *
  * 职责：
- * 1. 解析 daemon CLI 参数并播种 RuntimeConfigStore
+ * 1. 解析 daemon CLI 参数并构建 SessionConfig
  * 2. 直接构造 SessionContext + BrowserManager（零 getRuntime() 依赖）
  * 3. 启动供 browsercli 通信的本机会话 IPC 命名管道并写入注册表
  */
