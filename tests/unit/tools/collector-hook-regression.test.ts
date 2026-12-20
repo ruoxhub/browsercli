@@ -9,20 +9,26 @@ import {describe, it} from 'node:test';
 import {collectCode as toolCollectCode} from '../../../src/tools/collector.js';
 import {
   buildRequestBindings,
-  getHookData as toolGetHookData,
   inferCandidateEnvNeeds,
-  listCreatedHooks as toolSyncHookRecords,
   normalizeHookRecord,
-  removeHook as toolRemoveHook,
   summarizeHookRecords,
   toHookRecordArray,
+} from '../../../src/modules/hook/HookRecordAnalyzer.js';
+import {
+  getHookData as toolGetHookData,
+  listCreatedHooks as toolSyncHookRecords,
+  removeHook as toolRemoveHook,
 } from '../../../src/tools/hook.js';
 import {ToolError} from '../../../src/utils/errors.js';
+import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 
 async function collectCode(runtime: any, params?: any) {
   const request = {params: params || {}};
   const response = {
     structuredContent: null as any,
+    emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
+      this.structuredContent = materializeResponseIntent(intent);
+    },
     setStructuredContent(content: any) {
       this.structuredContent = content;
     },
@@ -44,6 +50,9 @@ async function getHookData(frame: any, params?: any) {
   const request = {params: params || {}};
   const response = {
     structuredContent: null as any,
+    emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
+      this.structuredContent = materializeResponseIntent(intent);
+    },
     setStructuredContent(content: any) {
       this.structuredContent = content;
     },
@@ -63,6 +72,9 @@ async function syncHookRecords(frame: any, params?: any) {
   const request = {params: params || {}};
   const response = {
     structuredContent: null as any,
+    emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
+      this.structuredContent = materializeResponseIntent(intent);
+    },
     setStructuredContent(content: any) {
       this.structuredContent = content;
     },
@@ -82,6 +94,9 @@ async function removeHook(frame: any, params?: any, hookManager?: any) {
   const request = {params: params || {}};
   const response = {
     structuredContent: null as any,
+    emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
+      this.structuredContent = materializeResponseIntent(intent);
+    },
     setStructuredContent(content: any) {
       this.structuredContent = content;
     },
@@ -474,15 +489,15 @@ describe('collector/hook regressions', () => {
 
     assert.strictEqual(syncResult.success, true);
     assert.strictEqual(syncResult.tooltype, 'list_created_hooks');
-    assert.deepStrictEqual(syncResult.syncedHookIds, ['hook_from_params']);
-    assert.strictEqual(syncResult.totalRecords, 1);
-    assert.deepStrictEqual(syncResult.hooks, [
+    assert.deepStrictEqual(syncResult.data.syncedHookIds, ['hook_from_params']);
+    assert.strictEqual(syncResult.data.totalRecords, 1);
+    assert.deepStrictEqual(syncResult.data.hooks, [
       {hookId: 'hook_from_params', total: 1, type: 'fetch'},
     ]);
 
     assert.strictEqual(removeResult.success, true);
     assert.strictEqual(removeResult.tooltype, 'remove_hook');
-    assert.strictEqual(removeResult.hookId, 'hook_from_params');
+    assert.strictEqual(removeResult.data.hookId, 'hook_from_params');
     assert.match(removeResult.message, /hook_from_params/);
 
     const readerHookIds = evaluateCalls
@@ -513,7 +528,7 @@ describe('collector/hook regressions', () => {
     const result = await syncHookRecords(frame as never, {verbose: true});
 
     assert.strictEqual(result.success, true);
-    assert.deepStrictEqual(result.hooks, [
+    assert.deepStrictEqual(result.data.hooks, [
       {
         hookId: 'hook_a',
         type: 'fetch',
@@ -540,9 +555,9 @@ describe('collector/hook regressions', () => {
 
     assert.strictEqual(result.success, true);
     assert.strictEqual(result.message, '同步完成，1 个 Hook，共 0 条记录');
-    assert.deepStrictEqual(result.syncedHookIds, ['hook_fetch']);
-    assert.strictEqual(result.totalRecords, 0);
-    assert.deepStrictEqual(result.hooks, [
+    assert.deepStrictEqual(result.data.syncedHookIds, ['hook_fetch']);
+    assert.strictEqual(result.data.totalRecords, 0);
+    assert.deepStrictEqual(result.data.hooks, [
       {hookId: 'hook_fetch', total: 0, type: 'fetch'},
     ]);
   });
@@ -615,7 +630,7 @@ describe('collector/hook regressions', () => {
       ],
     });
 
-    assert.deepStrictEqual(listResult.hooks, [
+    assert.deepStrictEqual(listResult.data.hooks, [
       {
         hookId: 'hook_b',
         type: 'xhr',

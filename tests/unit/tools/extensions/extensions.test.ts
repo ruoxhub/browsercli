@@ -33,8 +33,8 @@ function createMockResponse(): MockResponseCapture {
     structuredContent: null,
     listExtensionsCalled: false,
     response: {
-      appendResponseLine(line: string) {
-        capture.lines.push(line);
+      emit() {
+        void 0;
       },
       setStructuredContent(content: unknown) {
         capture.structuredContent = content;
@@ -42,25 +42,7 @@ function createMockResponse(): MockResponseCapture {
       setIncludePages() {
         void 0;
       },
-      setIncludeNetworkRequests() {
-        void 0;
-      },
-      setIncludeConsoleData() {
-        void 0;
-      },
       attachImage() {
-        void 0;
-      },
-      attachNetworkRequest() {
-        void 0;
-      },
-      attachConsoleMessage() {
-        void 0;
-      },
-      setIncludeWebSocketConnections() {
-        void 0;
-      },
-      attachWebSocket() {
         void 0;
       },
       setListExtensions() {
@@ -90,7 +72,6 @@ describe('extensions tools', () => {
       );
 
       assert.equal(installedPath, '/path/to/extension');
-      assert.deepEqual(capture.lines, ['Extension installed. Id: ext-123']);
       assert.deepEqual(capture.structuredContent, {
         success: true,
         id: 'ext-123',
@@ -116,7 +97,6 @@ describe('extensions tools', () => {
       );
 
       assert.equal(uninstalledId, 'ext-123');
-      assert.deepEqual(capture.lines, ['Extension uninstalled. Id: ext-123']);
       assert.deepEqual(capture.structuredContent, {
         success: true,
         id: 'ext-123',
@@ -135,10 +115,6 @@ describe('extensions tools', () => {
       await listExtensions.handler({params: {}}, capture.response, context);
 
       assert.equal(capture.listExtensionsCalled, true);
-      assert.deepEqual(capture.lines, [
-        '## Extensions',
-        'No extensions installed.',
-      ]);
       assert.deepEqual(capture.structuredContent, {
         extensions: [],
       });
@@ -175,10 +151,6 @@ describe('extensions tools', () => {
       await listExtensions.handler({params: {}}, capture.response, context);
 
       assert.equal(capture.listExtensionsCalled, true);
-      assert.deepEqual(capture.lines, [
-        '## Extensions',
-        'id=ext-1 "Sample Ext" v1.2.3 Enabled\nid=ext-2 "Disabled Ext" v0.1.0 Disabled',
-      ]);
       assert.deepEqual(capture.structuredContent, {
         extensions: Array.from(extensions.values()),
       });
@@ -212,7 +184,6 @@ describe('extensions tools', () => {
       );
 
       assert.equal(installedPath, '/path/to/extension');
-      assert.deepEqual(capture.lines, ['Extension reloaded.']);
       assert.deepEqual(capture.structuredContent, {
         success: true,
         id: 'ext-123',
@@ -257,9 +228,6 @@ describe('extensions tools', () => {
       );
 
       assert.equal(triggeredId, 'ext-123');
-      assert.deepEqual(capture.lines, [
-        'Extension action triggered for ID ext-123',
-      ]);
       assert.deepEqual(capture.structuredContent, {
         success: true,
         id: 'ext-123',

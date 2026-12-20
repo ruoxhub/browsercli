@@ -34,19 +34,27 @@ describe('ToolResponseProcessor', () => {
       assert.deepStrictEqual(json.structuredContent, {message: 'hello'});
     });
 
-    it('ignores appended lines in favor of structuredContent', () => {
+    it('materializes emitted intents into canonical structuredContent envelope', () => {
       const accumulator = new ToolResponseAccumulator();
-      accumulator.appendResponseLine('Line 1');
-      accumulator.appendResponseLine('Line 2');
-      accumulator.setStructuredContent({message: 'done'});
+      accumulator.emit({
+        kind: 'wasm',
+        success: true,
+        message: 'done',
+        tooltype: 'collect_wasm',
+        data: {count: 1},
+      });
       const json = accumulator.toJSON();
       assert.strictEqual(json.text, undefined);
-      assert.deepStrictEqual(json.structuredContent, {message: 'done'});
+      assert.deepStrictEqual(json.structuredContent, {
+        success: true,
+        message: 'done',
+        tooltype: 'collect_wasm',
+        data: {count: 1},
+      });
     });
 
-    it('does not parse fenced json into structuredContent (deprecated path)', () => {
+    it('drops empty accumulator with no structuredContent or intents', () => {
       const accumulator = new ToolResponseAccumulator();
-      accumulator.appendResponseLine('```json\n{"foo":"bar"}\n```');
       const json = accumulator.toJSON();
       assert.strictEqual(json.text, undefined);
       assert.strictEqual(json.structuredContent, undefined);

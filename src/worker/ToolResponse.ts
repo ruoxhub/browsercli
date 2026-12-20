@@ -12,26 +12,41 @@ import {
   SessionConfig,
   type ResolvedToolResultRecordingConfig,
 } from '../config/SessionConfig.js';
+import {formatConsoleEnvelope} from '../formatters/consoleFormatter.js';
+import {formatDebuggerEnvelope} from '../formatters/debuggerFormatter.js';
+import {buildToolEnvelope} from '../formatters/envelopeFormatter.js';
 import {
-  formatConsoleMessageDetail,
-  formatConsoleMessages,
-} from '../formatters/consoleFormatter.js';
-import {
-  formatNetworkRequestDetail,
-  formatNetworkRequests,
-} from '../formatters/networkFormatter.js';
+  formatHookDataEnvelope,
+  formatHookEnvelope,
+} from '../formatters/hookFormatter.js';
+import {formatNetworkEnvelope} from '../formatters/networkFormatter.js';
 import {
   formatSnapshotInline,
   formatSnapshotSavedFile,
 } from '../formatters/snapshotFormatter.js';
+import {formatWasmEnvelope} from '../formatters/wasmFormatter.js';
+import {
+  formatWebSocketAnalysisEnvelope,
+  formatWebSocketConnectionsEnvelope,
+  formatWebSocketMessageEnvelope,
+  formatWebSocketMessagesEnvelope,
+} from '../formatters/websocketFormatter.js';
 import type {WaitForEventsResult} from '../modules/browser/WaitForHelper.js';
+import type {
+  AnalyzeWebSocketMessagesData,
+  GetWebSocketMessageData,
+  GetWebSocketMessagesData,
+  ListWebSocketConnectionsData,
+  NetworkMethodResult,
+  WebSocketFrame,
+} from '../modules/network/NetworkTypes.js';
 import type {ConsoleMessage, Page} from '../third_party/index.js';
 import type {
   ImageContentData,
   Response,
+  ResponseIntent,
   SnapshotParams,
 } from '../tools/ToolDefinition.js';
-import type {PaginationOptions} from '../types/index.js';
 import {
   ArtifactStorage,
   type ArtifactStorageConfig,
@@ -44,73 +59,97 @@ import {safeStringify} from '../utils/safeJson.js';
 import type {BrowserPage} from './BrowserPage.js';
 import type {SessionContext} from './SessionContext.js';
 
-type NetworkListOptions = PaginationOptions & {
-  resourceTypes?: string[];
-  includePreservedRequests?: boolean;
-  networkRequestIdInDevToolsUI?: number;
-};
-
-type ConsoleListOptions = PaginationOptions & {
-  types?: string[];
-  includePreservedMessages?: boolean;
-};
-
-type WebSocketListOptions = PaginationOptions & {
-  urlFilter?: string;
-  includePreservedConnections?: boolean;
-};
+export function materializeResponseIntent(
+  intent: ResponseIntent,
+): Record<string, unknown> {
+  switch (intent.kind) {
+    case 'network':
+      return formatNetworkEnvelope(intent) as unknown as Record<string, unknown>;
+    case 'websocket':
+      switch (intent.tooltype) {
+        case 'list_websocket_connections':
+          return formatWebSocketConnectionsEnvelope(
+            intent.result as NetworkMethodResult<ListWebSocketConnectionsData>,
+          );
+        case 'analyze_websocket_messages':
+          return formatWebSocketAnalysisEnvelope(
+            intent.result as NetworkMethodResult<AnalyzeWebSocketMessagesData>,
+          );
+        case 'get_websocket_messages':
+          return formatWebSocketMessagesEnvelope(
+            intent.result as NetworkMethodResult<GetWebSocketMessagesData>,
+            intent.rawFrames as WebSocketFrame[] | undefined,
+            intent.filteredIndices,
+          );
+        case 'get_websocket_message':
+          return formatWebSocketMessageEnvelope(
+            intent.result as NetworkMethodResult<GetWebSocketMessageData>,
+            intent.rawFrame as WebSocketFrame | undefined,
+          );
+      }
+      break;
+    case 'console':
+      return formatConsoleEnvelope(intent) as unknown as Record<string, unknown>;
+    case 'wasm':
+      return formatWasmEnvelope(intent) as unknown as Record<string, unknown>;
+    case 'debugger':
+      return formatDebuggerEnvelope(intent) as unknown as Record<string, unknown>;
+    case 'hook':
+      return formatHookEnvelope(intent) as unknown as Record<string, unknown>;
+    case 'hook_data':
+      return formatHookDataEnvelope(intent.payload) as unknown as Record<
+        string,
+        unknown
+      >;
+    case 'navigation':
+    case 'script':
+      return buildToolEnvelope(intent) as unknown as Record<string, unknown>;
+  }
+}
 
 /**
  * ToolResponseAccumulator — DeclarativeResponse 统一物化器（ADR-0010）
  *
- * Tool handler 只声明输出意图（appendResponseLine / setStructuredContent /
- * includeSnapshot / setIncludePages / setIncludeNetworkRequests /
- * attachNetworkRequest / setIncludeConsoleData / attachConsoleMessage /
- * setIncludeWebSocketConnections / attachWebSocket / setListExtensions /
- * attachImage），在 materialize(session, targetPage) 阶段统一查数据并经
- * src/formatters/* 物化，同时产出 structuredContent 与可读文本摘要。
+ * Tool handler 通过 `emit(intent)` 声明输出意图，或使用通用指令
+ * （includeSnapshot / setIncludePages / setListExtensions / attachImage /
+ * attachWaitForResult / includeConsoleErrorsFrom），由 materialize() / toJSON()
+ * 统一经 src/formatters/* 物化为单一真值 structuredContent。
  */
 export class ToolResponseAccumulator implements Response {
-  private lines: string[] = [];
+  private readonly intents: ResponseIntent[] = [];
+  private intentsMaterialized = false;
   private structuredContent: unknown = null;
   private includePages = false;
   private includeExtensions = false;
-  private includeNetwork = false;
-  private networkOptions?: NetworkListOptions;
-  private includeConsole = false;
-  private consoleOptions?: ConsoleListOptions;
-  private includeWebSockets = false;
-  private webSocketOptions?: WebSocketListOptions;
-  private attachedNetworkRequestId?: number;
-  private attachedConsoleMessageId?: number;
-  private attachedWebSocketId?: number;
   private readonly images: ImageContentData[] = [];
   private snapshotParams?: SnapshotParams;
   private waitForResult?: WaitForEventsResult;
   private readonly capturedConsoleErrors: string[] = [];
   private readonly cleanupCallbacks: Array<() => void> = [];
 
-  private materializedPages?: Array<{
-    pageId: string;
-    url: string;
-    selected: boolean;
-  }>;
-  private materializedNetwork?: unknown;
+  emit(intent: ResponseIntent): void {
+    this.intents.push(intent);
+    this.intentsMaterialized = false;
+  }
 
-  appendResponseLine(line: string): void {
-    this.lines.push(line);
+  private flushIntents(): void {
+    if (this.intentsMaterialized || this.intents.length === 0) {
+      return;
+    }
+    const lastIntent = this.intents[this.intents.length - 1]!;
+    this.structuredContent = materializeResponseIntent(lastIntent);
+    this.intentsMaterialized = true;
   }
 
   setStructuredContent(content: unknown): void {
     this.structuredContent = content;
+    this.intents.length = 0;
+    this.intentsMaterialized = true;
   }
 
   getStructuredContent(): unknown {
+    this.flushIntents();
     return this.structuredContent;
-  }
-
-  getResponseLines(): readonly string[] {
-    return this.lines;
   }
 
   getAttachedImages(): readonly ImageContentData[] {
@@ -179,51 +218,19 @@ export class ToolResponseAccumulator implements Response {
     }
   }
 
-  setIncludeNetworkRequests(
-    value: boolean,
-    options?: NetworkListOptions,
-  ): void {
-    this.includeNetwork = value;
-    this.networkOptions = options;
-  }
-
-  setIncludeConsoleData(value: boolean, options?: ConsoleListOptions): void {
-    this.includeConsole = value;
-    this.consoleOptions = options;
-  }
-
   attachImage(value: ImageContentData): void {
     this.images.push(value);
   }
 
-  attachNetworkRequest(reqid: number): void {
-    this.attachedNetworkRequestId = reqid;
-  }
-
-  attachConsoleMessage(msgid: number): void {
-    this.attachedConsoleMessageId = msgid;
-  }
-
-  setIncludeWebSocketConnections(
-    value: boolean,
-    options?: WebSocketListOptions,
-  ): void {
-    this.includeWebSockets = value;
-    this.webSocketOptions = options;
-  }
-
-  attachWebSocket(wsid: number): void {
-    this.attachedWebSocketId = wsid;
-  }
-
   /**
    * 统一物化全部声明式响应指令（ADR-0010）：
-   * 集中读取目标页与会话数据、走 src/formatters/* 格式化并合并入 structuredContent。
+   * 集中执行 intent 格式化与异步页面/会话数据采集，合并入单一真值 structuredContent。
    */
   async materialize(
     session: SessionContext,
     targetPage?: BrowserPage,
   ): Promise<void> {
+    this.flushIntents();
     const bp = targetPage ?? session.getSelectedBrowserPage() ?? undefined;
 
     const hasEnrichment =
@@ -233,13 +240,7 @@ export class ToolResponseAccumulator implements Response {
       ) ||
       this.capturedConsoleErrors.length > 0 ||
       this.includePages ||
-      this.includeExtensions ||
-      this.includeNetwork ||
-      this.includeConsole ||
-      this.includeWebSockets ||
-      this.attachedNetworkRequestId !== undefined ||
-      this.attachedConsoleMessageId !== undefined ||
-      this.attachedWebSocketId !== undefined;
+      this.includeExtensions;
 
     if (!hasEnrichment) {
       return;
@@ -273,23 +274,20 @@ export class ToolResponseAccumulator implements Response {
         await writeFile(resolved, snapshot.formattedText, 'utf-8');
         const formatted = formatSnapshotSavedFile(snapshot, resolved);
         base.snapshot = formatted.payload;
-        this.lines.push(formatted.line);
       } else {
         const formatted = formatSnapshotInline(snapshot);
         base.snapshot = formatted.payload;
-        this.lines.push(formatted.line);
       }
     }
 
     if (this.includePages) {
       const pages = session.getPages();
       const selected = session.getSelectedPage();
-      this.materializedPages = pages.map(page => ({
+      base.pages = pages.map(page => ({
         pageId: session.getPageId(page),
         url: typeof page.url === 'function' ? page.url() : '',
         selected: page === selected,
       }));
-      base.pages = this.materializedPages;
     }
 
     if (this.includeExtensions) {
@@ -297,97 +295,11 @@ export class ToolResponseAccumulator implements Response {
       base.extensions = Array.from(extMap.values());
     }
 
-    if (this.includeNetwork) {
-      const requests = bp
-        ? bp.getNetworkRequests(this.networkOptions?.includePreservedRequests)
-        : [];
-      const formatted = formatNetworkRequests(
-        requests,
-        req => bp?.getNetworkRequestStableId(req) ?? 0,
-        this.networkOptions,
-      );
-      this.materializedNetwork = formatted.items;
-      base.network = {
-        total: formatted.total,
-        pageIdx: formatted.pageIdx,
-        pageSize: formatted.pageSize,
-        requests: formatted.items,
-      };
-      this.lines.push(...formatted.lines);
-    }
-
-    if (this.attachedNetworkRequestId !== undefined && bp) {
-      const req = bp.getNetworkRequestById(this.attachedNetworkRequestId);
-      const formatted = formatNetworkRequestDetail(
-        this.attachedNetworkRequestId,
-        req,
-      );
-      base.networkRequest = formatted.detail;
-      this.lines.push(formatted.line);
-    }
-
-    if (this.includeConsole) {
-      if (bp) {
-        await bp.ensureConsoleEnabled();
-      }
-      const messages = bp
-        ? bp.getConsoleData(this.consoleOptions?.includePreservedMessages)
-        : [];
-      const formatted = formatConsoleMessages(
-        messages,
-        msg => bp?.getConsoleMessageStableId(msg) ?? 0,
-        this.consoleOptions,
-      );
-      base.console = {
-        total: formatted.total,
-        pageIdx: formatted.pageIdx,
-        pageSize: formatted.pageSize,
-        messages: formatted.items,
-      };
-      this.lines.push(...formatted.lines);
-    }
-
-    if (this.attachedConsoleMessageId !== undefined && bp) {
-      const msg = bp.getConsoleMessageById(this.attachedConsoleMessageId);
-      const formatted = formatConsoleMessageDetail(
-        this.attachedConsoleMessageId,
-        msg,
-      );
-      base.consoleMessage = formatted.detail;
-      this.lines.push(formatted.line);
-    }
-
-    if (this.includeWebSockets) {
-      const connections = bp
-        ? bp.getWebSocketConnections(
-            this.webSocketOptions?.includePreservedConnections,
-          )
-        : [];
-      const filtered = this.webSocketOptions?.urlFilter
-        ? connections.filter(c =>
-            c.connection.url.includes(this.webSocketOptions!.urlFilter!),
-          )
-        : connections;
-      base.websockets = filtered.map(c => ({
-        wsid: bp?.getWebSocketStableId(c) ?? 0,
-        url: c.connection.url,
-        framesCount: c.frames?.length ?? 0,
-      }));
-    }
-
-    if (this.attachedWebSocketId !== undefined && bp) {
-      const ws = bp.getWebSocketConnectionById(this.attachedWebSocketId);
-      base.websocket = {
-        wsid: this.attachedWebSocketId,
-        url: ws.connection.url,
-        framesCount: ws.frames?.length ?? 0,
-      };
-    }
-
     this.structuredContent = base;
   }
 
   toJSON(): Record<string, unknown> {
+    this.flushIntents();
     const result: Record<string, unknown> = {};
 
     if (this.structuredContent !== null) {
@@ -396,13 +308,6 @@ export class ToolResponseAccumulator implements Response {
 
     if (this.images.length > 0) {
       result.images = [...this.images];
-    }
-
-    if (this.includePages) {
-      result.pages = this.materializedPages ?? [];
-    }
-    if (this.includeNetwork) {
-      result.network = this.materializedNetwork ?? [];
     }
 
     return result;

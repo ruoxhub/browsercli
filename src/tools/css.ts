@@ -142,9 +142,6 @@ export const getCssStyles = definePageTool({
         tooltype: 'get_css_styles',
         data: report,
       });
-      for (const line of renderCssStylesReport(report).split('\n')) {
-        response.appendResponseLine(line);
-      }
     } catch (error) {
       throw toElementError(error, {
         toolName: 'get_css_styles',

@@ -76,7 +76,6 @@ describe('takeSnapshot tool', () => {
     assert.ok(output.structuredContent.snapshotId);
     assert.ok(output.structuredContent.textOutline.includes('uid='));
     assert.ok(output.structuredContent.textOutline.includes('button "Login"'));
-    assert.ok(output.lines.some(l => l.includes('页面快照捕获成功')));
 
     // Verify stored in snapshot manager
     const snapshot = globalPageSnapshotManager.getSnapshot(mockPage as any);

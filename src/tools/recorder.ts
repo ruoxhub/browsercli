@@ -39,9 +39,6 @@ export const recordStart = definePageTool({
 
     try {
       const recordingId = await globalInteractionRecorder.start(page);
-      response.appendResponseLine(
-        `交互轨迹录制已成功启动（ID: ${recordingId}）。`,
-      );
       response.setStructuredContent({
         success: true,
         recordingId,
@@ -73,9 +70,6 @@ export const recordStop = definePageTool({
   handler: async (_request, response, _context) => {
     try {
       const evidence = await globalInteractionRecorder.stop();
-      response.appendResponseLine(
-        `录制已停止（ID: ${evidence.recordingId}，共记录 ${evidence.interactions.length} 个交互动作，关联 ${evidence.correlatedNetwork.length} 个网络请求）：`,
-      );
       response.setStructuredContent({
         success: true,
         evidence,

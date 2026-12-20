@@ -10,8 +10,15 @@
  * 统一产出结构化列表、单条请求明细与可读文本行。
  */
 
+import type {NetworkOverride} from '../modules/network/NetworkMockManager.js';
 import type {HTTPRequest} from '../third_party/index.js';
 import type {PaginationOptions} from '../types/index.js';
+
+import {
+  buildToolEnvelope,
+  type ToolEnvelope,
+  type ToolEnvelopeInput,
+} from './envelopeFormatter.js';
 
 export interface FormattedNetworkItem {
   reqid: number;
@@ -128,4 +135,32 @@ export function formatNetworkRequests(
   }
 
   return {total, pageIdx, pageSize, items, lines};
+}
+
+export function formatNetworkOverrides(overrides: NetworkOverride[]): string {
+  if (overrides.length === 0) {
+    return 'No network mocks configured.';
+  }
+  return overrides
+    .map(o => {
+      const target =
+        o.kind === 'file'
+          ? `file:${o.responseFilePath}`
+          : o.kind === 'upstream'
+            ? `upstream:${o.upstreamUrl}`
+            : 'passthrough';
+      const flags = [
+        o.abort ? 'abort=true' : undefined,
+        o.allowOrigin ? `allowOrigin=${o.allowOrigin}` : undefined,
+        o.resourceType ? `type=${o.resourceType}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `#${o.id} ${o.urlPattern} [${target}]${flags ? ` (${flags})` : ''} hits=${o.diagnostics.hits} errors=${o.diagnostics.errors}`;
+    })
+    .join('\n');
+}
+
+export function formatNetworkEnvelope(input: ToolEnvelopeInput): ToolEnvelope {
+  return buildToolEnvelope(input);
 }

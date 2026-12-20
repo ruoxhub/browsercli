@@ -182,9 +182,6 @@ export async function runInputAction<T>(
     }
     if (waitResult && typeof waitResult === 'object' && waitResult.dialogOpened) {
       dialogOpened = waitResult.dialogOpened;
-      response.appendResponseLine?.(
-        `Action triggered a "${dialogOpened.type}" dialog ("${dialogOpened.message}"). Call handle_dialog to accept or dismiss it.`,
-      );
     }
   }
 

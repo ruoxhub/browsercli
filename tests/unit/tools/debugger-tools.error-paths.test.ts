@@ -29,6 +29,7 @@ import {
   traceFunction,
   getStorage,
 } from '../../../src/tools/debugger.js';
+import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 
 interface DebuggerResponseHarness {
   lines: string[];
@@ -94,6 +95,9 @@ function makeResponse(): DebuggerResponseHarness {
     lines,
     structuredContent,
     appendResponseLine: (v: string) => lines.push(v),
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      structuredContent = materializeResponseIntent(intent);
+    },
     setStructuredContent: (v: unknown) => {
       structuredContent = v;
     },

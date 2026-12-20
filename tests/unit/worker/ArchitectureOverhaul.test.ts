@@ -184,11 +184,15 @@ describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {
     session.selectPage(pageA as unknown as Page);
 
     const acc = new ToolResponseAccumulator();
-    acc.setStructuredContent({ok: true});
+    acc.emit({
+      kind: 'debugger',
+      success: true,
+      message: 'ok',
+      tooltype: 'get_storage',
+      data: {ok: true},
+    });
     acc.setIncludePages(true);
     acc.attachImage({data: 'AAAA', mimeType: 'image/png'});
-    acc.setIncludeConsoleData(true, {pageSize: 10, pageIdx: 0});
-    acc.setIncludeNetworkRequests(true, {pageSize: 10, pageIdx: 0});
 
     await acc.materialize(session);
     const json = acc.toJSON() as {
@@ -198,10 +202,9 @@ describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {
     };
 
     assert.equal(json.images?.length, 1);
-    assert.equal(json.pages?.length, 1);
+    assert.equal(json.pages, undefined);
+    assert.equal(json.structuredContent.tooltype, 'get_storage');
     assert.ok(Array.isArray(json.structuredContent.pages));
-    assert.ok(json.structuredContent.console);
-    assert.ok(json.structuredContent.network);
   });
 
   it('emulates focus via persistent CDP session once on selectPage without bringing tab to front', async () => {

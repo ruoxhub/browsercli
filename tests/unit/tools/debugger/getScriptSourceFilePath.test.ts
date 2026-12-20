@@ -21,6 +21,7 @@ import {after, before, describe, it} from 'node:test';
 import {ScriptManager} from '../../../../src/modules/debugger/ScriptManager.js';
 import type {CDPSession} from '../../../../src/third_party/index.js';
 import {getScriptSource} from '../../../../src/tools/debugger.js';
+import {materializeResponseIntent} from '../../../../src/worker/ToolResponse.js';
 
 interface CapturedResponse {
   lines: string[];
@@ -37,6 +38,11 @@ function makeResponse(): CapturedResponse & {structured: unknown} {
     },
     appendResponseLine: (value: string) => {
       lines.push(value);
+    },
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      const content = materializeResponseIntent(intent);
+      structured = content;
+      lines.push(JSON.stringify(content));
     },
     setStructuredContent: (content: unknown) => {
       structured = content;

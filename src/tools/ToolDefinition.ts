@@ -278,41 +278,102 @@ export interface Extension {
   path: string;
 }
 
+export interface HookDataIntentData {
+  storeSnapshot: Record<string, unknown[]>;
+  filters: {
+    type?: string;
+    event?: string;
+    phase?: string;
+    preserveEmpty?: boolean;
+  };
+  view?: 'raw' | 'summary' | 'detail';
+  maxRecords?: number;
+  hookId?: string;
+}
+
+export type ResponseIntent =
+  | {
+      kind: 'network';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
+      logFormat?: string;
+    }
+  | {
+      kind: 'websocket';
+      tooltype:
+        | 'list_websocket_connections'
+        | 'get_websocket_messages'
+        | 'get_websocket_message'
+        | 'analyze_websocket_messages';
+      result: {success: boolean; message: string; data: unknown};
+      rawFrames?: unknown[];
+      filteredIndices?: number[];
+      rawFrame?: unknown;
+    }
+  | {
+      kind: 'console';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
+      logFormat?: string;
+    }
+  | {
+      kind: 'wasm';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
+      logFormat?: string;
+    }
+  | {
+      kind: 'debugger';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
+      logFormat?: string;
+    }
+  | {
+      kind: 'hook';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
+      logFormat?: string;
+    }
+  | {
+      kind: 'hook_data';
+      payload: HookDataIntentData;
+    }
+  | {
+      kind: 'navigation';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
+    }
+  | {
+      kind: 'script';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
+      logFormat?: string;
+      result?: string;
+    };
+
 export interface Response {
-  appendResponseLine(value: string): void;
+  emit(intent: ResponseIntent): void;
   setStructuredContent<T = unknown>(content: T): void;
   setIncludePages(value: boolean): void;
   setListExtensions?(): void;
   includeSnapshot?(params?: SnapshotParams): void;
   attachWaitForResult?(result: WaitForEventsResult): void;
   includeConsoleErrorsFrom?(page: Page): void;
-  setIncludeNetworkRequests(
-    value: boolean,
-    options?: PaginationOptions & {
-      resourceTypes?: string[];
-      includePreservedRequests?: boolean;
-      networkRequestIdInDevToolsUI?: number;
-    },
-  ): void;
-  setIncludeConsoleData(
-    value: boolean,
-    options?: PaginationOptions & {
-      types?: string[];
-      includePreservedMessages?: boolean;
-    },
-  ): void;
   attachImage(value: ImageContentData): void;
-  attachNetworkRequest(reqid: number): void;
-  attachConsoleMessage(msgid: number): void;
-  // WebSocket methods
-  setIncludeWebSocketConnections(
-    value: boolean,
-    options?: PaginationOptions & {
-      urlFilter?: string;
-      includePreservedConnections?: boolean;
-    },
-  ): void;
-  attachWebSocket(wsid: number): void;
 }
 
 /**

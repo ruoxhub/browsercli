@@ -5,6 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
+import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 import {describe, it} from 'node:test';
 import vm from 'node:vm';
 
@@ -33,6 +34,9 @@ function createMockResponse() {
     response: {
       appendResponseLine(line: string) {
         lines.push(line);
+      },
+      emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
+        content = materializeResponseIntent(intent) as unknown as StructuredResult;
       },
       setStructuredContent(payload: StructuredResult) {
         content = payload;

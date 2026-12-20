@@ -27,7 +27,6 @@ export const installExtension = defineBrowserTool({
   handler: async (request, response, context) => {
     const {path} = request.params;
     const id = await context.installExtension(path);
-    response.appendResponseLine(`Extension installed. Id: ${id}`);
     if (response.setStructuredContent) {
       response.setStructuredContent({
         success: true,
@@ -51,7 +50,6 @@ export const uninstallExtension = defineBrowserTool({
   handler: async (request, response, context) => {
     const {id} = request.params;
     await context.uninstallExtension(id);
-    response.appendResponseLine(`Extension uninstalled. Id: ${id}`);
     if (response.setStructuredContent) {
       response.setStructuredContent({
         success: true,
@@ -80,18 +78,6 @@ export const listExtensions = defineBrowserTool({
     const extensionArray = extensionsMap
       ? Array.from(extensionsMap.values())
       : [];
-    response.appendResponseLine('## Extensions');
-    if (extensionArray.length === 0) {
-      response.appendResponseLine('No extensions installed.');
-    } else {
-      const extensionsMessage = extensionArray
-        .map(
-          ext =>
-            `id=${ext.id} "${ext.name}" v${ext.version} ${ext.enabled ? 'Enabled' : 'Disabled'}`,
-        )
-        .join('\n');
-      response.appendResponseLine(extensionsMessage);
-    }
     if (response.setStructuredContent) {
       response.setStructuredContent({
         extensions: extensionArray,
@@ -117,7 +103,6 @@ export const reloadExtension = defineBrowserTool({
       throw new Error(`Extension with ID ${id} not found.`);
     }
     await context.installExtension(extension.path);
-    response.appendResponseLine('Extension reloaded.');
     if (response.setStructuredContent) {
       response.setStructuredContent({
         success: true,
@@ -141,7 +126,6 @@ export const triggerExtensionAction = defineBrowserTool({
   handler: async (request, response, context) => {
     const {id} = request.params;
     await context.triggerExtensionAction(id);
-    response.appendResponseLine(`Extension action triggered for ID ${id}`);
     if (response.setStructuredContent) {
       response.setStructuredContent({
         success: true,

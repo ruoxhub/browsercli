@@ -20,6 +20,7 @@ import {
 } from '../../../src/tools/network.js';
 import {takeScreenshot as screenshot} from '../../../src/tools/screenshot.js';
 import {evaluateScript} from '../../../src/tools/script.js';
+import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 
 interface BasicResponseState {
   includePages: boolean;
@@ -138,6 +139,9 @@ function makeResponse(): BasicResponseHarness {
     attachConsoleMessage: () => undefined,
     setIncludeWebSocketConnections: () => undefined,
     attachWebSocket: () => undefined,
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      lines.push(JSON.stringify(materializeResponseIntent(intent)));
+    },
     setStructuredContent: (content: unknown) => {
       lines.push(JSON.stringify(content));
     },

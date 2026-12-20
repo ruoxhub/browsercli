@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import assert from 'node:assert';
+import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 import {describe, it} from 'node:test';
 
 import {collectCode, collectionDiff} from '../../../src/tools/collector.js';
@@ -38,6 +39,7 @@ interface ToolResponseHarness {
   attachConsoleMessage(): void;
   setIncludeWebSocketConnections(): void;
   attachWebSocket(): void;
+  emit(intent: Parameters<typeof materializeResponseIntent>[0]): void;
   setStructuredContent(): void;
 }
 
@@ -229,6 +231,9 @@ function makeResponse(): ToolResponseHarness {
     attachConsoleMessage: () => undefined,
     setIncludeWebSocketConnections: () => undefined,
     attachWebSocket: () => undefined,
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      lines.push(JSON.stringify(materializeResponseIntent(intent)));
+    },
     setStructuredContent: (payload?: unknown) => {
       if (payload !== undefined) {
         lines.push(JSON.stringify(payload));

@@ -242,7 +242,6 @@ export const startScreencast = definePageTool({
     data.timer.unref?.();
 
     const message = `Screencast recording started. The recording will be saved to ${resolvedPath} and stops automatically after ${data.maxDurationMs}ms. Use screencast_stop to stop it earlier.`;
-    response.appendResponseLine(message);
     response.setStructuredContent({
       success: true,
       message,
@@ -278,7 +277,6 @@ export const stopScreencast = definePageTool({
       const result = await finishRecording(data, 'user_stopped');
       const formatter = new ScreencastFormatter(result);
       const message = formatter.toString();
-      response.appendResponseLine(message);
       response.setStructuredContent({
         success: true,
         message,

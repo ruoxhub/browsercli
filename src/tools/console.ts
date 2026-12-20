@@ -203,7 +203,10 @@ export const getConsoleMessage = definePageTool({
         tooltype: 'get_console_message',
         data: data,
       };
-      response.setStructuredContent(responseData);
+      response.emit({
+        kind: 'console',
+        ...responseData,
+      });
     } catch (error) {
       data = {
         consoleMessageStableId: request.params.msgid,
@@ -217,7 +220,10 @@ export const getConsoleMessage = definePageTool({
         tooltype: 'get_console_message',
         data: data,
       };
-      response.setStructuredContent(responseData);
+      response.emit({
+        kind: 'console',
+        ...responseData,
+      });
     }
   },
 });
@@ -374,7 +380,10 @@ export const listConsoleMessages = definePageTool({
         logFormat: 'json',
         data,
       };
-      response.setStructuredContent(result);
+      response.emit({
+        kind: 'console',
+        ...result,
+      });
     } catch (error) {
       throw createToolError(
         ErrorCodes.RUNTIME,

@@ -197,7 +197,7 @@ export const takeScreenshot = definePageTool({
       }
 
       if (truncatedWarning) {
-        response.appendResponseLine(`警告：${truncatedWarning}`);
+        // warning is surfaced in structuredContent
       }
 
       response.setStructuredContent({

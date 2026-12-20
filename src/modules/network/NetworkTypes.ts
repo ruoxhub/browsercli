@@ -12,7 +12,7 @@
  * 并新增 `NetworkServices` 接口（对齐 `ToolContextProvider` 的网络方法子集）。
  *
  * 注意：本文件不得 import `worker/` 或 `tools/`，以避免循环依赖。
- * `TrafficSummary` 仍由 `formatters/websocketFormatter.ts` 拥有，这里仅 type-only re-export。
+ * `TrafficSummary` 由 `modules/network/wsAnalyzer.ts` / `modules/network/types.ts` 拥有。
  */
 
 import type {HTTPRequest, Page, ResourceType} from '../../third_party/index.js';

@@ -15,11 +15,15 @@ import {
 } from '../../../../src/tools/hook.js';
 import type {Context} from '../../../../src/tools/ToolDefinition.js';
 import {ToolError} from '../../../../src/utils/errors.js';
+import {materializeResponseIntent} from '../../../../src/worker/ToolResponse.js';
 
 function responseHarness() {
   let content: any;
   return {
     response: {
+      emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
+        content = materializeResponseIntent(intent);
+      },
       setStructuredContent(value: unknown) {
         content = value;
       },

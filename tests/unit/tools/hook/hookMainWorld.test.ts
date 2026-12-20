@@ -12,9 +12,10 @@ import type {Frame} from 'patchright';
 
 import {injectHook} from '../../../../src/tools/hook.js';
 import {removeHook} from '../../../../src/tools/hook.js';
-import {HOOK_STORE_KEY} from '../../../../src/tools/hook.js';
+import {HOOK_STORE_KEY} from '../../../../src/modules/hook/HookRecordAnalyzer.js';
 import type {Context} from '../../../../src/tools/ToolDefinition.js';
 import {ToolError} from '../../../../src/utils/errors.js';
+import {materializeResponseIntent} from '../../../../src/worker/ToolResponse.js';
 
 /** 页面主 world 与 Playwright 隔离 world 各自独立的 realm。 */
 function createTwoWorldFrame() {
@@ -88,6 +89,9 @@ function responseHarness() {
   let content: any;
   return {
     response: {
+      emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
+        content = materializeResponseIntent(intent);
+      },
       setStructuredContent(value: unknown) {
         content = value;
       },
@@ -141,7 +145,7 @@ describe('remove_hook 的浏览器端清理', () => {
     );
     assert.equal(output.content.success, true);
     assert.equal(output.content.tooltype, 'remove_hook');
-    assert.equal(output.content.hookId, 'h1');
+    assert.equal(output.content.data.hookId, 'h1');
   });
 
   it('does not claim cleanup when the page had no such entry', async () => {

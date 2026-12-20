@@ -374,9 +374,6 @@ export const waitFor = definePageTool({
       );
     }
 
-    response.appendResponseLine(
-      `Element matching one of ${JSON.stringify(text)} found.`,
-    );
     if (includeSnapshot) {
       response.includeSnapshot?.();
     }

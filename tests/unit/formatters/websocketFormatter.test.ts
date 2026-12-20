@@ -8,8 +8,10 @@ import assert from 'node:assert';
 import {Buffer} from 'node:buffer';
 import {describe, it} from 'node:test';
 
-import {decodeWsPayload} from '../../../src/formatters/websocketFormatter.js';
-import {analyzeWebSocketFramesV2} from '../../../src/formatters/websocketFormatter.js';
+import {
+  analyzeWebSocketFramesV2,
+  decodeWsPayload,
+} from '../../../src/modules/network/wsAnalyzer.js';
 
 function protobufEmbeddedJson(json: string): string {
   const jsonBytes = new TextEncoder().encode(json);

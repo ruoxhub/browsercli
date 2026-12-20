@@ -417,11 +417,7 @@ function main() {
     norm.split('/').length === 3 &&
     !TOOL_INFRA_FILES.has(norm);
 
-  const LEGACY_CROSS_TOOL_ALLOWLIST = new Set<string>([
-    'src/tools/hook.ts -> src/tools/debugger.ts',
-    'src/tools/navigation.ts -> src/tools/script.ts',
-    'src/tools/script.ts -> src/tools/debugger.ts',
-  ]);
+  const LEGACY_CROSS_TOOL_ALLOWLIST = new Set<string>([]);
   const crossToolViolations: ImportEdge[] = [];
   const hitCrossToolAllowlist = new Set<string>();
   for (const edge of allEdges) {
@@ -462,6 +458,90 @@ function main() {
     for (const stale of staleCrossToolAllowlist) {
       console.error(
         `  FAIL: stale LEGACY_CROSS_TOOL_ALLOWLIST entry (remove to tighten ratchet): ${stale}`,
+      );
+    }
+  }
+
+  // 1e. Check Rule D5: no src/modules/ -> src/formatters/ reverse dependency
+  const LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST = new Set<string>([
+    'src/modules/browser/CdpScreenRecording.ts -> src/formatters/ScreencastFormatter.ts',
+  ]);
+  const modToFmtViolations: ImportEdge[] = [];
+  const hitModToFmtAllowlist = new Set<string>();
+  for (const edge of allEdges) {
+    const fromNorm = edge.from.replace(/\\/g, '/');
+    const toNorm = edge.to.replace(/\\/g, '/');
+    if (
+      fromNorm.startsWith('src/modules/') &&
+      toNorm.startsWith('src/formatters/')
+    ) {
+      const key = `${fromNorm} -> ${toNorm}`;
+      if (LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST.has(key)) {
+        hitModToFmtAllowlist.add(key);
+      } else {
+        modToFmtViolations.push(edge);
+      }
+    }
+  }
+  const staleModToFmtAllowlist = [...LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST].filter(
+    k => !hitModToFmtAllowlist.has(k),
+  );
+
+  console.log('\n[Rule D5: No src/modules/ -> src/formatters/ Reverse Imports]');
+  if (
+    modToFmtViolations.length === 0 &&
+    staleModToFmtAllowlist.length === 0
+  ) {
+    console.log(
+      `  PASS: 0 new violations (${hitModToFmtAllowlist.size} tracked legacy entry remaining)`,
+    );
+  } else {
+    hasError = true;
+    for (const v of modToFmtViolations) {
+      console.error(
+        `  FAIL: ${v.from}:${v.line} -> ${v.to} (modules must return data; formatters render it)`,
+      );
+    }
+    for (const stale of staleModToFmtAllowlist) {
+      console.error(
+        `  FAIL: stale LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST entry: ${stale}`,
+      );
+    }
+  }
+
+  // 1f. Check Rule D6: no direct setStructuredContent in migrated core tool files (ADR-0010)
+  const DECLARATIVE_CORE_TOOLS = [
+    'src/tools/debugger.ts',
+    'src/tools/hook.ts',
+    'src/tools/network.ts',
+    'src/tools/console.ts',
+    'src/tools/wasm.ts',
+    'src/tools/navigation.ts',
+    'src/tools/script.ts',
+  ];
+  const directStructuredViolations: string[] = [];
+  for (const relPath of DECLARATIVE_CORE_TOOLS) {
+    const absPath = path.join(process.cwd(), relPath);
+    if (!existsSync(absPath)) continue;
+    const content = readFileSync(absPath, 'utf-8');
+    const lines = content.split('\n');
+    lines.forEach((line, idx) => {
+      if (/\bsetStructuredContent\s*\(/.test(line)) {
+        directStructuredViolations.push(`${relPath}:${idx + 1}`);
+      }
+    });
+  }
+
+  console.log('\n[Rule D6: DeclarativeResponse Only in Core 7 Tool Files]');
+  if (directStructuredViolations.length === 0) {
+    console.log(
+      `  PASS: 0 direct setStructuredContent calls across ${DECLARATIVE_CORE_TOOLS.length} core tool files`,
+    );
+  } else {
+    hasError = true;
+    for (const v of directStructuredViolations) {
+      console.error(
+        `  FAIL: ${v} (use response.emit(...) instead of setStructuredContent)`,
       );
     }
   }

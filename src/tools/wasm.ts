@@ -95,7 +95,8 @@ export const collectWasm = definePageTool({
         '收集 WASM',
         timeout,
       );
-      response.setStructuredContent({
+      response.emit({
+        kind: 'wasm',
         success: true,
         message: `捕获 ${result.totalModules} 个 WASM 模块、${result.totalRuntimeEvents} 个运行时事件`,
         tooltype: 'collect_wasm',
@@ -180,7 +181,8 @@ export const wasmDump = defineBrowserTool({
 
       await writeFile(outputPath, bytes);
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'wasm',
         success: true,
         message: `已导出模块 ${module.id}（${bytes.byteLength} 字节）到 ${outputPath}`,
         tooltype: 'wasm_dump',
@@ -255,7 +257,8 @@ export const wasmVmpTrace = definePageTool({
         })
         .slice(0, maxEvents);
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'wasm',
         success: true,
         message: `捕获到 ${filtered.length} 个运行时事件（共 ${allEvents.length} 个，${modules.length} 个模块）`,
         tooltype: 'wasm_vmp_trace',

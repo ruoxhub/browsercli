@@ -30,10 +30,12 @@ import {
   traceFunction,
 } from '../../../src/tools/debugger.js';
 import {listFrames, selectFrame} from '../../../src/tools/frames.js';
+import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 
 interface DebuggerResponseHarness {
   lines: string[];
   structuredContents: unknown[];
+  emit(intent: Parameters<typeof materializeResponseIntent>[0]): void;
   appendResponseLine(value: string): void;
   setStructuredContent(content: unknown): void;
   setIncludePages(value: boolean): void;
@@ -178,6 +180,11 @@ function makeResponse(): DebuggerResponseHarness {
     lines,
     structuredContents,
     appendResponseLine: (v: string) => lines.push(v),
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      const c = materializeResponseIntent(intent);
+      structuredContents.push(c);
+      if (typeof c.message === 'string') lines.push(c.message);
+    },
     setStructuredContent: (c: unknown) => {
       structuredContents.push(c);
       if (

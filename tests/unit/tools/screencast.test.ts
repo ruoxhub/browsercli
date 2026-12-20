@@ -159,9 +159,10 @@ describe('screencast tools', () => {
         assert.equal(started?.recorder, mocks.mockRecorder);
         assert.equal(started?.filePath, mocks.filePath);
         assert.equal(started?.maxDurationMs, 600_000);
-        assert.deepEqual(mocks.resp.lines, [
+        assert.equal(
+          (mocks.resp.structured as {message?: string})?.message,
           `Screencast recording started. The recording will be saved to ${mocks.filePath} and stops automatically after 600000ms. Use screencast_stop to stop it earlier.`,
-        ]);
+        );
       } finally {
         mocks.clearTimer();
       }
@@ -349,13 +350,13 @@ describe('screencast tools', () => {
       sinon.assert.calledOnce(mocks.stopStub);
       assert.equal(mocks.getActiveRecorder(), null);
       assert.match(
-        mocks.resp.lines[0] ?? '',
+        (mocks.resp.structured as {message?: string})?.message ?? '',
         new RegExp(
           `Screencast saved to ${mocks.filePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
         ),
       );
       assert.match(
-        mocks.resp.lines[0] ?? '',
+        (mocks.resp.structured as {message?: string})?.message ?? '',
         /The recording is complete \(2\.0 KiB over .*, stopped by the caller\)\./,
       );
       assert.equal(
@@ -381,9 +382,12 @@ describe('screencast tools', () => {
         mocks.context,
       );
 
-      assert.match(mocks.resp.lines[0] ?? '', /The recording is partial/);
       assert.match(
-        mocks.resp.lines[0] ?? '',
+        (mocks.resp.structured as {message?: string})?.message ?? '',
+        /The recording is partial/,
+      );
+      assert.match(
+        (mocks.resp.structured as {message?: string})?.message ?? '',
         /The file is empty: no frames were written/,
       );
     });

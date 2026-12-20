@@ -470,27 +470,3 @@ export class NetworkMockManager {
     }
   }
 }
-
-export function formatNetworkOverrides(overrides: NetworkOverride[]): string {
-  if (overrides.length === 0) {
-    return 'No network mocks configured.';
-  }
-  return overrides
-    .map(o => {
-      const target =
-        o.kind === 'file'
-          ? `file:${o.responseFilePath}`
-          : o.kind === 'upstream'
-            ? `upstream:${o.upstreamUrl}`
-            : 'passthrough';
-      const flags = [
-        o.abort ? 'abort=true' : undefined,
-        o.allowOrigin ? `allowOrigin=${o.allowOrigin}` : undefined,
-        o.resourceType ? `type=${o.resourceType}` : undefined,
-      ]
-        .filter(Boolean)
-        .join(', ');
-      return `#${o.id} ${o.urlPattern} [${target}]${flags ? ` (${flags})` : ''} hits=${o.diagnostics.hits} errors=${o.diagnostics.errors}`;
-    })
-    .join('\n');
-}

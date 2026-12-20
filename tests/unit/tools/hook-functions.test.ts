@@ -14,7 +14,7 @@ import {
   inferCandidateEnvNeeds,
   buildRequestBindings,
   toHookRecordArray,
-} from '../../../src/tools/hook.js';
+} from '../../../src/modules/hook/HookRecordAnalyzer.js';
 
 describe('hook.ts pure functions', () => {
   describe('normalizeHookRecord', () => {

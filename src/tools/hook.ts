@@ -4,15 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {evaluateInPageRuntime} from '../modules/debugger/evaluateInPageRuntime.js';
 import {
-  buildRequestBindings,
-  filterHookStore,
   HOOK_STORE_KEY,
-  inferCandidateEnvNeeds,
-  normalizeHookRecord,
   readHookStore,
   readMcpHookRegistry,
-  summarizeHookRecords,
   summarizeHookStore,
   toHookRecordArray,
 } from '../modules/hook/HookRecordAnalyzer.js';
@@ -21,7 +17,6 @@ import {type Frame, zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
-import {evaluateInPageRuntime} from './debugger.js';
 import type {DomainManifest} from './manifest.js';
 import {getErrorMessage} from './shared/pageResponse.js';
 import {
@@ -54,8 +49,6 @@ export interface InjectHookData {
 }
 
 export type {Frame};
-
-export * from '../modules/hook/HookRecordAnalyzer.js';
 
 // ─── CreateHook.ts ───────────────────────────────────────
 
@@ -185,7 +178,8 @@ export const createHook = definePageTool({
         }
       }
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'hook',
         success: true,
         message: injected
           ? `Hook created and injected: ${result.hookId}${persisted ? ' (persistent)' : ''}`
@@ -310,30 +304,16 @@ export const getHookData = definePageTool({
       }
 
       const filters = {type, event, phase, preserveEmpty: Boolean(hookId)};
-      let data: unknown;
-      if (view === 'summary') {
-        data = {
-          view: 'summary' as const,
-          ...summarizeHookStore(storeSnapshot, filters, maxRecords),
-        };
-      } else if (view === 'detail') {
-        data = buildDetailedView(
-          filterHookStore(storeSnapshot, filters, maxRecords),
+      response.emit({
+        kind: 'hook_data',
+        payload: {
+          storeSnapshot,
+          filters,
+          view,
           maxRecords,
-        );
-      } else {
-        data = filterHookStore(storeSnapshot, filters, maxRecords);
-      }
-
-      const viewLabel = getViewLabel(view);
-      const scopeLabel = hookId ? ` Hook ${hookId} 的` : '全部 Hook';
-      const result = {
-        success: true,
-        message: `已获取${scopeLabel}${viewLabel}`,
-        tooltype: 'get_hook_data',
-        data,
-      };
-      response.setStructuredContent(result);
+          hookId,
+        },
+      });
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error) throw error;
       throw createToolError(
@@ -344,76 +324,6 @@ export const getHookData = definePageTool({
     }
   },
 });
-
-function buildDetailedView(
-  storeSnapshot: Record<string, unknown[]>,
-  maxRecords?: number,
-) {
-  const normalizedRecords = Object.entries(storeSnapshot).flatMap(
-    ([currentHookId, records]) =>
-      toHookRecordArray(records).map(record =>
-        normalizeHookRecord({
-          ...record,
-          hookId: record.hookId ?? currentHookId,
-        }),
-      ),
-  );
-
-  const diagnostics = buildHookDiagnostics(storeSnapshot);
-
-  return {
-    view: 'detail' as const,
-    totalHooks: Object.keys(storeSnapshot).length,
-    totalRecords: normalizedRecords.length,
-    normalizedRecords:
-      typeof maxRecords === 'number' && maxRecords > 0
-        ? normalizedRecords.slice(-Math.floor(maxRecords))
-        : normalizedRecords,
-    ...(diagnostics.length > 0 ? {diagnostics} : {}),
-    summary: summarizeHookRecords(normalizedRecords, maxRecords ?? 20),
-    candidateEnvNeeds: inferCandidateEnvNeeds(normalizedRecords),
-    requestBindings: buildRequestBindings(normalizedRecords),
-  };
-}
-
-function buildHookDiagnostics(
-  storeSnapshot: Record<string, unknown[]>,
-): HookDiagnostic[] {
-  return Object.entries(storeSnapshot)
-    .filter(([, records]) => records.length === 0)
-    .map(([hookId]) => ({
-      hookId,
-      type: inferDiagnosticHookType(hookId),
-      issue: 'hook_installed_no_records' as const,
-      likelyCauses: [
-        '目标业务动作尚未触发',
-        'Hook 注入晚于页面签名逻辑初始化',
-        '当前选中的 Frame 与请求所在 Frame 不一致',
-        '目标请求未经过该 Hook 类型',
-      ],
-      nextSteps: [
-        '触发登录、下单、分页等目标业务动作后重新读取 get_hook_data',
-        '在页面加载前安装 Hook',
-        '用 list_frames / select_frame 确认 Hook 注入到正确 Frame',
-        '升级到 break_on_xhr、get_paused_info、evaluate_on_callframe 调试链路',
-      ],
-    }));
-}
-
-function inferDiagnosticHookType(hookId: string): string {
-  if (hookId.includes('fetch')) return 'fetch';
-  if (hookId.includes('xhr')) return 'xhr';
-  if (hookId.includes('crypto')) return 'crypto';
-  if (hookId.includes('storage')) return 'storage';
-  if (hookId.includes('cookie')) return 'cookie';
-  return 'unknown';
-}
-
-function getViewLabel(view: string | undefined): string {
-  if (view === 'summary') return '摘要';
-  if (view === 'detail') return '详情';
-  return '数据';
-}
 
 // ─── InjectHook.ts ───────────────────────────────────────
 
@@ -479,7 +389,8 @@ export const injectHook = definePageTool({
         // 注入的 Hook 读不到也改不了页面自己的 window。
         await evaluateInPageRuntime(request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame(), script);
         const data = {...base, ranOnCurrentFrame: true};
-        response.setStructuredContent({
+        response.emit({
+          kind: 'hook',
           success: true,
           message: `Hook injected: ${hookId} (${requestedWorld} requested, main effective)`,
           tooltype: 'inject_hook',
@@ -518,7 +429,8 @@ export const injectHook = definePageTool({
         partial: result.partial,
         warnings: result.warnings,
       };
-      response.setStructuredContent({
+      response.emit({
+        kind: 'hook',
         success: true,
         message: `Hook ${hookId} registered for the current BrowserContext`,
         tooltype: 'inject_hook',
@@ -563,7 +475,8 @@ export const listPersistentHooks = defineBrowserTool({
         world: entry.requestedWorld,
         removable: false,
       }));
-    response.setStructuredContent({
+    response.emit({
+      kind: 'hook',
       success: true,
       message: `${hooks.length} persistent hook(s) registered; close or recreate the BrowserContext to clear them`,
       tooltype: 'list_persistent_hooks',
@@ -744,31 +657,35 @@ export const listCreatedHooks = definePageTool({
           event,
           phase,
         });
-        response.setStructuredContent({
+        const syncedHooks = verbose
+          ? summary.hooks
+          : summary.hooks.map(h => ({
+              hookId: h.hookId,
+              total: h.total,
+              type: h.type,
+            }));
+        response.emit({
+          kind: 'hook',
           success: true,
           message: `同步完成，${summary.totalHooks} 个 Hook，共 ${summary.totalRecords} 条记录`,
           tooltype: 'list_created_hooks',
-          syncedHookIds: summary.hooks.map(h => h.hookId),
-          totalRecords: summary.totalRecords,
-          hooks: verbose
-            ? summary.hooks
-            : summary.hooks.map(h => ({
-                hookId: h.hookId,
-                total: h.total,
-                type: h.type,
-              })),
+          data: {
+            syncedHookIds: summary.hooks.map(h => h.hookId),
+            totalHooks: summary.totalHooks,
+            totalRecords: summary.totalRecords,
+            hooks: syncedHooks,
+          },
         });
         return;
       }
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'hook',
         success: true,
         message: `共 ${hooks.length} 个 Hook`,
         tooltype: 'list_created_hooks',
-        syncedHookIds: hooks.map(h => String(h.hookId)),
-        totalRecords,
-        hooks,
         data: {
+          syncedHookIds: hooks.map(h => String(h.hookId)),
           totalHooks: hooks.length,
           totalEnabled: hooks.filter(h => h.enabled !== false).length,
           totalDisabled: hooks.filter(h => h.enabled === false).length,
@@ -886,25 +803,25 @@ export const removeHook = definePageTool({
     // 管理器里没有、但页面 __mcp_hooks__ / __hookStore 里清掉了：hook 只存在于页面侧，
     // 这时按浏览器端清理结果报告成功。
     if (!removed) {
-      response.setStructuredContent({
+      response.emit({
+        kind: 'hook',
         success: true,
         message: restored
           ? `浏览器端 PageHook 已还原并清理：${hookId}`
           : `浏览器端 Hook 数据已清理：${hookId}`,
         tooltype: 'remove_hook',
-        hookId,
-        ...(restored ? {data: {hookId, restored, browserCleaned}} : {}),
+        data: {hookId, restored, browserCleaned},
       });
       return;
     }
 
-    response.setStructuredContent({
+    response.emit({
+      kind: 'hook',
       success: true,
       message: restored
         ? `Hook 已移除并还原原函数：${hookId}`
         : `Hook 已移除：${hookId}`,
       tooltype: 'remove_hook',
-      hookId,
       data: {
         hookId,
         restored,

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {injectHook} from '../../../../src/tools/hook.js';
+import {materializeResponseIntent} from '../../../../src/worker/ToolResponse.js';
 
 describe('inject_hook world compatibility', () => {
   it('reports isolated requests as effective main world', async () => {
@@ -38,7 +39,7 @@ describe('inject_hook world compatibility', () => {
           world: 'isolated',
         },
       },
-      {setStructuredContent: (value: unknown) => (content = value)} as any,
+      {emit: (intent: any) => (content = materializeResponseIntent(intent)), setStructuredContent: (value: unknown) => (content = value)} as any,
       context,
     );
 

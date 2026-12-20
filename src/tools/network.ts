@@ -6,8 +6,8 @@
 
 import fs from 'node:fs/promises';
 
+import {formatNetworkOverrides} from '../formatters/networkFormatter.js';
 import {
-  formatNetworkOverrides,
   type NetworkMockInput,
   validateUrlPattern,
 } from '../modules/network/NetworkMockManager.js';
@@ -52,9 +52,10 @@ export const analyzeWebSocketMessages = definePageTool({
       request.page,
       request.params as AnalyzeWebSocketMessagesParams,
     );
-    response.setStructuredContent({
-      ...result,
+    response.emit({
+      kind: 'websocket',
       tooltype: 'analyze_websocket_messages',
+      result,
     });
   },
 });
@@ -79,7 +80,8 @@ export const clearNetworkRequests = definePageTool({
       request.params,
       pageIdx >= 0 ? pageIdx : 0,
     );
-    response.setStructuredContent({
+    response.emit({
+      kind: 'network',
       ...result,
       tooltype: 'clear_network_requests',
     });
@@ -110,13 +112,23 @@ export const getWebSocketMessage = definePageTool({
       ),
   },
   handler: async (request, response, context) => {
+    const wsParams = request.params as GetWebSocketMessageParams;
     const result = context.getNetworkModule!().getWebSocketMessage(
       request.page,
-      request.params as GetWebSocketMessageParams,
+      wsParams,
     );
-    response.setStructuredContent({
-      ...result,
+    let rawFrame: unknown;
+    try {
+      const ws = request.page.getWebSocketConnectionById(wsParams.wsid);
+      rawFrame = ws.frames[wsParams.frameIndex];
+    } catch {
+      rawFrame = undefined;
+    }
+    response.emit({
+      kind: 'websocket',
       tooltype: 'get_websocket_message',
+      result,
+      rawFrame,
     });
   },
 });
@@ -181,9 +193,21 @@ export const getWebSocketMessages = definePageTool({
       request.page,
       params,
     );
-    response.setStructuredContent({
-      ...result,
+    let rawFrames: unknown[] | undefined;
+    try {
+      const ws = request.page.getWebSocketConnectionById(params.wsid);
+      rawFrames =
+        params.direction && params.direction !== 'both' && !params.groupId
+          ? ws.frames.filter(f => f.direction === params.direction)
+          : ws.frames;
+    } catch {
+      rawFrames = undefined;
+    }
+    response.emit({
+      kind: 'websocket',
       tooltype: 'get_websocket_messages',
+      result,
+      rawFrames,
     });
   },
 });
@@ -239,7 +263,8 @@ export const getNetworkRequest = definePageTool({
       request.page,
       request.params,
     );
-    response.setStructuredContent({
+    response.emit({
+      kind: 'network',
       ...result,
       tooltype: 'get_network_request',
     });
@@ -285,9 +310,10 @@ export const listWebSocketConnections = definePageTool({
       request.page,
       request.params,
     );
-    response.setStructuredContent({
-      ...result,
+    response.emit({
+      kind: 'websocket',
       tooltype: 'list_websocket_connections',
+      result,
     });
   },
 });
@@ -362,7 +388,8 @@ export const listNetworkRequests = definePageTool({
       request.params,
       pageIdx >= 0 ? pageIdx : 0,
     );
-    response.setStructuredContent({
+    response.emit({
+      kind: 'network',
       ...result,
       tooltype: 'list_network_requests',
     });
@@ -511,13 +538,8 @@ export const mockNetwork = definePageTool({
       }
 
       const summary = formatNetworkOverrides(overrides);
-      if (configured) {
-        response.appendResponseLine(
-          'Network mock configured. Reload or navigate the page to apply it.',
-        );
-      }
-      response.appendResponseLine(summary);
-      response.setStructuredContent({
+      response.emit({
+        kind: 'network',
         success: true,
         message: configured
           ? 'Network mock configured.'
@@ -562,8 +584,8 @@ export const removeNetworkMock = definePageTool({
         resourceType: resourceType as ResourceType | undefined,
       });
       const message = `Removed ${count} network ${count === 1 ? 'mock' : 'mocks'}.`;
-      response.appendResponseLine(message);
-      response.setStructuredContent({
+      response.emit({
+        kind: 'network',
         success: true,
         message,
         tooltype: 'remove_network_mock',
@@ -580,10 +602,6 @@ export const removeNetworkMock = definePageTool({
 });
 
 // ─── Re-exports ────────────────────────────────────────────
-
-export * from '../modules/network/NetworkTypes.js';
-export {buildEvidenceCorrelations} from '../modules/network/signatureDetector.js';
-export {SIGNATURE_HEADER_PATTERN} from '../modules/network/constants.js';
 
 // ─── manifest.ts ─────────────────────────────────────────
 

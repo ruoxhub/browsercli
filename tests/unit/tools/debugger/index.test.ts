@@ -7,8 +7,8 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {selectExecutionContext} from '../../../../src/tools/debugger.js';
-import {createExecutionContextInfo} from '../../../../src/tools/debugger.js';
+import {selectExecutionContext} from '../../../../src/modules/debugger/ExecutionContext.js';
+import {createExecutionContextInfo} from '../../../../src/modules/debugger/ExecutionContext.js';
 import {
   breakOnXhr,
   debuggerStep,
@@ -28,6 +28,7 @@ import {
 } from '../../../../src/tools/debugger.js';
 import type {ToolDefinition} from '../../../../src/tools/ToolDefinition.js';
 import {ToolError} from '../../../../src/utils/errors.js';
+import {materializeResponseIntent} from '../../../../src/worker/ToolResponse.js';
 
 // ─── 测试辅助函数 ──────────────────────────────────────────
 
@@ -225,6 +226,11 @@ async function callTool(
     appendResponseLine: (value: string) => {
       lines.push(value);
     },
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      const content = materializeResponseIntent(intent);
+      _structuredContent = content;
+      lines.push(JSON.stringify(content));
+    },
     setStructuredContent: (content: unknown) => {
       _structuredContent = content;
       lines.push(JSON.stringify(content));
@@ -266,6 +272,9 @@ async function callToolContent<T = Record<string, unknown>>(
   const response = {
     // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
     appendResponseLine: () => {},
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      content = materializeResponseIntent(intent);
+    },
     setStructuredContent: (value: unknown) => {
       content = value;
     },
@@ -564,6 +573,7 @@ describe('src/tools/debugger/index.ts', () => {
     const {context} = createRuntime();
     const response = {
       appendResponseLine: () => {},
+      emit: () => {},
       setStructuredContent: () => {},
       // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
       setIncludePages: () => {},
@@ -607,6 +617,7 @@ describe('src/tools/debugger/index.ts', () => {
 
     const response = {
       appendResponseLine: () => {},
+      emit: () => {},
       setStructuredContent: () => {},
       // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
       setIncludePages: () => {},

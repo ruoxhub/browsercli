@@ -670,9 +670,6 @@ export const takeSnapshot = definePageTool({
       if (filePath) {
         const data = new TextEncoder().encode(snapshot.formattedText);
         const {filename} = await ctx.saveFile(data, filePath);
-        response.appendResponseLine(
-          `页面快照捕获成功（快照 ID: ${snapshot.snapshotId}，共 ${snapshot.nodeCount} 个节点），已保存到: ${filename}`,
-        );
         response.setStructuredContent({
           success: true,
           snapshotId: snapshot.snapshotId,
@@ -681,11 +678,6 @@ export const takeSnapshot = definePageTool({
         });
         return;
       }
-
-      response.appendResponseLine(
-        `页面快照捕获成功（快照 ID: ${snapshot.snapshotId}，共 ${snapshot.nodeCount} 个节点）：`,
-      );
-      response.appendResponseLine(snapshot.formattedText);
 
       response.setStructuredContent({
         success: true,

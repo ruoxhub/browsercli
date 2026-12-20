@@ -625,22 +625,29 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
       success: true,
       message: '同步完成，1 个 Hook，共 1 条记录',
       tooltype: 'list_created_hooks',
-      syncedHookIds: ['hook_from_params'],
-      totalRecords: 1,
-      hooks: [
-        {
-          hookId: 'hook_from_params',
-          total: 1,
-          type: 'fetch',
-        },
-      ],
+      data: {
+        syncedHookIds: ['hook_from_params'],
+        totalHooks: 1,
+        totalRecords: 1,
+        hooks: [
+          {
+            hookId: 'hook_from_params',
+            total: 1,
+            type: 'fetch',
+          },
+        ],
+      },
     });
 
     assert.deepEqual(removeResult.structuredContent, {
       success: true,
       message: '浏览器端 Hook 数据已清理：hook_from_params',
       tooltype: 'remove_hook',
-      hookId: 'hook_from_params',
+      data: {
+        hookId: 'hook_from_params',
+        restored: false,
+        browserCleaned: true,
+      },
     });
 
     const readerHookIds = evaluateCalls

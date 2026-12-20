@@ -8,33 +8,31 @@ import path from 'node:path';
 
 import type {PageSelector} from '../modules/browser/PageIdentity.js';
 import type {DebuggerManager} from '../modules/debugger/DebuggerManager.js';
-import {evaluateInPageRuntime} from '../modules/debugger/evaluateInPageRuntime.js';
 import {
-  selectExecutionContext,
-  type MonitorRecord,
-  type MonitorWindow,
-  type SelectExecutionContextParams,
-} from '../modules/debugger/ExecutionContext.js';
+  DEFAULT_MONITOR_EVENTS,
+  installEventMonitor,
+  stopEventMonitor,
+} from '../modules/debugger/EventMonitor.js';
 import {
   formatLogpoints,
   LOGPOINT_FORMAT,
   LogpointError,
   parseLogpoint,
 } from '../modules/debugger/LogpointManager.js';
+import {buildPausedInfoData} from '../modules/debugger/PausedStateBuilder.js';
 import {
-  buildPausedInfoData,
-  FRAME_LOCAL_LIMIT,
-  SCOPE_VAR_LIMIT,
-  type FrameLocalVar,
-  type PausedInfoData,
-} from '../modules/debugger/PausedStateBuilder.js';
+  inspectRuntimeObject,
+  readBrowserStorage,
+} from '../modules/debugger/RuntimeInspector.js';
 import {
-  executeMultiScriptSearch,
-  filterAndDedupeSourceMatches,
-  findOccurrenceInScript,
-  InvalidSearchRegexError,
-  trimMatchesToSizeBudget,
-} from '../modules/debugger/SourceSearchService.js';
+  searchAcrossScripts,
+  searchSingleScript,
+} from '../modules/debugger/SourceSearchOrchestrator.js';
+import {
+  installFunctionTrace,
+  sendXhrBreakpointCommand,
+  setBreakpointByText,
+} from '../modules/debugger/TraceAndBreakpointService.js';
 import type {BreakpointInfo} from '../modules/debugger/types.js';
 import {type Frame, zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes, ToolError} from '../utils/errors.js';
@@ -46,18 +44,6 @@ import {toElementError} from './shared/elementLocator.js';
 import {getErrorMessage} from './shared/pageResponse.js';
 import {resolveScript} from './shared/scriptResolver.js';
 import {type ContextPage, definePageTool, type Response} from './ToolDefinition.js';
-
-export {
-  buildPausedInfoData,
-  FRAME_LOCAL_LIMIT,
-  SCOPE_VAR_LIMIT,
-  selectExecutionContext,
-  type FrameLocalVar,
-  type MonitorRecord,
-  type MonitorWindow,
-  type PausedInfoData,
-  type SelectExecutionContextParams,
-};
 
 // ─── evaluateAndRespond.ts ───────────────────────────────
 
@@ -153,7 +139,7 @@ export async function getDebuggerFromContext(
 }
 
 export async function runTool<P = unknown>(
-  response: {setStructuredContent(content: unknown): void},
+  _response: Pick<Response, 'emit'>,
   request: {params: P},
   tooltype: string,
   run: () => Promise<void>,
@@ -175,21 +161,6 @@ export async function runTool<P = unknown>(
     });
   }
 }
-
-export function filterMatchesByUrl<T>(
-  matches: T[],
-  urlFilter: string | undefined,
-  getUrl: (m: T) => string | undefined | null,
-): T[] {
-  if (!urlFilter) return matches;
-  const lower = urlFilter.toLowerCase();
-  return matches.filter(m => {
-    const u = getUrl(m);
-    return typeof u === 'string' && u.toLowerCase().includes(lower);
-  });
-}
-
-export const MINIFIED_LINE_THRESHOLD = 100_000;
 
 // ─── getStorage.ts ───────────────────────────────────────
 
@@ -213,125 +184,22 @@ export const getStorage = definePageTool({
       .describe('要获取的存储类型（默认: all）。'),
     filter: zod.string().optional().describe('按键名过滤（不区分大小写）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response, _context) => {
     const {type, filter} = request.params;
-    const result: Record<string, unknown> = {};
-    let cookieHeader: string | undefined;
-    let cookieDetails: Array<Record<string, unknown>> | undefined;
-
-    const storageCode = `
-(function() {
-  const type = ${JSON.stringify(type)};
-  const filter = ${JSON.stringify(filter)};
-  const result = {};
-
-  function matchFilter(key) {
-    if (!filter) return true;
-    return key.toLowerCase().includes(filter.toLowerCase());
-  }
-
-  function readNamedStorage(storage) {
-    const out = {};
-    for (let i = 0; i < storage.length; i++) {
-      const key = storage.key(i);
-      if (!key || !matchFilter(key)) continue;
-      try {
-        const value = storage.getItem(key);
-        try {
-          out[key] = JSON.parse(value);
-        } catch {
-          out[key] = value;
-        }
-      } catch {
-        out[key] = '[Error reading]';
-      }
-    }
-    return out;
-  }
-
-  if (type === 'all' || type === 'localStorage') {
-    result.localStorage = readNamedStorage(localStorage);
-  }
-
-  if (type === 'all' || type === 'sessionStorage') {
-    result.sessionStorage = readNamedStorage(sessionStorage);
-  }
-
-  return result;
-})();
-`;
-
     try {
-      if (type === 'all' || type === 'cookies') {
-        const page = request.page.rawPage;
+      const data = await readBrowserStorage({
+        page: request.page.rawPage,
+        getFrame: () => getFrameOrRespond(request.page, response, 'get_storage'),
+        type: type || 'all',
+        filter,
+      });
 
-        let cookies: any[] = [];
-        try {
-          cookies = (await page.context().cookies(page.url())).filter(
-            cookie =>
-              !filter ||
-              cookie.name.toLowerCase().includes(filter.toLowerCase()),
-          );
-        } catch {
-          // 某些运行环境未暴露 Storage.getCookies，允许捕获失败并降级
-        }
-
-        // 降级回退：当 CDP cookies 为空时，尝试从页面 document.cookie 补充非 HttpOnly 的 cookie
-        if (cookies.length === 0) {
-          try {
-            const rawCookie = await page.evaluate(() => document.cookie);
-            if (rawCookie) {
-              cookies = rawCookie
-                .split(';')
-                .map(pair => {
-                  const [name, ...rest] = pair.trim().split('=');
-                  return {
-                    name,
-                    value: rest.join('='),
-                    domain: '',
-                    path: '/',
-                  };
-                })
-                .filter(
-                  c =>
-                    Boolean(c.name) &&
-                    (!filter ||
-                      c.name.toLowerCase().includes(filter.toLowerCase())),
-                );
-            }
-          } catch {
-            // 忽略 evaluate 错误
-          }
-        }
-
-        result.cookies = Object.fromEntries(
-          cookies.map(cookie => [cookie.name, cookie.value]),
-        );
-        cookieHeader = cookies
-          .map(cookie => `${cookie.name}=${cookie.value}`)
-          .join('; ');
-        cookieDetails = cookies as unknown as Array<Record<string, unknown>>;
-      }
-
-      if (
-        type === 'all' ||
-        type === 'localStorage' ||
-        type === 'sessionStorage'
-      ) {
-        const frame = getFrameOrRespond(request.page, response, 'get_storage');
-        Object.assign(result, await frame.evaluate(storageCode));
-      }
-
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: `存储数据${filter ? ` (过滤: "${filter}")` : ''}`,
         tooltype: 'get_storage',
-        data: {
-          type: type || 'all',
-          filter: filter || null,
-          storage: result,
-          ...(cookieHeader === undefined ? {} : {cookieHeader, cookieDetails}),
-        },
+        data,
       });
     } catch (error) {
       if (error instanceof ToolError) throw error;
@@ -388,112 +256,25 @@ export const inspectObject = definePageTool({
       .default(true)
       .describe('是否展示原型链（默认: true）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response, _context) => {
     const {expression, depth, showMethods, showPrototype} = request.params;
-
     try {
       const frame = getFrameOrRespond(request.page, response, 'evaluate_script');
-      const result = await evaluateInPageRuntime<Record<string, unknown>>(
-        frame,
-        `
-(function() {
-  const maxDepth = ${depth};
-  const showMethods = ${showMethods};
-  const showPrototype = ${showPrototype};
+      const result = await inspectRuntimeObject(frame, {
+        expression,
+        depth,
+        showMethods,
+        showPrototype,
+      });
 
-  let target;
-  try {
-    target = (0, eval)(${JSON.stringify(expression)});
-  } catch(e) {
-    return { error: 'Cannot evaluate: ' + e.message };
-  }
-
-  if (target === null) return { type: 'null', value: null };
-  if (target === undefined) return { type: 'undefined', value: undefined };
-
-  const seen = new WeakSet();
-
-  function inspect(obj, currentDepth) {
-    if (currentDepth > maxDepth) return '[Max depth reached]';
-    if (obj === null) return null;
-    if (obj === undefined) return undefined;
-
-    const type = typeof obj;
-    if (type !== 'object' && type !== 'function') return obj;
-
-    if (seen.has(obj)) return '[Circular]';
-    seen.add(obj);
-
-    if (Array.isArray(obj)) {
-      if (obj.length > 100) return '[Array(' + obj.length + ')]';
-      return obj.slice(0, 20).map(item => inspect(item, currentDepth + 1));
-    }
-
-    const result = {};
-    const props = Object.getOwnPropertyNames(obj);
-
-    for (const prop of props.slice(0, 50)) {
-      try {
-        const value = obj[prop];
-        const valueType = typeof value;
-
-        if (valueType === 'function') {
-          if (showMethods) {
-            result[prop] = '[Function: ' + (value.name || 'anonymous') + ']';
-          }
-        } else if (valueType === 'object' && value !== null) {
-          result[prop] = inspect(value, currentDepth + 1);
-        } else {
-          result[prop] = value;
-        }
-      } catch(e) {
-        result[prop] = '[Error: ' + e.message + ']';
-      }
-    }
-
-    if (props.length > 50) {
-      result['...'] = (props.length - 50) + ' more properties';
-    }
-
-    return result;
-  }
-
-  const result = {
-    type: typeof target,
-    constructor: target.constructor?.name,
-    value: inspect(target, 0),
-  };
-
-  if (showPrototype && (typeof target === 'object' || typeof target === 'function') && target !== null) {
-    const protoChain = [];
-    let proto = Object.getPrototypeOf(target);
-    while (proto && protoChain.length < 5) {
-      protoChain.push(proto.constructor?.name || 'Object');
-      proto = Object.getPrototypeOf(proto);
-    }
-    result.prototypeChain = protoChain;
-  }
-
-  return result;
-})()
-`,
-      );
-
-      if (result && typeof result === 'object' && 'error' in result) {
-        throw createToolError(
-          ErrorCodes.RUNTIME,
-          (result as {error: string}).error,
-          {toolName: 'inspect_object', expression},
-        );
-      }
-
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: `对象检查：${expression}`,
         tooltype: 'inspect_object',
         data: {
           expression,
-          result: result,
+          result,
         },
       });
     } catch (error) {
@@ -508,21 +289,6 @@ export const inspectObject = definePageTool({
 });
 
 // ─── monitorEvents.ts ────────────────────────────────────
-
-const DEFAULT_EVENTS = [
-  'click',
-  'dblclick',
-  'mousedown',
-  'mouseup',
-  'keydown',
-  'keyup',
-  'keypress',
-  'submit',
-  'change',
-  'input',
-  'focus',
-  'blur',
-];
 
 /**
  * 监控指定元素或 window 上的 DOM 事件，事件将输出到控制台。
@@ -554,10 +320,10 @@ export const monitorEvents = definePageTool({
       .optional()
       .describe('自定义监控 ID，用于后续停止监控。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response, _context) => {
     const {selector = 'window', events, monitorId} = request.params;
     const id = monitorId || selector.replace(/[^a-zA-Z0-9]/g, '_') || 'window';
-    const eventList = events || DEFAULT_EVENTS;
+    const eventList = events || DEFAULT_MONITOR_EVENTS;
 
     await evaluateAndRespond<{
       error?: string;
@@ -568,81 +334,19 @@ export const monitorEvents = definePageTool({
       response,
       tooltype: 'monitor_events',
       evaluate: async frame => {
-        const installScript = `
-          (target, monitorId, events) => {
-            const browserWindow = window;
-            browserWindow.__mcp_monitors__ = browserWindow.__mcp_monitors__ || {};
-            if (browserWindow.__mcp_monitors__[monitorId]) {
-              return { error: 'Monitor already exists: ' + monitorId };
-            }
-            const listeners = {};
-            events.forEach(eventType => {
-              const handler = event => {
-                const info = {
-                  monitor: monitorId,
-                  event: eventType,
-                  timestamp: new Date().toISOString(),
-                  target: (event.target && event.target.tagName) || 'unknown',
-                };
-                if (event.target && event.target.id) info.targetId = event.target.id;
-                if (event.target && event.target.className) info.targetClass = event.target.className;
-                if (event.key) info.key = event.key;
-                if (event.code) info.code = event.code;
-                if (event.clientX !== undefined) {
-                  info.position = { x: event.clientX, y: event.clientY };
-                }
-                console.log('[MCP Event]', info);
-              };
-              target.addEventListener(eventType, handler, true);
-              listeners[eventType] = handler;
-            });
-            browserWindow.__mcp_monitors__[monitorId] = {target, listeners};
-            return {success: true, monitorId, eventCount: events.length};
-          }
-        `;
-
-        if (selector === 'window') {
-          return await frame.evaluate(
-            ({fn, monitorId, events}) => {
-              const installer = eval(fn);
-              return installer(window, monitorId, events);
-            },
-            {fn: installScript, monitorId: id, events: eventList},
-          );
-        }
-
-        if (selector === 'document') {
-          return await frame.evaluate(
-            ({fn, monitorId, events}) => {
-              const installer = eval(fn);
-              return installer(document, monitorId, events);
-            },
-            {fn: installScript, monitorId: id, events: eventList},
-          );
-        }
-
-        const loc = frame.locator(selector);
         try {
-          const count = await loc.count();
-          if (count === 0) {
-            return {
-              error: `Element not found: ${selector}`,
-            };
-          }
-
-          return await loc.evaluate(
-            (target, {fn, monitorId, events}) => {
-              const installer = eval(fn);
-              return installer(target, monitorId, events);
-            },
-            {fn: installScript, monitorId: id, events: eventList},
-          );
+          return await installEventMonitor(frame, {
+            selector,
+            monitorId: id,
+            events: eventList,
+          });
         } catch (error) {
           throw toElementError(error, {toolName: 'monitor_events', selector});
         }
       },
       onSuccess: result => {
-        response.setStructuredContent({
+        response.emit({
+          kind: 'debugger',
           success: true,
           message: `事件监控已启动：${selector}`,
           tooltype: 'monitor_events',
@@ -692,8 +396,8 @@ export const setLogpoints = definePageTool({
       const parsed = request.params.logpoints.map(parseLogpoint);
       const logpoints = await request.page.setLogpoints(parsed);
       const formatted = formatLogpoints(logpoints);
-      response.appendResponseLine(formatted);
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: `Configured ${logpoints.length} logpoint(s).`,
         tooltype: 'set_logpoints',
@@ -738,27 +442,10 @@ export const stopMonitor = definePageTool({
       context: request.page,
       response,
       tooltype: 'stop_monitor',
-      evaluate: frame =>
-        frame.evaluate((id: string) => {
-          const browserWindow = window as unknown as MonitorWindow;
-
-          if (
-            !browserWindow.__mcp_monitors__ ||
-            !browserWindow.__mcp_monitors__[id]
-          ) {
-            return {error: `Monitor not found: ${id}`};
-          }
-
-          const {target, listeners} = browserWindow.__mcp_monitors__[id];
-          Object.entries(listeners).forEach(([eventType, handler]) => {
-            target.removeEventListener(eventType, handler, true);
-          });
-
-          delete browserWindow.__mcp_monitors__[id];
-          return {};
-        }, monitorId),
+      evaluate: frame => stopEventMonitor(frame, monitorId),
       onSuccess: () => {
-        response.setStructuredContent({
+        response.emit({
+          kind: 'debugger',
           success: true,
           message: `监控 "${monitorId}" 已停止`,
           tooltype: 'stop_monitor',
@@ -851,19 +538,14 @@ function defineXhrBreakpointTool(config: {
         config.name,
         async () => {
           const debuggerContext = await getDebuggerFromContext(request.page);
-          const client = debuggerContext.getClient();
-          if (!client) {
-            throw createToolError(
-              ErrorCodes.CONNECTION,
-              'Debugger 客户端不可用。',
-              {toolName: config.name},
-            );
-          }
-          await client.send(
-            config.cdpMethod as 'DOMDebugger.setXHRBreakpoint',
-            {url},
+          await sendXhrBreakpointCommand(
+            debuggerContext,
+            config.name,
+            config.cdpMethod,
+            url,
           );
-          response.setStructuredContent({
+          response.emit({
+            kind: 'debugger',
             success: true,
             message: config.buildSuccessMessage(url || '*'),
             tooltype: config.name,
@@ -972,7 +654,8 @@ export const setBreakpoint = definePageTool({
         });
       }
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: '断点已设置',
         tooltype: 'set_breakpoint',
@@ -1034,7 +717,8 @@ export const removeBreakpoint = definePageTool({
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
       await debuggerContext.removeBreakpoint(breakpointId);
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: '断点已移除',
         tooltype: 'remove_breakpoint',
@@ -1072,7 +756,8 @@ export const listBreakpoints = definePageTool({
       const breakpoints = debuggerContext.getBreakpoints();
 
       if (breakpoints.length === 0) {
-        response.setStructuredContent({
+        response.emit({
+        kind: 'debugger',
           success: true,
           message: '当前无活跃断点。',
           tooltype: 'list_breakpoints',
@@ -1111,7 +796,8 @@ export const listBreakpoints = definePageTool({
         };
       });
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: `找到 ${breakpoints.length} 个活跃断点`,
         tooltype: 'list_breakpoints',
@@ -1153,7 +839,8 @@ export const resume = definePageTool({
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
       await debuggerContext.resume();
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: '执行已恢复',
         tooltype: 'resume',
@@ -1204,7 +891,8 @@ export const pause = definePageTool({
       } catch {
         const current = debuggerContext.getPausedState();
         if (!current) {
-          response.setStructuredContent({
+          response.emit({
+        kind: 'debugger',
             success: true,
             message:
               '暂停请求已下发，但页面 5 秒内未执行 JavaScript（可能处于空闲状态）。' +
@@ -1216,7 +904,8 @@ export const pause = definePageTool({
         }
         reason = current.reason;
       }
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: '执行已暂停',
         tooltype: 'pause',
@@ -1279,7 +968,8 @@ export const listScripts = definePageTool({
         scriptsWithUrls.length > 0 ? scriptsWithUrls : scripts;
 
       if (displayScripts.length === 0) {
-        response.setStructuredContent({
+        response.emit({
+        kind: 'debugger',
           success: true,
           message: '未找到脚本。',
           tooltype: 'list_scripts',
@@ -1294,7 +984,8 @@ export const listScripts = definePageTool({
         sourceMapURL: script.sourceMapURL || null,
       }));
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: `找到 ${displayScripts.length} 个脚本`,
         tooltype: 'list_scripts',
@@ -1429,9 +1120,11 @@ export const getScriptSource = definePageTool({
 
       const selectedPage = request.page.rawPage;
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: `脚本 ${resolved.scriptId} 源码已缓存至 ${sourcePath}`,
+        tooltype: 'get_script_source',
         data: {
           scriptId: resolved.scriptId,
           url: resolved.url || null,
@@ -1576,100 +1269,21 @@ export const searchInSources = definePageTool({
     if (targetScriptId) {
       try {
         const debuggerContext = await getDebuggerFromContext(request.page);
-        const scriptSource =
-          await debuggerContext.getScriptSource(targetScriptId);
-
-        if (!scriptSource) {
-          throw createToolError(
-            ErrorCodes.NOT_FOUND,
-            `未找到脚本 ${targetScriptId} 的源码。`,
-            {toolName: 'search_in_sources', scriptId: targetScriptId},
-          );
-        }
-
-        let matchResult;
-        try {
-          matchResult = findOccurrenceInScript(scriptSource, {
-            query,
-            occurrence,
-            contextChars,
-            caseSensitive,
-            isRegex,
-          });
-        } catch (searchError) {
-          if (searchError instanceof InvalidSearchRegexError) {
-            throw createToolError(ErrorCodes.VALIDATION, searchError.message, {
-              toolName: 'search_in_sources',
-              scriptId: targetScriptId,
-              query,
-            });
-          }
-          throw searchError;
-        }
-
-        if (!matchResult) {
-          throw createToolError(
-            ErrorCodes.NOT_FOUND,
-            `"${query}" 未在脚本 ${targetScriptId} 中找到${occurrence > 1 ? ` (第 ${occurrence} 个匹配)` : ''}。`,
-            {
-              toolName: 'search_in_sources',
-              scriptId: targetScriptId,
-              query,
-              occurrence,
-            },
-          );
-        }
-
-        const script = debuggerContext.getScriptById(targetScriptId);
-        const url = script?.url || '(内联)';
-        let sourcePath: string | null = null;
-        try {
-          const savePath = filePath
-            ? path.join(path.resolve(filePath), `${targetScriptId}.js`)
-            : undefined;
-          sourcePath = await debuggerContext.getScriptSourcePath(
-            targetScriptId,
-            savePath,
-          );
-        } catch {
-          sourcePath = null;
-        }
-
-        const {
-          lineNumber,
-          columnNumber,
-          charOffset,
-          context: contextData,
-        } = matchResult;
-
-        response.setStructuredContent({
+        const output = await searchSingleScript(debuggerContext, {
+          scriptId: targetScriptId,
+          query,
+          occurrence,
+          contextChars,
+          caseSensitive,
+          isRegex,
+          filePath,
+        });
+        response.emit({
+          kind: 'debugger',
           success: true,
-          message: `在脚本 ${targetScriptId} 中找到 "${query}"`,
+          message: output.message,
           tooltype: 'search_in_sources',
-          data: {
-            scriptId: targetScriptId,
-            url,
-            query,
-            occurrence,
-            lineNumber,
-            columnNumber,
-            charOffset,
-            sourcePath,
-            context: contextData,
-            matches: [
-              {
-                scriptId: targetScriptId,
-                lineNumber,
-                columnNumber,
-                charOffset,
-                sourcePath,
-                context: contextData,
-              },
-            ],
-            totalMatches: 1,
-            displayedMatches: 1,
-            setBreakpointCommand: `set_breakpoint(scriptId: "${targetScriptId}", lineNumber: ${lineNumber}, columnNumber: ${columnNumber})`,
-          },
+          data: output.data,
         });
         return;
       } catch (error) {
@@ -1682,181 +1296,24 @@ export const searchInSources = definePageTool({
       }
     }
 
-    const searchWithCdp = async () => {
-      const debuggerContext = await getDebuggerFromContext(request.page);
-      const result = await debuggerContext.searchInScripts(query, {
-        caseSensitive,
-        isRegex,
-      });
-      return result.matches;
-    };
-
-    const searchWithCache = async () => {
-      const {CodeCache} = await import('../modules/collector/CodeCache.js');
-      const cache = new CodeCache();
-      return cache.searchInCache(query, {caseSensitive, isRegex, urlFilter});
-    };
-
-    try {
-      const {matches: rawMatches, searchSource} =
-        await executeMultiScriptSearch(source, {
-          live: searchWithCdp,
-          cache: searchWithCache,
-        });
-
-      if (rawMatches.length === 0) {
-        response.setStructuredContent({
-          success: true,
-          message: `未找到匹配 "${query}"。`,
-          tooltype: 'search_in_sources',
-          data: {
-            query,
-            matches: [],
-            totalMatches: 0,
-            filtered: false,
-            searchSource,
-          },
-        });
-        return;
-      }
-
-      const {
-        matches: filteredMatches,
-        skippedMinified,
-        hadHttpMatches,
-      } = filterAndDedupeSourceMatches(rawMatches, {
-        urlFilter,
-        excludeMinified,
-      });
-
-      if (!hadHttpMatches) {
-        response.setStructuredContent({
-          success: true,
-          message: `未找到匹配 "${query}"。`,
-          tooltype: 'search_in_sources',
-          data: {
-            query,
-            matches: [],
-            totalMatches: 0,
-            filtered: false,
-            searchSource,
-          },
-        });
-        return;
-      }
-
-      if (filteredMatches.length === 0) {
-        response.setStructuredContent({
-          success: true,
-          message: `未找到匹配 "${query}"。`,
-          tooltype: 'search_in_sources',
-          data: {
-            query,
-            matches: [],
-            totalMatches: 0,
-            skippedMinified,
-            hint:
-              skippedMinified > 0
-                ? '设置 excludeMinified=false 以包含压缩文件中的匹配'
-                : null,
-          },
-        });
-        return;
-      }
-
-      const displayMatches = filteredMatches.slice(0, maxResults);
-      const totalMatches = filteredMatches.length;
-
-      // 按 scriptId 去重批量获取 sourcePath，避免重复 IO。
-      // cache 模式或调试器未启用时 debuggerContext 不可用，sourcePath 留 null。
-      let debuggerContextForPaths: Awaited<
-        ReturnType<typeof getDebuggerFromContext>
-      > | null = null;
-      try {
-        debuggerContextForPaths = await getDebuggerFromContext(request.page);
-      } catch {
-        debuggerContextForPaths = null;
-      }
-
-      const uniqueScriptIds = [...new Set(displayMatches.map(m => m.scriptId))];
-      const sourcePathMap = new Map<string, string | null>();
-      if (debuggerContextForPaths) {
-        // filePath 作为目录：把每个脚本源码写入 <filePath>/<scriptId>.js。
-        const savePathFor = (id: string) =>
-          filePath ? path.join(path.resolve(filePath), `${id}.js`) : undefined;
-        await Promise.all(
-          uniqueScriptIds.map(async id => {
-            try {
-              sourcePathMap.set(
-                id,
-                await debuggerContextForPaths!.getScriptSourcePath(
-                  id,
-                  savePathFor(id),
-                ),
-              );
-            } catch {
-              sourcePathMap.set(id, null);
-            }
-          }),
-        );
-      }
-
-      const matchData = displayMatches.map(match => ({
-        scriptId: match.scriptId,
-        lineNumber: match.lineNumber + 1,
-        sourcePath: sourcePathMap.get(match.scriptId) ?? null,
-      }));
-
-      // 防御性体积预判：即使 URL 已截断，匹配数量多时仍可能超过 512KB offload 阈值。
-      const DEFAULT_HINT =
-        '直接读取 sourcePath 查看完整源码，或用 get_script_source(scriptId, startLine, endLine) 查看指定区间。';
-      const buildPayload = (matches: typeof matchData) => ({
-        success: true as const,
-        message: `找到 ${totalMatches} 个匹配 "${query}"${totalMatches > maxResults ? ` (显示前 ${maxResults})` : ''}`,
-        tooltype: 'search_in_sources',
-        data: {
-          query,
-          matches,
-          totalMatches,
-          displayedMatches: matches.length,
-          skippedMinified,
-          maxResults,
-          hint: DEFAULT_HINT,
-        },
-      });
-
-      const {matches: safeMatches, truncatedBySize} = trimMatchesToSizeBudget(
-        matchData,
-        buildPayload,
-      );
-
-      const hint = truncatedBySize
-        ? `${DEFAULT_HINT} 响应体积过大，已自动收窄显示数量（${safeMatches.length}/${matchData.length}）。使用 maxResults 或 urlFilter 收窄查询。`
-        : DEFAULT_HINT;
-
-      response.setStructuredContent({
-        success: true,
-        message: `找到 ${totalMatches} 个匹配 "${query}"${totalMatches > maxResults ? ` (显示前 ${maxResults})` : ''}`,
-        tooltype: 'search_in_sources',
-        data: {
-          query,
-          matches: safeMatches,
-          totalMatches,
-          displayedMatches: safeMatches.length,
-          skippedMinified,
-          maxResults,
-          truncatedBySize,
-          hint,
-        },
-      });
-    } catch (error) {
-      if (error instanceof ToolError) throw error;
-      throw createToolError(
-        ErrorCodes.RUNTIME,
-        `搜索失败: ${error instanceof Error ? error.message : String(error)}`,
-        {toolName: 'search_in_sources', query: request.params.query},
-      );
-    }
+    const output = await searchAcrossScripts({
+      query,
+      caseSensitive,
+      isRegex,
+      maxResults,
+      excludeMinified,
+      urlFilter,
+      source,
+      filePath,
+      getDebugger: () => getDebuggerFromContext(request.page),
+    });
+    response.emit({
+      kind: 'debugger',
+      success: true,
+      message: output.message,
+      tooltype: 'search_in_sources',
+      data: output.data,
+    });
   },
 });
 
@@ -1928,9 +1385,8 @@ export const traceFunction = definePageTool({
       .optional()
       .describe('自定义追踪 ID，用于后续识别日志。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response, _context) => {
     const {target, urlFilter, logArgs, logStack, hookId} = request.params;
-
     if (!target || typeof target !== 'string') {
       throw createToolError(
         ErrorCodes.VALIDATION,
@@ -1938,141 +1394,21 @@ export const traceFunction = definePageTool({
         {toolName: 'trace_function'},
       );
     }
-
-    const debugger_ = await getDebuggerFromContext(request.page);
-    if (!debugger_.isEnabled()) {
-      throw createToolError(
-        ErrorCodes.PREREQUISITE,
-        '调试器未启用，请先选择页面。',
-        {toolName: 'trace_function', target},
-      );
-    }
-
-    // 搜索函数名
-    const patterns = [
-      `function ${target}`,
-      `${target}=function`,
-      `${target} = function`,
-      `${target}=(`,
-      `${target} = (`,
-      `${target}(`,
-      `${target}:function`,
-      `${target}: function`,
-    ];
-
     try {
-      let foundMatch = null;
-
-      // 搜索每个模式
-      for (const pattern of patterns) {
-        const result = await debugger_.searchInScripts(pattern, {
-          caseSensitive: true,
-          isRegex: false,
-        });
-
-        let matches = result.matches;
-
-        // 应用 URL 过滤
-        matches = filterMatchesByUrl(matches, urlFilter, m => m.url);
-
-        // 跳过压缩文件
-        matches = matches.filter(
-          m => m.lineContent.length < MINIFIED_LINE_THRESHOLD,
-        );
-
-        if (matches.length > 0) {
-          foundMatch = {pattern, match: matches[0]};
-          break;
-        }
-      }
-
-      if (!foundMatch) {
-        throw createToolError(
-          ErrorCodes.NOT_FOUND,
-          `未找到函数 "${target}"。`,
-          {
-            toolName: 'trace_function',
-            target,
-            searchedPatterns: patterns.slice(0, 4),
-            hint: '使用 search_in_sources 查找确切的函数签名，然后使用 set_breakpoint。',
-          },
-        );
-      }
-
-      const {match} = foundMatch;
-      const script = debugger_.getScriptById(match.scriptId);
-      const url = script?.url || match.url;
-
-      if (!url) {
-        throw createToolError(
-          ErrorCodes.NOT_FOUND,
-          '无法追踪：脚本没有 URL（内联脚本）。',
-          {toolName: 'trace_function', target},
-        );
-      }
-
-      // 获取精确的列位置
-      const source = await debugger_.getScriptSource(match.scriptId);
-      const lines = source.split('\n');
-      let columnNumber = 0;
-
-      if (match.lineNumber < lines.length) {
-        const lineContent = lines[match.lineNumber];
-        const funcStart = lineContent.indexOf(foundMatch.pattern);
-        if (funcStart >= 0) {
-          const afterPattern = lineContent.substring(
-            funcStart + foundMatch.pattern.length,
-          );
-          const braceMatch = afterPattern.match(/[({]/);
-          if (braceMatch && braceMatch.index !== undefined) {
-            columnNumber =
-              funcStart + foundMatch.pattern.length + braceMatch.index + 1;
-          } else {
-            columnNumber = funcStart;
-          }
-        }
-      }
-
-      // 构建 logging 表达式
-      const logParts = [`'[Trace ${hookId || target}] ${target} called'`];
-      if (logArgs) {
-        logParts.push(`'args:'`);
-        logParts.push(`JSON.stringify(Array.from(arguments)).slice(0,500)`);
-      }
-      if (logStack) {
-        logParts.push(`'stack:'`);
-        logParts.push(
-          `new Error().stack?.split('\\n').slice(2, 6).map(s => s.trim())`,
-        );
-      }
-      const logExpr = `console.log(${logParts.join(', ')})`;
-
-      // 如果不暂停，包装为返回 false 的表达式
-      const condition = logStack ? logExpr : `(${logExpr}, false)`;
-
-      // 设置断点
-      const breakpointInfo = await debugger_.setBreakpointByUrl({
-        url,
-        lineNumber: match.lineNumber,
-        columnNumber,
-        condition,
+      const debugger_ = await getDebuggerFromContext(request.page);
+      const data = await installFunctionTrace(debugger_, {
+        target,
+        urlFilter,
+        logArgs,
+        logStack,
+        hookId,
       });
-
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: '函数追踪已安装！',
         tooltype: 'trace_function',
-        data: {
-          traceId: hookId || target,
-          target,
-          breakpointId: breakpointInfo.breakpointId,
-          url,
-          lineNumber: match.lineNumber + 1,
-          columnNumber,
-          mode: logStack ? 'pause on call' : 'Log only (no pause)',
-          hint: '调用将被记录到控制台。使用 list_console_messages 查看。',
-          stopCommand: `remove_breakpoint(breakpointId: "${breakpointInfo.breakpointId}")`,
-        },
+        data,
       });
     } catch (error) {
       if (error instanceof ToolError) throw error;
@@ -2131,7 +1467,8 @@ export const getRequestInitiator = definePageTool({
           columnNumber: frame.columnNumber,
         })) || [];
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: `请求 ${httpRequest.url()} 的发起者信息获取完成`,
         tooltype: 'get_request_initiator',
@@ -2218,7 +1555,8 @@ export const getPausedInfo = definePageTool({
         );
       }
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: '执行已暂停',
         tooltype: 'get_paused_info',
@@ -2320,7 +1658,8 @@ export const evaluateOnCallframe = definePageTool({
           },
         );
       } else {
-        response.setStructuredContent({
+        response.emit({
+        kind: 'debugger',
           success: true,
           message: '执行成功',
           tooltype: 'evaluate_on_callframe',
@@ -2381,128 +1720,22 @@ export const setBreakpointOnText = definePageTool({
       .optional()
       .describe('条件表达式，断点仅在表达式求值为 true 时触发。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response, _context) => {
     const {text, urlFilter, occurrence = 1, condition} = request.params;
-
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
-
-      // 步骤 1: 在所有脚本中搜索文本
-      const searchResult = await debuggerContext.searchInScripts(text, {
-        caseSensitive: true,
-        isRegex: false,
-      });
-
-      if (searchResult.matches.length === 0) {
-        throw createToolError(
-          ErrorCodes.NOT_FOUND,
-          `"${text}" 未在任何已加载脚本中找到。`,
-          {toolName: 'set_breakpoint_on_text', text},
-        );
-      }
-
-      // 应用 URL 过滤
-      const matches = filterMatchesByUrl(
-        searchResult.matches,
+      const data = await setBreakpointByText(debuggerContext, {
+        text,
         urlFilter,
-        m => m.url,
-      );
-      if (matches.length === 0) {
-        throw createToolError(
-          ErrorCodes.NOT_FOUND,
-          `"${text}" 在未匹配 "${urlFilter}" 的脚本中找到。`,
-          {toolName: 'set_breakpoint_on_text', text, urlFilter},
-        );
-      }
-
-      // 获取指定的匹配项
-      if (occurrence > matches.length) {
-        throw createToolError(
-          ErrorCodes.VALIDATION,
-          `只有 ${matches.length} 个匹配项，但请求了第 ${occurrence} 个。`,
-          {
-            toolName: 'set_breakpoint_on_text',
-            text,
-            matchesCount: matches.length,
-            requestedOccurrence: occurrence,
-          },
-        );
-      }
-
-      const match = matches[occurrence - 1];
-      if (!match) {
-        throw createToolError(
-          ErrorCodes.NOT_FOUND,
-          `未找到第 ${occurrence} 个匹配项。`,
-          {
-            toolName: 'set_breakpoint_on_text',
-            text,
-            matchesCount: matches.length,
-            requestedOccurrence: occurrence,
-          },
-        );
-      }
-      const script = debuggerContext.getScriptById(match.scriptId);
-      const url = script?.url || match.url;
-
-      if (!url) {
-        throw createToolError(
-          ErrorCodes.NOT_FOUND,
-          '无法设置断点：脚本没有 URL（内联脚本）。',
-          {toolName: 'set_breakpoint_on_text', text},
-        );
-      }
-
-      // 步骤 2: 通过搜索脚本源码获取精确列位置
-      const source = await debuggerContext.getScriptSource(match.scriptId);
-      const lines = source.split('\n');
-      let columnNumber = 0;
-
-      // 对于压缩文件，查找精确列
-      if (match.lineNumber < lines.length) {
-        const lineContent = lines[match.lineNumber];
-        const colPos = lineContent.indexOf(text);
-        if (colPos >= 0) {
-          columnNumber = colPos;
-        }
-      }
-
-      // 步骤 3: 设置断点
-      const breakpointInfo = await debuggerContext.setBreakpointByUrl({
-        url,
-        lineNumber: match.lineNumber,
-        columnNumber,
+        occurrence,
         condition,
       });
-
-      // 获取上下文预览
-      let contextPreview = null;
-      if (match.lineNumber < lines.length) {
-        const lineContent = lines[match.lineNumber];
-        const contextStart = Math.max(0, columnNumber - 50);
-        const contextEnd = Math.min(
-          lineContent.length,
-          columnNumber + text.length + 50,
-        );
-        const preview = lineContent.substring(contextStart, contextEnd);
-        const prefix = contextStart > 0 ? '...' : '';
-        const suffix = contextEnd < lineContent.length ? '...' : '';
-        contextPreview = `${prefix}${preview}${suffix}`;
-      }
-
-      response.setStructuredContent({
+      response.emit({
+        kind: 'debugger',
         success: true,
         message: '断点设置成功！',
         tooltype: 'set_breakpoint_on_text',
-        data: {
-          breakpointId: breakpointInfo.breakpointId,
-          url,
-          lineNumber: match.lineNumber + 1,
-          columnNumber,
-          condition: condition || null,
-          contextPreview,
-          hint: '如果执行卡住，先运行 resume。如果总是在同一位置暂停，移除断点后改用 trace_function 或 create_hook(type="function", inject=true)。',
-        },
+        data,
       });
     } catch (error) {
       if (error instanceof ToolError) throw error;
@@ -2592,7 +1825,8 @@ export const debuggerStep = definePageTool({
           includePausedInfo !== false
             ? await buildPausedInfoData(debuggerContext, {includeScopes})
             : null;
-        response.setStructuredContent({
+        response.emit({
+        kind: 'debugger',
           success: true,
           message: `已执行单步 ${direction}。`,
           tooltype: 'debugger_step',
@@ -2664,7 +1898,8 @@ export const debuggerWaitForPaused = definePageTool({
         const pausedInfo = await buildPausedInfoData(debuggerContext, {
           includeScopes,
         });
-        response.setStructuredContent({
+        response.emit({
+        kind: 'debugger',
           success: true,
           message: 'JavaScript 执行已暂停。',
           tooltype: 'debugger_wait_for_paused',
@@ -2705,7 +1940,8 @@ export const debuggerDisable = definePageTool({
           await debuggerContext.resume().catch(() => undefined);
         }
         await debuggerContext.disable();
-        response.setStructuredContent({
+        response.emit({
+        kind: 'debugger',
           success: true,
           message: '调试会话已关闭。',
           tooltype: 'debugger_disable',
@@ -2716,21 +1952,6 @@ export const debuggerDisable = definePageTool({
     );
   },
 });
-
-// ─── Re-exports ────────────────────────────────────────────
-
-export type {
-  ExecutionContextInfo,
-  ExecutionContextWorld,
-  RawExecutionContextDescription,
-} from '../modules/debugger/ExecutionContext.js';
-export {
-  classifyExecutionContextWorld,
-  createExecutionContextInfo,
-  extractExtensionId,
-} from '../modules/debugger/ExecutionContext.js';
-export {evaluateInPageRuntime} from '../modules/debugger/evaluateInPageRuntime.js';
-export type {Frame} from '../third_party/index.js';
 
 // ─── manifest.ts ─────────────────────────────────────────
 

@@ -13,6 +13,12 @@
 import type {ConsoleMessage} from '../third_party/index.js';
 import type {PaginationOptions} from '../types/index.js';
 
+import {
+  buildToolEnvelope,
+  type ToolEnvelope,
+  type ToolEnvelopeInput,
+} from './envelopeFormatter.js';
+
 export interface FormattedConsoleItem {
   msgid: number;
   type: string;
@@ -84,4 +90,8 @@ export function formatConsoleMessages(
   }
 
   return {total, pageIdx, pageSize, items, lines};
+}
+
+export function formatConsoleEnvelope(input: ToolEnvelopeInput): ToolEnvelope {
+  return buildToolEnvelope(input);
 }

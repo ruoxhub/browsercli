@@ -275,7 +275,6 @@ export const emulate = definePageTool({
     try {
       await request.page.emulate(options);
 
-      response.appendResponseLine('Emulation configured successfully');
       response.setStructuredContent({
         success: true,
         message: 'Emulation configured successfully',

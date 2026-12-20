@@ -25,12 +25,8 @@ import {dirname} from 'node:path';
 import {
   analyzeWebSocketFramesV2,
   decodeWsPayload,
-  formatGroupMessages,
-  formatRecentMessages,
-  formatTrafficSummary,
-  formatWebSocketFrameDetail,
   type TrafficSummary,
-} from '../../formatters/websocketFormatter.js';
+} from './wsAnalyzer.js';
 import type {HTTPRequest, Page, ResourceType} from '../../third_party/index.js';
 import type {ResolvedPage} from '../browser/PageIdentity.js';
 
@@ -630,11 +626,6 @@ export class NetworkModule {
           });
         }
 
-        const lines = formatGroupMessages(ws.frames, filteredIndices, groupId, {
-          pageSize,
-          pageIdx,
-        });
-
         const offset = pageIdx * pageSize;
         const paginatedIndices = filteredIndices.slice(
           offset,
@@ -649,7 +640,7 @@ export class NetworkModule {
 
         return {
           success: true,
-          message: lines.join('\n'),
+          message: `Group ${groupId}: ${filteredIndices.length} messages`,
           data: {
             wsid: params.wsid,
             mode: 'group',
@@ -665,15 +656,13 @@ export class NetworkModule {
         };
       }
 
-      const lines = formatRecentMessages(frames, {pageSize, pageIdx});
-
       const offset = pageIdx * pageSize;
       const pageFrames = frames.slice(offset, offset + pageSize);
       const frameData = buildFrameData(pageFrames, offset, params.showContent);
 
       return {
         success: true,
-        message: lines.join('\n'),
+        message: `Showing ${pageFrames.length} of ${frames.length} frames`,
         data: {
           wsid: params.wsid,
           mode: 'recent',
@@ -724,11 +713,10 @@ export class NetworkModule {
         frame.opcode,
         params.decode ?? 'auto',
       );
-      const lines = formatWebSocketFrameDetail(frame, frameIndex);
 
       return {
         success: true,
-        message: lines.join('\n'),
+        message: `Frame ${frameIndex} (${frame.direction}, opcode=${frame.opcode})`,
         data: {
           wsid: params.wsid,
           frameIndex,
@@ -775,8 +763,6 @@ export class NetworkModule {
       );
       this.trafficSummaryCache.set(params.wsid, summary);
 
-      const lines = formatTrafficSummary(summary);
-
       let groups = summary.groups.map(g => ({
         id: g.id,
         direction: g.direction,
@@ -804,7 +790,7 @@ export class NetworkModule {
 
       return {
         success: true,
-        message: lines.join('\n'),
+        message: `WebSocket Traffic Summary (wsid=${params.wsid}): ${summary.totalFrames} frames, ${groups.length} groups`,
         data: {
           wsid: params.wsid,
           url: summary.url,

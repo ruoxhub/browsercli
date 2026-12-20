@@ -7,7 +7,7 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {checkScriptSyntaxBalance} from '../../../src/tools/script.js';
+import {checkScriptSyntaxBalance} from '../../../src/modules/script/syntaxBalance.js';
 
 describe('checkScriptSyntaxBalance', () => {
   it('passes balanced arrow function', () => {

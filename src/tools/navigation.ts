@@ -10,7 +10,10 @@ import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {getPreloadPreset, type PreloadPreset} from './script.js';
+import {
+  getPreloadPreset,
+  type PreloadPreset,
+} from '../modules/script/preloadPresets.js';
 import {
   normalizeBrowserRuntimeError,
   withDebuggerTrapBypass,
@@ -72,7 +75,8 @@ export const closePage = defineBrowserTool({
       }
 
       response.setIncludePages(true);
-      response.setStructuredContent({
+      response.emit({
+        kind: 'navigation',
         success: true,
         message: '页面已关闭',
         tooltype: 'close_page',
@@ -85,9 +89,9 @@ export const closePage = defineBrowserTool({
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (msg === CLOSE_PAGE_ERROR) {
-        response.appendResponseLine(msg);
         response.setIncludePages(true);
-        response.setStructuredContent({
+        response.emit({
+          kind: 'navigation',
           success: true,
           message: msg,
           tooltype: 'close_page',
@@ -165,7 +169,8 @@ export const listPages = defineBrowserTool({
           typeof context.isBrowserConnected === 'function'
             ? context.isBrowserConnected()
             : true;
-        response.setStructuredContent({
+        response.emit({
+          kind: 'navigation',
           success: true,
           message: isConnected
             ? '当前没有打开的页面。'
@@ -189,7 +194,8 @@ export const listPages = defineBrowserTool({
             : true,
       };
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'navigation',
         success: true,
         message: '',
         tooltype: 'list_pages',
@@ -327,7 +333,8 @@ export const navigatePage = definePageTool({
         await performNavigate();
       }
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'navigation',
         success: true,
         message: `已${actionLabel[navType]}${navType === 'url' ? ` ${request.params.url}` : ''}`,
         tooltype: 'navigate_page',
@@ -429,7 +436,8 @@ export const newPage = defineBrowserTool({
 
       const pageId = context.getPageId(page);
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'navigation',
         success: true,
         message: `已创建新页面并导航到 ${url}`,
         tooltype: 'new_page',
@@ -513,7 +521,8 @@ export const selectPage = defineBrowserTool({
         title = `[unavailable] ${normalizeBrowserRuntimeError(error)}`;
       }
 
-      response.setStructuredContent({
+      response.emit({
+        kind: 'navigation',
         success: true,
         message: `已选择页面 ${resolved.pageId}`,
         tooltype: 'select_page',

@@ -7,7 +7,7 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {buildPausedInfoData} from '../../../../src/tools/debugger.js';
+import {buildPausedInfoData} from '../../../../src/modules/debugger/PausedStateBuilder.js';
 
 interface MockScope {
   type: string;

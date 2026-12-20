@@ -6,10 +6,9 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {
-  evaluateScript as evaluateScriptTool,
-  evaluateScriptFn,
-} from '../../../src/tools/script.js';
+import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
+import {evaluateScriptFn} from '../../../src/modules/script/ScriptEvaluator.js';
+import {evaluateScript as evaluateScriptTool} from '../../../src/tools/script.js';
 import {ToolError} from '../../../src/utils/errors.js';
 
 async function evaluateScript(runtime: any, params: any): Promise<any> {
@@ -23,6 +22,9 @@ async function evaluateScript(runtime: any, params: any): Promise<any> {
       } catch {
         /* intentionally empty */
       }
+    },
+    emit: (intent: Parameters<typeof materializeResponseIntent>[0]) => {
+      result = materializeResponseIntent(intent);
     },
     setStructuredContent: (content: unknown) => {
       result = content;
