@@ -15,11 +15,10 @@
  * 5. 统一 DeclarativeResponse 物化、错误包装、健康追踪与遥测记录
  */
 
-import {zod} from '../third_party/index.js';
 import {STATIC_TOOL_HANDLERS} from '../tools/generated-tools-index.js';
 import {ToolPrerequisiteChecker} from '../tools/prerequisites/ToolPrerequisiteChecker.js';
 import {
-  validateToolArgs,
+  validateToolInput,
   type ValidationFailure,
 } from '../tools/tool-arg-validator.js';
 import {
@@ -59,26 +58,6 @@ const CONTEXT_SENSITIVE_PREFIXES = [
 
 const MAX_CONSECUTIVE_REPEATS = 3;
 
-function hasZodEffects(field: zod.ZodTypeAny): boolean {
-  let current: zod.ZodTypeAny = field;
-  while (current) {
-    if (current instanceof zod.ZodEffects) return true;
-    if (
-      current instanceof zod.ZodOptional ||
-      current instanceof zod.ZodNullable
-    ) {
-      current = current.unwrap();
-      continue;
-    }
-    if (current instanceof zod.ZodDefault) {
-      current = current.removeDefault();
-      continue;
-    }
-    break;
-  }
-  return false;
-}
-
 export function isAnyToolDefinition(
   value: unknown,
 ): value is AnyToolDefinition {
@@ -109,7 +88,6 @@ export class ToolExecutor {
   private readonly healthTracker: PageHealthTracker;
   private readonly staticHandlers: Readonly<Record<string, AnyToolDefinition>>;
   private readonly concurrencyQueue = new ConcurrencyQueue();
-  private readonly dynamicFallbackCache = new Map<string, AnyToolDefinition>();
   private readonly contextSensitiveCache = new Map<string, boolean>();
   private lastToolName: string | null = null;
   private consecutiveCount = 0;
@@ -146,9 +124,8 @@ export class ToolExecutor {
       let params: Record<string, unknown> | undefined;
 
       try {
-        params = this.validateParams(toolName, rawParams);
         const tool = await this.resolveTool(toolName, meta);
-        params = this.applyZodEffects(toolName, tool, params);
+        params = this.validateParams(toolName, meta, tool, rawParams);
 
         // 仅页级工具支持框架级 pageId 路由；浏览器级工具（如 select_page / close_page）
         // 自行处理其 pageId 参数，不在此处预解析。
@@ -230,24 +207,6 @@ export class ToolExecutor {
       return staticHit;
     }
 
-    const cached = this.dynamicFallbackCache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    // 仅作为自定义测试夹具模块的兜底动态加载
-    try {
-      const modulePath = `../tools${meta.modulePath.replace(/^\./, '')}`;
-      const mod = (await import(modulePath)) as Record<string, unknown>;
-      const candidate = mod[meta.handlerName];
-      if (isAnyToolDefinition(candidate)) {
-        this.dynamicFallbackCache.set(cacheKey, candidate);
-        return candidate;
-      }
-    } catch {
-      // 落入 NOT_FOUND
-    }
-
     throw createToolError(
       ErrorCodes.NOT_FOUND,
       `Tool handler 未找到: ${toolName}`,
@@ -326,10 +285,16 @@ export class ToolExecutor {
 
   private validateParams(
     toolName: string,
+    meta: ToolMeta,
+    tool: AnyToolDefinition,
     rawParams: unknown,
   ): Record<string, unknown> {
-    const validated = validateToolArgs(
-      toolName,
+    const validated = validateToolInput(
+      {
+        toolName,
+        argSpecs: meta.argSpecs,
+        schema: tool.schema,
+      },
       (rawParams ?? {}) as Record<string, unknown>,
     );
     if (!validated.ok) {
@@ -347,35 +312,6 @@ export class ToolExecutor {
    * 确保诸如 emulate --viewport / --geolocation / --extraHttpHeaders 与 mock_network --route 等
    * 声明式转换在 CLI → ToolExecutor 链路中实际生效。
    */
-  private applyZodEffects(
-    toolName: string,
-    tool: AnyToolDefinition,
-    params: Record<string, unknown>,
-  ): Record<string, unknown> {
-    const schema = tool.schema;
-    if (!schema || typeof schema !== 'object') {
-      return params;
-    }
-    let next: Record<string, unknown> | undefined;
-    for (const [key, value] of Object.entries(params)) {
-      if (value === undefined) continue;
-      const field = schema[key] as zod.ZodTypeAny | undefined;
-      if (!field || !hasZodEffects(field)) continue;
-      const parsed = field.safeParse(value);
-      if (!parsed.success) {
-        const msg = parsed.error.issues.map(i => i.message).join('; ');
-        throw createToolError(
-          ErrorCodes.VALIDATION,
-          `${toolName} 的参数 ${key} 无效：${msg}`,
-          {toolName, key},
-        );
-      }
-      next ??= {...params};
-      next[key] = parsed.data;
-    }
-    return next ?? params;
-  }
-
   private async runTool(
     tool: AnyToolDefinition,
     params: Record<string, unknown>,

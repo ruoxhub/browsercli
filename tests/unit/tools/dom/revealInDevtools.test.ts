@@ -8,8 +8,7 @@ import {describe, it} from 'node:test';
 
 import {revealInDevtools} from '../../../../src/tools/dom.js';
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../../src/tools/generated-tools-index.js';
-import {ToolRegistry} from '../../../../src/tools/registry/ToolRegistry.js';
-import {loadToolMeta} from '../../../../src/tools/tools-meta.js';
+import {listRegisteredTools, loadToolMeta} from '../../../../src/tools/tools-meta.js';
 
 function capture() {
   const lines: string[] = [];
@@ -37,7 +36,6 @@ function makeContext(overrides: Record<string, unknown> = {}) {
 }
 
 describe('devtools dissolution & reveal_in_devtools in dom', () => {
-  const registry = new ToolRegistry(GENERATED_DOMAIN_MANIFESTS);
 
   it('dissolves the devtools domain completely', () => {
     const domainNames = GENERATED_DOMAIN_MANIFESTS.map(m => m.name);
@@ -45,8 +43,8 @@ describe('devtools dissolution & reveal_in_devtools in dom', () => {
   });
 
   it('reveal_in_devtools is registered under dom domain in full profile only', async () => {
-    const workflowTools = registry.listTools('workflow');
-    const fullTools = registry.listTools('full');
+    const workflowTools = listRegisteredTools(GENERATED_DOMAIN_MANIFESTS, 'workflow');
+    const fullTools = listRegisteredTools(GENERATED_DOMAIN_MANIFESTS, 'full');
 
     const inWorkflow = workflowTools.find(t => t.handlerName === 'revealInDevtools');
     assert.equal(inWorkflow, undefined, 'revealInDevtools must not be in workflow profile');

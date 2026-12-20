@@ -7,10 +7,23 @@
 import assert from 'node:assert/strict';
 import {before, describe, it} from 'node:test';
 
-import {validateToolArgs} from '../../../src/tools/tool-arg-validator.js';
+import {validateToolInput} from '../../../src/tools/tool-arg-validator.js';
+import {zod} from '../../../src/third_party/index.js';
 import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
 
-describe('validateToolArgs numeric string-id coercion', () => {
+
+function validateTool(
+  toolName: string,
+  rawArgs: Record<string, unknown>,
+  schema?: zod.ZodRawShape,
+) {
+  return validateToolInput(
+    {toolName, argSpecs: getToolMeta(toolName)?.argSpecs, schema},
+    rawArgs,
+  );
+}
+
+describe('validateToolInput numeric string-id coercion', () => {
   before(async () => {
     // getToolMeta (sync) 依赖 ensureToolsMeta 预热的缓存；未初始化时
     // 会回退到空 argSpecs 导致校验被跳过。
@@ -24,7 +37,7 @@ describe('validateToolArgs numeric string-id coercion', () => {
   });
 
   it('coerces a numeric scriptId (from CLI) to string instead of rejecting', () => {
-    const result = validateToolArgs('get_script_source', {scriptId: 190139});
+    const result = validateTool('get_script_source', {scriptId: 190139});
 
     assert.equal(result.ok, true);
     if (result.ok) {
@@ -33,19 +46,19 @@ describe('validateToolArgs numeric string-id coercion', () => {
   });
 
   it('still rejects a non-string, non-number value for a string param', () => {
-    const result = validateToolArgs('get_script_source', {scriptId: {a: 1}});
+    const result = validateTool('get_script_source', {scriptId: {a: 1}});
 
     assert.equal(result.ok, false);
   });
 });
 
-describe('validateToolArgs browsercli regression contracts', () => {
+describe('validateToolInput browsercli regression contracts', () => {
   before(async () => {
     await ensureToolsMeta();
   });
 
   it('applies the default occurrence for set_breakpoint_on_text', () => {
-    const result = validateToolArgs('set_breakpoint_on_text', {
+    const result = validateTool('set_breakpoint_on_text', {
       text: 'targetFn',
     });
 
@@ -56,13 +69,13 @@ describe('validateToolArgs browsercli regression contracts', () => {
   });
 });
 
-describe('validateToolArgs strict parameter validation and alias removal', () => {
+describe('validateToolInput strict parameter validation and alias removal', () => {
   before(async () => {
     await ensureToolsMeta();
   });
 
   it('rejects former alias --depth for get_dom_structure and suggests maxDepth', () => {
-    const result = validateToolArgs('get_dom_structure', {depth: 2});
+    const result = validateTool('get_dom_structure', {depth: 2});
 
     assert.equal(result.ok, false);
     if (!result.ok) {
@@ -82,7 +95,7 @@ describe('validateToolArgs strict parameter validation and alias removal', () =>
   });
 
   it('accepts canonical parameter --maxDepth for get_dom_structure', () => {
-    const result = validateToolArgs('get_dom_structure', {maxDepth: 2});
+    const result = validateTool('get_dom_structure', {maxDepth: 2});
 
     assert.equal(result.ok, true);
     if (result.ok) {
@@ -91,14 +104,14 @@ describe('validateToolArgs strict parameter validation and alias removal', () =>
   });
 
   it('rejects other former parameter aliases with suggestions', () => {
-    const res2 = validateToolArgs('list_network_requests', {url: 'api'});
+    const res2 = validateTool('list_network_requests', {url: 'api'});
     assert.equal(res2.ok, false);
     if (!res2.ok) {
       assert.ok(res2.error.includes('不支持参数 --url'));
       assert.ok(res2.error.includes('urlFilter'));
     }
 
-    const res3 = validateToolArgs('collect_code', {mode: 'fast'});
+    const res3 = validateTool('collect_code', {mode: 'fast'});
     assert.equal(res3.ok, false);
     if (!res3.ok) {
       assert.ok(res3.error.includes('不支持参数 --mode'));
@@ -107,7 +120,7 @@ describe('validateToolArgs strict parameter validation and alias removal', () =>
   });
 
   it('string[] rejects scalar string and accepts string array', () => {
-    const rejectResult = validateToolArgs('monitor_events', {
+    const rejectResult = validateTool('monitor_events', {
       events: 'click',
     });
     assert.equal(rejectResult.ok, false);
@@ -118,7 +131,7 @@ describe('validateToolArgs strict parameter validation and alias removal', () =>
       );
     }
 
-    const acceptResult = validateToolArgs('monitor_events', {
+    const acceptResult = validateTool('monitor_events', {
       events: ['click'],
     });
     assert.equal(acceptResult.ok, true);
@@ -128,7 +141,7 @@ describe('validateToolArgs strict parameter validation and alias removal', () =>
   });
 
   it('enum validation error lists all accepted case-sensitive values', () => {
-    const caseResult = validateToolArgs('handle_dialog', {
+    const caseResult = validateTool('handle_dialog', {
       action: 'ACCEPT',
     });
     assert.equal(caseResult.ok, false);
@@ -139,7 +152,7 @@ describe('validateToolArgs strict parameter validation and alias removal', () =>
       );
     }
 
-    const invalidResult = validateToolArgs('handle_dialog', {
+    const invalidResult = validateTool('handle_dialog', {
       action: 'invalid_mode',
     });
     assert.equal(invalidResult.ok, false);
@@ -150,7 +163,7 @@ describe('validateToolArgs strict parameter validation and alias removal', () =>
       );
     }
 
-    const validResult = validateToolArgs('handle_dialog', {
+    const validResult = validateTool('handle_dialog', {
       action: 'dismiss',
     });
     assert.equal(validResult.ok, true);

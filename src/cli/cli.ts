@@ -52,7 +52,7 @@ import {
   serializeStartFlags,
   START_YARGS_OPTIONS,
 } from './startOptions.js';
-import type {ToolMeta} from './tool-meta-types.js';
+import type {ToolMeta} from '../types/tool-manifest.js';
 import {CliError, invokeTool} from './toolInvoke.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
 import type {BrowserConnectionStatus} from './types.js';

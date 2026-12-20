@@ -8,9 +8,9 @@ import {describe, it} from 'node:test';
 
 import fc from 'fast-check';
 
-import {ToolRegistry} from '../../src/tools/registry/ToolRegistry.js';
+import {listRegisteredTools} from '../../src/tools/tools-meta.js';
 
-describe('Property: ToolRegistry profile filtering', () => {
+describe('Property: listRegisteredTools profile filtering', () => {
   it('satisfies monotonicity and profile limits', () => {
     fc.assert(
       fc.property(
@@ -34,10 +34,9 @@ describe('Property: ToolRegistry profile filtering', () => {
           {maxLength: 5},
         ),
         manifests => {
-          const registry = new ToolRegistry(manifests);
 
-          const workflowTools = registry.listTools('workflow');
-          const fullTools = registry.listTools('full');
+          const workflowTools = listRegisteredTools(manifests, 'workflow');
+          const fullTools = listRegisteredTools(manifests, 'full');
 
           // 单调性
           assert.ok(workflowTools.length <= fullTools.length);

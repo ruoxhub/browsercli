@@ -8,10 +8,9 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../../src/tools/generated-tools-index.js';
-import {ToolRegistry} from '../../../../src/tools/registry/ToolRegistry.js';
 import {manifest as screenshotManifest} from '../../../../src/tools/screenshot.js';
 import {takeScreenshot} from '../../../../src/tools/screenshot.js';
-import {loadToolMeta} from '../../../../src/tools/tools-meta.js';
+import {listRegisteredTools, loadToolMeta} from '../../../../src/tools/tools-meta.js';
 import {ToolError} from '../../../../src/utils/errors.js';
 
 function captureResponse() {
@@ -112,11 +111,11 @@ describe('screenshot domain', () => {
   });
 
   it('registry exposes only take_screenshot for the screenshot domain', async () => {
-    const registry = new ToolRegistry(GENERATED_DOMAIN_MANIFESTS);
     for (const profile of ['workflow', 'full'] as const) {
-      const screenshotTools = registry
-        .listTools(profile)
-        .filter(tool => tool.domain === 'screenshot');
+      const screenshotTools = listRegisteredTools(
+        GENERATED_DOMAIN_MANIFESTS,
+        profile,
+      ).filter(tool => tool.domain === 'screenshot');
       assert.equal(
         screenshotTools.length,
         1,

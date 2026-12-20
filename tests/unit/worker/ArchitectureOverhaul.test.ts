@@ -112,7 +112,6 @@ describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {
       argSpecs: {},
       modulePath: './probe.js',
       handlerName: 'inspectPageTool',
-      callMode: 'defineTool',
       domain: 'probe',
       profile: 'workflow',
     };

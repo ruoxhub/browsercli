@@ -59,7 +59,6 @@ function fixtureMeta(
     schema: {},
     argSpecs: {},
     modulePath: ADAPTER_FIXTURE_MODULE_PATH,
-    callMode: 'defineTool',
     ...overrides,
   } as ToolMeta;
 }
@@ -84,7 +83,6 @@ function makeMeta(name: string, overrides: Partial<ToolMeta> = {}): ToolMeta {
     argSpecs: {},
     modulePath: MODULE_PATH,
     handlerName: name,
-    callMode: 'defineTool',
     ...overrides,
   } as ToolMeta;
 }
@@ -488,6 +486,28 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     const meta = fixtureMeta({
       name: 'missing_handler_fixture',
       handlerName: 'missingHandlerFixture',
+    });
+
+    await assert.rejects(
+      executor.execute(meta, {}),
+      (error: unknown) =>
+        error instanceof ToolError && error.code === ErrorCodes.NOT_FOUND,
+    );
+  });
+
+  it('resolves handlers before validating params (NOT_FOUND wins)', async () => {
+    const session = new SessionContext();
+    const executor = new ToolExecutor({session});
+    const meta = fixtureMeta({
+      name: 'missing_handler_before_validation',
+      handlerName: 'missingHandlerBeforeValidation',
+      argSpecs: {
+        requiredArg: {
+          type: 'string',
+          required: true,
+          description: 'required argument',
+        },
+      },
     });
 
     await assert.rejects(

@@ -13,7 +13,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import type {ToolMeta} from './tool-meta-types.js';
+import type {ToolMeta} from '../types/tool-manifest.js';
 
 export interface StaticToolsManifestFile {
   version: number;

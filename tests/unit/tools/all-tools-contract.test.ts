@@ -8,16 +8,15 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../src/tools/generated-tools-index.js';
-import {ToolRegistry} from '../../../src/tools/registry/ToolRegistry.js';
 import type {ToolRuntimeRequirements} from '../../../src/tools/ToolDefinition.js';
 import {
   areRequirementsEqual,
+  listRegisteredTools,
   loadToolMeta,
   type ToolMeta,
 } from '../../../src/tools/tools-meta.js';
 
-const registry = new ToolRegistry(GENERATED_DOMAIN_MANIFESTS);
-const fullEntries = registry.listTools('full');
+const fullEntries = listRegisteredTools(GENERATED_DOMAIN_MANIFESTS, 'full');
 
 const VALID_FIELDS: ReadonlyArray<keyof ToolRuntimeRequirements> = [
   'browser',
@@ -124,7 +123,6 @@ describe('all-tools contract (Layer 1)', () => {
     for (const entry of fullEntries) {
       const meta = await loadToolMeta(entry);
       assert.ok(meta, `${entry.domain}:${entry.handlerName} failed to load`);
-      assert.equal(meta.callMode, 'defineTool', meta.name);
       assert.ok(meta.modulePath, meta.name);
       assert.ok(meta.handlerName, meta.name);
       assert.equal(typeof meta.name, 'string');
@@ -196,7 +194,7 @@ describe('all-tools contract (Layer 1)', () => {
     ] as const;
 
     for (const profile of ['workflow', 'full'] as const) {
-      const entries = registry.listTools(profile);
+      const entries = listRegisteredTools(GENERATED_DOMAIN_MANIFESTS, profile);
       const names = new Set<string>();
       for (const entry of entries) {
         const meta = await loadToolMeta(entry);

@@ -12,7 +12,7 @@ import {describe, it} from 'node:test';
 
 import type {DaemonEvent, DaemonLike} from '../../../src/cli/daemonClient.js';
 import {formatToolResponseAsMarkdown} from '../../../src/cli/formatResponse.js';
-import type {ToolMeta} from '../../../src/cli/tool-meta-types.js';
+import type {ToolMeta} from '../../../src/types/tool-manifest.js';
 import {
   buildToolArgs,
   CliError,
@@ -33,7 +33,6 @@ const SAMPLE_TOOLS: ToolMeta[] = [
     },
     modulePath: './my_tool.js',
     handlerName: 'myTool',
-    callMode: 'defineTool',
     domain: 'reverse',
     profile: 'full',
   },

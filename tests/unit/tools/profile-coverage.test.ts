@@ -9,7 +9,7 @@ import {describe, it} from 'node:test';
 
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../src/tools/generated-tools-index.js';
 import type {DomainManifest} from '../../../src/tools/manifest.js';
-import {ToolRegistry} from '../../../src/tools/registry/ToolRegistry.js';
+import {listRegisteredTools} from '../../../src/tools/tools-meta.js';
 
 const manifests: readonly DomainManifest[] = GENERATED_DOMAIN_MANIFESTS;
 
@@ -25,7 +25,7 @@ describe('Profile coverage', () => {
   });
 
   it('workflow profile excludes full-only domains like debugger and wasm', () => {
-    const tools = new ToolRegistry(manifests).listTools('workflow');
+    const tools = listRegisteredTools(manifests, 'workflow');
     const domains = new Set(tools.map(t => t.domain));
     assert.ok(!domains.has('debugger'), 'debugger should be full-only');
     assert.ok(!domains.has('wasm'), 'wasm should be full-only');
@@ -33,7 +33,7 @@ describe('Profile coverage', () => {
   });
 
   it('full profile is the union of all domains', () => {
-    const tools = new ToolRegistry(manifests).listTools('full');
+    const tools = listRegisteredTools(manifests, 'full');
     const domains = new Set(tools.map(t => t.domain));
     assert.strictEqual(domains.size, manifests.length);
   });

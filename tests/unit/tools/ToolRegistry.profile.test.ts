@@ -8,10 +8,10 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import type {DomainManifest} from '../../../src/tools/manifest.js';
-import {ToolRegistry} from '../../../src/tools/registry/ToolRegistry.js';
+import {listRegisteredTools} from '../../../src/tools/tools-meta.js';
 import {manifest as wasmManifest} from '../../../src/tools/wasm.js';
 
-describe('ToolRegistry profile filtering', () => {
+describe('listRegisteredTools profile filtering', () => {
   it('includes workflow tools in workflow profile', () => {
     const manifests: DomainManifest[] = [
       {
@@ -27,7 +27,7 @@ describe('ToolRegistry profile filtering', () => {
       },
     ];
 
-    assert.deepStrictEqual(new ToolRegistry(manifests).listTools('workflow'), [
+    assert.deepStrictEqual(listRegisteredTools(manifests, 'workflow'), [
       {
         domain: 'wf-domain',
         modulePath: './wf-domain/find.js',
@@ -54,7 +54,7 @@ describe('ToolRegistry profile filtering', () => {
     ];
 
     assert.deepStrictEqual(
-      new ToolRegistry(manifests).listTools('workflow'),
+      listRegisteredTools(manifests, 'workflow'),
       [],
     );
   });
@@ -74,13 +74,13 @@ describe('ToolRegistry profile filtering', () => {
     ];
 
     assert.deepStrictEqual(
-      new ToolRegistry(manifests).listTools('workflow')[0]?.profile,
+      listRegisteredTools(manifests, 'workflow')[0]?.profile,
       'workflow',
     );
   });
 
-  it('listTools carries optional manifest metadata without changing legacy fields', () => {
-    const registry = new ToolRegistry([
+  it('listRegisteredTools carries optional manifest metadata without changing legacy fields', () => {
+    const manifests: DomainManifest[] = [
       {
         name: 'hook',
         description: 'Hook tools',
@@ -110,9 +110,9 @@ describe('ToolRegistry profile filtering', () => {
           {modulePath: './hook/InjectHook.js', handlerName: 'injectHook'},
         ],
       },
-    ]);
+    ];
 
-    assert.deepStrictEqual(registry.listTools('workflow'), [
+    assert.deepStrictEqual(listRegisteredTools(manifests, 'workflow'), [
       {
         domain: 'hook',
         modulePath: './hook/InjectHook.js',
@@ -139,10 +139,10 @@ describe('ToolRegistry profile filtering', () => {
   });
 
   it('exposes Wasm tools only in the full profile', () => {
-    const registry = new ToolRegistry([wasmManifest]);
-    assert.deepStrictEqual(registry.listTools('workflow'), []);
+    const manifests = [wasmManifest];
+    assert.deepStrictEqual(listRegisteredTools(manifests, 'workflow'), []);
     assert.deepStrictEqual(
-      registry.listTools('full').map(tool => tool.handlerName),
+      listRegisteredTools(manifests, 'full').map(tool => tool.handlerName),
       ['collectWasm', 'wasmDump', 'wasmVmpTrace'],
     );
   });

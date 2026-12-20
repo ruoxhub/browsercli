@@ -8,11 +8,9 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {GENERATED_DOMAIN_MANIFESTS} from '../../src/tools/generated-tools-index.js';
-import {ToolRegistry} from '../../src/tools/registry/ToolRegistry.js';
-import {loadToolMeta, type ToolMeta} from '../../src/tools/tools-meta.js';
+import {listRegisteredTools, loadToolMeta, type ToolMeta} from '../../src/tools/tools-meta.js';
 
-const registry = new ToolRegistry(GENERATED_DOMAIN_MANIFESTS);
-const fullProfileTools = registry.listTools('full');
+const fullProfileTools = listRegisteredTools(GENERATED_DOMAIN_MANIFESTS, 'full');
 
 describe('tool-categories (Layer 2)', () => {
   it('every registry domain is represented in the full profile', () => {

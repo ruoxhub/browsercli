@@ -20,7 +20,7 @@ import {
   isOutputFormat,
   type OutputFormat,
 } from './formatResponse.js';
-import type {ToolArgSpec, ToolArgSpecMap, ToolMeta} from './tool-meta-types.js';
+import type {ToolArgSpec, ToolArgSpecMap, ToolMeta} from '../types/tool-manifest.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
 
 export class CliError extends Error {

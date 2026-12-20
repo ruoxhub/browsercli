@@ -343,7 +343,6 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       },
       modulePath: './probe.js',
       handlerName: 'probeTool',
-      callMode: 'defineTool',
       domain: 'probe',
       profile: 'workflow',
       requirements: {page: 'selected'},
@@ -421,7 +420,6 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       },
       modulePath: './slow.js',
       handlerName: 'slowProbe',
-      callMode: 'defineTool',
       domain: 'probe',
       profile: 'workflow',
     };

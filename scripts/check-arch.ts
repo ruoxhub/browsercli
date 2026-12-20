@@ -546,6 +546,61 @@ function main() {
     }
   }
 
+  // 1g. Check Rule D7: CLI must not runtime-import daemon-side tools/worker
+  const cliDaemonViolations: ImportEdge[] = [];
+  for (const edge of allEdges) {
+    if (edge.isTypeOnly) continue;
+    const fromNorm = edge.from.replace(/\\/g, '/');
+    const toNorm = edge.to.replace(/\\/g, '/');
+    if (
+      fromNorm.startsWith('src/cli/') &&
+      (toNorm.startsWith('src/tools/') || toNorm.startsWith('src/worker/'))
+    ) {
+      cliDaemonViolations.push(edge);
+    }
+  }
+
+  console.log('\n[Rule D7: No CLI Runtime Imports of Daemon Tools/Worker]');
+  if (cliDaemonViolations.length === 0) {
+    console.log('  PASS: 0 violations');
+  } else {
+    hasError = true;
+    for (const v of cliDaemonViolations) {
+      console.error(
+        `  FAIL: ${v.from}:${v.line} -> ${v.to} (CLI may only type-import shared contracts)`,
+      );
+    }
+  }
+
+  // 1h. Check Rule D8: ToolMeta / ToolArgSpec must be declared only in shared contract
+  const SHARED_CONTRACT_PATH = 'src/types/tool-manifest.ts';
+  const duplicateContractViolations: string[] = [];
+  for (const relPath of files) {
+    const norm = relPath.replace(/\\/g, '/');
+    if (norm === SHARED_CONTRACT_PATH) continue;
+    const content = readFileSync(path.join(process.cwd(), relPath), 'utf-8');
+    const lines = content.split('\n');
+    lines.forEach((line, idx) => {
+      if (/\b(?:interface|type)\s+(ToolMeta|ToolArgSpec)\b/.test(line)) {
+        duplicateContractViolations.push(`${norm}:${idx + 1}`);
+      }
+    });
+  }
+
+  console.log('\n[Rule D8: Single Source for ToolMeta/ToolArgSpec]');
+  if (duplicateContractViolations.length === 0) {
+    console.log(
+      `  PASS: 0 duplicate declarations outside ${SHARED_CONTRACT_PATH}`,
+    );
+  } else {
+    hasError = true;
+    for (const v of duplicateContractViolations) {
+      console.error(
+        `  FAIL: ${v} (import from ${SHARED_CONTRACT_PATH} instead of redeclaring)`,
+      );
+    }
+  }
+
   // 2. Check Value-only SCCs (Runtime cycles)
   console.log('\n[Rule no-circular: Runtime Value-only Cycles]');
   const unexpectedSCCs = findSCCs(allEdges);

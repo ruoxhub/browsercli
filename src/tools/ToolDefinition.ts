@@ -57,15 +57,10 @@ import type {
 import type {PaginationOptions} from '../types/index.js';
 
 import type {ToolCategory} from './categories.js';
+import type {ToolRuntimeRequirements} from '../types/tool-manifest.js';
 
-export interface ToolRuntimeRequirements {
-  browser?: 'connected';
-  page?: 'selected';
-  frame?: 'selected';
-  debugger?: 'available' | 'paused' | 'running';
-  nativeTools?: string[];
-  recovery?: boolean;
-}
+export type {ToolRuntimeRequirements};
+
 
 /**
  * 并发队列策略（参考 chrome-devtools-mcp）：

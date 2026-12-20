@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {zod} from '../third_party/index.js';
+import type {
+  NumberRange,
+  ToolArgSpec,
+  ToolArgSpecMap,
+} from '../types/tool-manifest.js';
 import {suggestSimilarKeys} from './tool-aliases.js';
-import {getToolMeta} from './tools-meta.js';
-import {
-  type NumberRange,
-  type ToolArgSpec,
-  type ToolArgSpecMap,
-} from './zod-introspect.js';
 
 export interface ValidationSuccess {
   ok: true;
@@ -205,13 +205,36 @@ function unwrapArgsWrapper(
   return rawArgs;
 }
 
-export function validateToolArgs(
-  toolName: string,
+export interface ToolInputSource {
+  toolName: string;
+  argSpecs?: ToolArgSpecMap;
+  schema?: zod.ZodRawShape;
+}
+
+function hasZodEffects(field: zod.ZodTypeAny): boolean {
+  let current: zod.ZodTypeAny = field;
+  while (current) {
+    if (current instanceof zod.ZodEffects) return true;
+    if (
+      current instanceof zod.ZodOptional ||
+      current instanceof zod.ZodNullable
+    ) {
+      current = current.unwrap();
+      continue;
+    }
+    if (current instanceof zod.ZodDefault) {
+      current = current.removeDefault();
+      continue;
+    }
+    break;
+  }
+  return false;
+}
+
+export function validateToolInput(
+  {toolName, argSpecs: specs, schema}: ToolInputSource,
   rawArgs: Record<string, unknown>,
 ): ValidationSuccess | ValidationFailure {
-  const meta = getToolMeta(toolName);
-  const specs = meta?.argSpecs;
-
   const actualArgs =
     rawArgs && typeof rawArgs === 'object' && 'args' in rawArgs && rawArgs.args
       ? unwrapArgsWrapper(rawArgs, specs ?? {})
@@ -250,7 +273,7 @@ export function validateToolArgs(
       return typeResult as ValidationFailure;
     }
 
-    const validatedValue = typeResult.value;
+    let validatedValue = typeResult.value;
 
     if (
       spec.enum &&
@@ -261,6 +284,22 @@ export function validateToolArgs(
         ok: false,
         error: `${toolName} 的参数 ${key} 仅支持：${spec.enum.join(', ')}`,
       };
+    }
+
+    // 字段级 ZodEffects 与 spec 校验在同一次遍历内完成。
+    // 根级 z.object(...).refine/transform 不在支持范围：ToolDefinition.schema
+    // 本身是 ZodRawShape，不存在根级 ZodEffect 挂载点。
+    const field = schema?.[key];
+    if (field && hasZodEffects(field)) {
+      const parsed = field.safeParse(validatedValue);
+      if (!parsed.success) {
+        const msg = parsed.error.issues.map(i => i.message).join('; ');
+        return {
+          ok: false,
+          error: `${toolName} 的参数 ${key} 无效：${msg}`,
+        };
+      }
+      validatedValue = parsed.data;
     }
 
     normalized[key] = validatedValue;

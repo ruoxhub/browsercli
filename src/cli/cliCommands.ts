@@ -16,7 +16,7 @@
  *    `<arg>` / `[arg]` 清晰区分必填与可选位置参数。
  */
 
-import type {ToolArgSpec, ToolArgSpecMap} from './tool-meta-types.js';
+import type {ToolArgSpec, ToolArgSpecMap} from '../types/tool-manifest.js';
 
 export type OptionKind = 'boolean' | 'array' | 'value';
 

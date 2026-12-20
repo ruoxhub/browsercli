@@ -35,7 +35,6 @@ function makeMeta(
     argSpecs: {},
     modulePath: MODULE_PATH,
     handlerName,
-    callMode: 'defineTool',
     ...overrides,
   } as ToolMeta;
 }

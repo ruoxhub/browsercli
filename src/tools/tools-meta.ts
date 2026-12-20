@@ -15,63 +15,21 @@ import {
   GENERATED_DOMAIN_MANIFESTS,
   STATIC_TOOL_HANDLERS,
 } from '../tools/generated-tools-index.js';
-import type {ToolProfile} from '../tools/manifest.js';
-import {
-  ToolRegistry,
-  type RegisteredToolEntry,
-} from '../tools/registry/ToolRegistry.js';
 import type {
-  AnyToolDefinition,
+  DomainManifest,
+  ToolMeta,
+  ToolProfile,
+  ToolRegistryEntry,
   ToolRuntimeRequirements,
-} from '../tools/ToolDefinition.js';
+} from '../types/tool-manifest.js';
 
+export type {ToolMeta, ToolRegistryEntry};
+
+import type {AnyToolDefinition} from './ToolDefinition.js';
 import {
   extractArgSpecsFromSchema,
   extractSchemaTypeMap,
-  type ToolArgSpecMap,
 } from './zod-introspect.js';
-
-export type ToolCallMode = 'defineTool';
-
-/**
- * 工具注册条目 — 仅声明模块路径与导出名，其余从 defineTool 自动提取
- */
-export interface ToolRegistryEntry {
-  modulePath: string;
-  handlerName: string;
-  domain: string;
-  profile: ToolProfile;
-  dependencies?: string[];
-  prerequisites?: RegisteredToolEntry['prerequisites'];
-  toolDependencies?: RegisteredToolEntry['toolDependencies'];
-  sceneKeywords?: string[];
-  workflowRule?: RegisteredToolEntry['workflowRule'];
-  requirements?: ToolRuntimeRequirements;
-}
-
-/**
- * 完整工具元信息 — CLI 使用
- */
-export interface ToolMeta {
-  name: string;
-  aliases?: string[];
-  description: string;
-  /** 简化类型映射 (key → 'string'|'number'|'boolean'|'string[]') */
-  schema: Record<string, string>;
-  /** 丰富的参数规格（含 required / enum / defaultValue / description） */
-  argSpecs: ToolArgSpecMap;
-  modulePath: string;
-  handlerName: string;
-  callMode: ToolCallMode;
-  domain: string;
-  profile: ToolProfile;
-  dependencies?: string[];
-  prerequisites?: ToolRegistryEntry['prerequisites'];
-  toolDependencies?: ToolRegistryEntry['toolDependencies'];
-  sceneKeywords?: string[];
-  workflowRule?: ToolRegistryEntry['workflowRule'];
-  requirements?: ToolRuntimeRequirements;
-}
 
 /**
  * 工具注册表 — name / description / schema 从 defineTool 自动提取
@@ -94,9 +52,52 @@ function getConfiguredToolProfile(): ToolProfile {
   return 'full';
 }
 
-const TOOL_REGISTRY: ToolRegistryEntry[] = new ToolRegistry(
+const PROFILE_ORDER: Record<ToolProfile, number> = {
+  workflow: 0,
+  full: 1,
+};
+
+export function listRegisteredTools(
+  manifests: readonly DomainManifest[],
+  profile: ToolProfile = 'full',
+): ToolRegistryEntry[] {
+  const maxProfile = PROFILE_ORDER[profile];
+  return manifests.flatMap(manifest =>
+    manifest.tools
+      .filter(tool => {
+        const effectiveProfile = tool.profile ?? manifest.profile ?? 'workflow';
+        return PROFILE_ORDER[effectiveProfile] <= maxProfile;
+      })
+      .map(tool => {
+        const effectiveProfile = tool.profile ?? manifest.profile ?? 'workflow';
+        return {
+          domain: manifest.name,
+          modulePath: tool.modulePath,
+          handlerName: tool.handlerName,
+          profile: effectiveProfile,
+          dependencies: manifest.dependencies,
+          ...(tool.requirements ? {requirements: tool.requirements} : {}),
+          ...(manifest.prerequisites?.[tool.handlerName]
+            ? {prerequisites: manifest.prerequisites[tool.handlerName]}
+            : {}),
+          ...(manifest.toolDependencies
+            ? {toolDependencies: manifest.toolDependencies}
+            : {}),
+          ...(manifest.sceneKeywords?.[tool.handlerName]
+            ? {sceneKeywords: manifest.sceneKeywords[tool.handlerName]}
+            : {}),
+          ...(manifest.workflowRule
+            ? {workflowRule: manifest.workflowRule}
+            : {}),
+        };
+      }),
+  );
+}
+
+const TOOL_REGISTRY: ToolRegistryEntry[] = listRegisteredTools(
   GENERATED_DOMAIN_MANIFESTS,
-).listTools(getConfiguredToolProfile());
+  getConfiguredToolProfile(),
+);
 
 // ─── 动态加载缓存 ──────────────────────────────────────
 
@@ -141,12 +142,6 @@ export async function loadToolMeta(
     let handler: unknown = STATIC_TOOL_HANDLERS[staticKey];
 
     if (!handler) {
-      const modulePath = `../tools${entry.modulePath.replace(/^\./, '')}`;
-      const module = await import(modulePath);
-      handler = module[entry.handlerName];
-    }
-
-    if (!handler) {
       console.warn(
         `[tools-meta] ${entry.modulePath} 中未找到导出 ${entry.handlerName}`,
       );
@@ -186,7 +181,6 @@ export async function loadToolMeta(
         argSpecs,
         modulePath: entry.modulePath,
         handlerName: entry.handlerName,
-        callMode: 'defineTool',
         domain: entry.domain,
         profile: entry.profile,
         dependencies: entry.dependencies,
@@ -261,7 +255,6 @@ function buildMinimalMeta(name: string, entry: ToolRegistryEntry): ToolMeta {
     argSpecs: {},
     modulePath: entry.modulePath,
     handlerName: entry.handlerName,
-    callMode: 'defineTool',
     domain: entry.domain,
     profile: entry.profile,
     dependencies: entry.dependencies,

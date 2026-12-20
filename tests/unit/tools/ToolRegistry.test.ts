@@ -7,9 +7,9 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import type {DomainManifest} from '../../../src/tools/manifest.js';
-import {ToolRegistry} from '../../../src/tools/registry/ToolRegistry.js';
+import {listRegisteredTools} from '../../../src/tools/tools-meta.js';
 
-describe('ToolRegistry', () => {
+describe('listRegisteredTools', () => {
   it('lists tools from manifests', () => {
     const mockManifests: DomainManifest[] = [
       {
@@ -30,8 +30,7 @@ describe('ToolRegistry', () => {
       },
     ];
 
-    const registry = new ToolRegistry(mockManifests);
-    const tools = registry.listTools();
+    const tools = listRegisteredTools(mockManifests);
 
     assert.strictEqual(tools.length, 2);
     assert.strictEqual(tools[0].domain, 'sample_domain');
@@ -63,16 +62,14 @@ describe('ToolRegistry', () => {
       },
     ];
 
-    const registry = new ToolRegistry(mockManifests);
-
     // workflow profile 应该包含 workflow 级别的工具
-    const workflowTools = registry.listTools('workflow');
+    const workflowTools = listRegisteredTools(mockManifests, 'workflow');
     assert.strictEqual(workflowTools.length, 2);
     assert.ok(workflowTools.some(t => t.handlerName === 'toolWorkflowLow'));
     assert.ok(workflowTools.some(t => t.handlerName === 'toolWorkflow'));
 
     // full profile 应该包含全部
-    const fullTools = registry.listTools('full');
+    const fullTools = listRegisteredTools(mockManifests, 'full');
     assert.strictEqual(fullTools.length, 3);
   });
 
@@ -85,8 +82,7 @@ describe('ToolRegistry', () => {
       },
     ];
 
-    const registry = new ToolRegistry(mockManifests);
-    const tools = registry.listTools();
+    const tools = listRegisteredTools(mockManifests);
     assert.strictEqual(tools[0].profile, 'workflow'); // 默认回退为 'workflow'
   });
 
@@ -115,8 +111,7 @@ describe('ToolRegistry', () => {
       },
     ];
 
-    const registry = new ToolRegistry(mockManifests);
-    const tools = registry.listTools('full');
+    const tools = listRegisteredTools(mockManifests, 'full');
 
     assert.deepStrictEqual(tools[0].requirements, {
       browser: 'connected',

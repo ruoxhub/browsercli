@@ -206,7 +206,6 @@ describe('subscribeToolInvokeEvents', () => {
         argSpecs: {},
         modulePath: fixtureModulePath,
         handlerName,
-        callMode: 'defineTool',
       }) as ToolMeta;
 
     const session = new SessionContext();

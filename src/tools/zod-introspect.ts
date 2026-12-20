@@ -10,34 +10,21 @@
  */
 
 import {zod} from '../third_party/index.js';
+import type {
+  NumberRange,
+  ToolArgSpec,
+  ToolArgSpecMap,
+  ToolArgType,
+} from '../types/tool-manifest.js';
 
-export type ToolArgType =
-  | 'string'
-  | 'number'
-  | 'boolean'
-  | 'string[]'
-  | 'object'
-  // 'json'：任意 JSON 值（对象或数组），CLI 以 JSON 字符串传入；
-  // 校验层负责 JSON.parse。用于 array<object> 等复杂参数（如 variants）。
-  | 'json';
+export type {
+  NumberRange,
+  ToolArgSpec,
+  ToolArgSpecMap,
+  ToolArgType,
+};
 
-export interface NumberRange {
-  int?: boolean;
-  min?: {value: number; inclusive: boolean};
-  max?: {value: number; inclusive: boolean};
-}
 
-export interface ToolArgSpec {
-  type: ToolArgType;
-  required: boolean;
-  defaultValue?: unknown;
-  enum?: string[];
-  /** zod number 约束（.int()/.min()/.max()），由校验层强制执行 */
-  range?: NumberRange;
-  description: string;
-}
-
-export type ToolArgSpecMap = Record<string, ToolArgSpec>;
 
 /**
  * 判断 zod 类型是否为 optional（被 zod.optional() 包裹）
