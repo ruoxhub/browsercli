@@ -6,7 +6,7 @@
 
 /**
  * Daemon 模式入口：由 src/index.ts 调用。
- * 单向引导链：SessionConfig → BrowserManager + SessionContext → ToolAdapter →
+ * 单向引导链：SessionConfig → BrowserManager + SessionContext → ToolExecutor →
  * 本地 IPC 管道监听 → 写会话注册表（零 getRuntime() / 全局配置单例依赖，ADR-0008）。
  */
 
@@ -18,7 +18,7 @@ import {ConfigWatcher} from '../config/ConfigWatcher.js';
 import {parseConfigFile, SessionConfig} from '../config/SessionConfig.js';
 import type {DaemonPlan} from '../ipc/daemonArgs.js';
 import {startDaemonServer, type DaemonHandle} from '../ipc/daemonServer.js';
-import {WsHub} from '../ipc/eventHub.js';
+import {type ToolInvokeEvent, WsHub} from '../ipc/eventHub.js';
 import {
   computeClientInfo,
   deleteSessionFile,
@@ -31,7 +31,6 @@ import {
   type SessionFile,
 } from '../ipc/registry.js';
 import {PROTOCOL_VERSION} from '../ipc/socketConnection.js';
-import {BrowserManager} from '../modules/browser/index.js';
 import {
   ensureToolsMeta,
   getAllToolsMeta,
@@ -41,8 +40,38 @@ import {
 import {connectBrowser} from './BrowserConnectionManager.js';
 import {JobStore} from './JobStore.js';
 import {SessionContext} from './SessionContext.js';
-import {ToolAdapter} from './ToolAdapter.js';
+import {ToolExecutor} from './ToolExecutor.js';
 import {createGracefulShutdown} from './WorkerLifecycle.js';
+
+export function subscribeToolInvokeEvents(
+  eventBus: SessionContext['eventBus'],
+  listener: (event: ToolInvokeEvent) => void,
+): () => void {
+  const unsubscribeCalled = eventBus.on('tool:called', payload => {
+    listener({
+      traceId: payload.traceId,
+      toolName: payload.name,
+      phase: 'end',
+      ts: Date.now(),
+      durationMs: payload.durationMs,
+      success: true,
+    });
+  });
+  const unsubscribeError = eventBus.on('tool:error', payload => {
+    listener({
+      traceId: payload.traceId,
+      toolName: payload.name,
+      phase: 'end',
+      ts: Date.now(),
+      success: false,
+      error: {code: payload.code, message: payload.message},
+    });
+  });
+  return () => {
+    unsubscribeCalled();
+    unsubscribeError();
+  };
+}
 
 export interface DaemonRunResult {
   handle: DaemonHandle;
@@ -159,11 +188,8 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   const configWatcher = startDaemonConfigWatcher(sessionConfig);
 
   // 2. 直接构造两层聚合根 SessionContext（显式注入 SessionConfig）
-  const browserManager = BrowserManager.getInstance(
-    sessionConfig.toBrowserManagerConfig(),
-  );
   const session = new SessionContext({sessionConfig});
-  session.setBrowserManager(browserManager);
+  const browserManager = session.getOrCreateBrowserManager();
   await session.init();
 
   session.setBrowserConnector(async () => {
@@ -171,7 +197,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
     return session.getBrowser();
   });
 
-  const toolAdapter = new ToolAdapter(session);
+  const toolExecutor = new ToolExecutor({session});
   await ensureToolsMeta().catch(err =>
     console.warn('[Daemon] ensureToolsMeta 失败:', err),
   );
@@ -179,9 +205,12 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   const jobStore = new JobStore();
   const wsHub = new WsHub();
 
-  const unsubscribeToolInvoke = toolAdapter.onInvoke(event => {
-    wsHub.broadcast('tool.invoke', event);
-  });
+  const unsubscribeToolInvoke = subscribeToolInvokeEvents(
+    session.eventBus,
+    event => {
+      wsHub.broadcast('tool.invoke', event);
+    },
+  );
   const hookStore = session.getHookManager().getHookStore();
   const onSampleListener = (hookId: string, sample: unknown) => {
     wsHub.broadcast(
@@ -219,7 +248,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
       startedAt,
       contextProvider: session,
       sessionConfig,
-      toolAdapter,
+      toolExecutor,
       jobStore,
       wsHub,
       listToolsMeta: getAllToolsMeta,

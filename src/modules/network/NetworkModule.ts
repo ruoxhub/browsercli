@@ -8,12 +8,12 @@
  * NetworkModule — 网络领域门面。
  *
  * 协调网络请求查询、WebSocket 检查等操作。
- * 方法签名统一为 `(services: NetworkServices, params: P) => Promise<NetworkMethodResult<T>>`，
- * 调用方（tool handler）负责传入 `ToolContextProvider`（结构化满足 `NetworkServices`）。
+ * 方法签名统一为 `(page: NetworkPageServices, params: P) => Promise<NetworkMethodResult<T>>`，
+ * 调用方（tool handler）负责传入 `ToolContextProvider`（结构化满足 `NetworkPageServices`）。
  *
  * 设计要点：
  * - 无状态门面（除流量摘要缓存外）。不持有页面/CDP 引用，不直接管理 CDP 会话。
- * - 复用 `NetworkServices`（即 `ToolContextProvider`）已建立的网络/WebSocket 收集器。
+ * - 复用 `NetworkPageServices`（即 `ToolContextProvider`）已建立的网络/WebSocket 收集器。
  * - 流量摘要缓存统一持有于此实例，修复此前 `analyzeMessages` 模块级缓存与
  *   `DefineToolContextFactory` 实例缓存不一致的 bug。
  * - 不 import `worker/` 或 `tools/`，避免循环依赖。
@@ -52,7 +52,7 @@ import type {
   ListWebSocketConnectionsParams,
   NetworkMethodResult,
   NetworkRequestData,
-  NetworkServices,
+  NetworkPageServices,
   WebSocketFrame,
 } from './NetworkTypes.js';
 import {buildEvidenceCorrelations} from './signatureDetector.js';
@@ -127,10 +127,10 @@ function serializeRequest(
 
 function serializeRequests(
   requests: HTTPRequest[],
-  services: NetworkServices,
+  page: NetworkPageServices,
 ): NetworkRequestData[] {
   return requests.map(request => {
-    const reqid = services.getNetworkRequestStableId(request);
+    const reqid = page.getNetworkRequestStableId(request);
     return serializeRequest(request, reqid);
   });
 }
@@ -181,50 +181,32 @@ export class NetworkModule {
   /** 流量摘要缓存：wsid -> TrafficSummary。统一 analyze/getMessages 两路读写。 */
   private readonly trafficSummaryCache = new Map<number, TrafficSummary>();
 
-  private resolveTargetPage(
-    services: NetworkServices,
-    selector: {targetPageId?: string; targetPageIdx?: number},
-  ): ResolvedPage {
-    return services.resolvePage({
-      pageId: selector.targetPageId,
-      pageIdx: selector.targetPageIdx,
-      fallbackToSelected:
-        selector.targetPageId === undefined &&
-        selector.targetPageIdx === undefined,
-    });
-  }
-
   // ─── Network Requests ──────────────────────────────
 
   /**
    * 列出网络请求。支持资源类型/URL/请求头过滤、分页、等待匹配请求、签名证据关联。
    */
   async listRequests(
-    services: NetworkServices,
+    page: NetworkPageServices,
     params: ListNetworkRequestsParams,
+    targetPageIdx = 0,
   ): Promise<NetworkMethodResult<ListNetworkRequestsData>> {
-    let resolved: ResolvedPage | null = null;
     try {
       const resultPageIdx = params.pageIdx ?? 0;
       const pageSize = params.pageSize;
       const includePreserved = params.includePreservedRequests ?? false;
-      resolved = this.resolveTargetPage(services, params);
-      const {page, pageId: targetPageId, pageIdx: targetPageIdx} = resolved;
+      const targetPageId = page.id;
 
       if (params.waitForRequest) {
-        const matched = await this.waitForMatchingRequest(services, {
+        const matched = await this.waitForMatchingRequest(page, {
           includeExtensionRequests: params.includeExtensionRequests,
           includePreservedRequests: includePreserved,
-          targetPage: page,
           waitForRequest: params.waitForRequest,
           waitTimeoutMs: params.waitTimeoutMs,
         });
         if (!matched) {
           const timeoutMs = params.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
-          let timedOutRequests = services.getNetworkRequestsForPage(
-            page,
-            includePreserved,
-          );
+          let timedOutRequests = page.getNetworkRequests(includePreserved);
           timedOutRequests = filterExtensionRequests(
             timedOutRequests,
             params.includeExtensionRequests,
@@ -238,7 +220,7 @@ export class NetworkModule {
               request.url().toLowerCase().includes(filter),
             );
           }
-          const timedOutData = serializeRequests(timedOutRequests, services);
+          const timedOutData = serializeRequests(timedOutRequests, page);
 
           return {
             success: timedOutData.length > 0,
@@ -262,7 +244,7 @@ export class NetworkModule {
         }
       }
 
-      let requests = services.getNetworkRequestsForPage(page, includePreserved);
+      let requests = page.getNetworkRequests(includePreserved);
       requests = filterExtensionRequests(
         requests,
         params.includeExtensionRequests,
@@ -292,7 +274,7 @@ export class NetworkModule {
         });
       }
 
-      const allData = serializeRequests(requests, services);
+      const allData = serializeRequests(requests, page);
       const total = allData.length;
 
       let pagedData: NetworkRequestData[];
@@ -315,7 +297,7 @@ export class NetworkModule {
           ? {
               evidenceCorrelations: buildEvidenceCorrelations(
                 requests,
-                services,
+                page,
               ),
             }
           : {}),
@@ -337,19 +319,18 @@ export class NetworkModule {
         data: emptyPageData(
           params.pageIdx ?? 0,
           params.pageSize,
-          resolved?.pageIdx ?? 0,
-          resolved?.pageId ?? null,
+          0,
+          page.id,
         ),
       };
     }
   }
 
   private async waitForMatchingRequest(
-    services: NetworkServices,
+    page: NetworkPageServices,
     options: {
       includeExtensionRequests?: boolean;
       includePreservedRequests: boolean;
-      targetPage: Page;
       waitForRequest: string;
       waitTimeoutMs?: number;
     },
@@ -359,10 +340,7 @@ export class NetworkModule {
 
     while (true) {
       const requests = filterExtensionRequests(
-        services.getNetworkRequestsForPage(
-          options.targetPage,
-          options.includePreservedRequests,
-        ),
+        page.getNetworkRequests(options.includePreservedRequests),
         options.includeExtensionRequests,
       );
       const hasMatch = requests.some(request =>
@@ -385,7 +363,7 @@ export class NetworkModule {
    * 获取单条网络请求详情（含响应体）。reqid 省略时回退到 DevTools 选中请求。
    */
   async getRequest(
-    services: NetworkServices,
+    page: NetworkPageServices,
     params: GetNetworkRequestParams,
   ): Promise<NetworkMethodResult<GetNetworkRequestData>> {
     const EMPTY = {
@@ -402,23 +380,16 @@ export class NetworkModule {
     } as const;
 
     try {
-      let reqid = params.reqid;
-      if (!reqid) {
-        const devToolsData = await services.getDevToolsData();
-        if (devToolsData?.cdpRequestId) {
-          reqid = services.resolveCdpRequestId(devToolsData.cdpRequestId);
-        }
-      }
-
+      const reqid = params.reqid;
       if (!reqid) {
         return {
           success: false,
-          message: '未指定 reqid，且 DevTools Network 面板未选中任何请求',
+          message: '未指定 reqid',
           data: {...EMPTY},
         };
       }
 
-      const networkRequest = services.getNetworkRequestById(reqid);
+      const networkRequest = page.getNetworkRequestById(reqid);
       const httpResponse = await networkRequest.response().catch(() => null);
       const responseSavePath = params.responseFilePath ?? params.saveTo;
 
@@ -478,7 +449,7 @@ export class NetworkModule {
         }
       }
 
-      const initiator = services.getRequestInitiator(networkRequest);
+      const initiator = page.getRequestInitiator(networkRequest);
 
       const data: GetNetworkRequestData = {
         reqid,
@@ -526,15 +497,13 @@ export class NetworkModule {
    * 清空指定页面的网络请求缓存，stableId 计数器重置。
    */
   clearRequests(
-    services: NetworkServices,
-    params: ClearNetworkRequestsParams,
+    page: NetworkPageServices,
+    _params: ClearNetworkRequestsParams,
+    targetPageIdx = 0,
   ): NetworkMethodResult<ClearNetworkRequestsData> {
-    let resolved: ResolvedPage | null = null;
     try {
-      resolved = this.resolveTargetPage(services, params);
-      const {page, pageId: targetPageId, pageIdx: targetPageIdx} = resolved;
-      const before = services.getNetworkRequestsForPage(page, false);
-      services.clearNetworkRequestsForPage(page);
+      const before = page.getNetworkRequests(false);
+      page.clearNetworkRequests();
 
       return {
         success: true,
@@ -542,20 +511,17 @@ export class NetworkModule {
           before.length > 0
             ? `已清空页面 ${targetPageIdx} 的 ${before.length} 个网络请求`
             : `页面 ${targetPageIdx} 当前没有可清空的网络请求`,
-        data: {clearedCount: before.length, targetPageIdx, targetPageId},
+        data: {clearedCount: before.length, targetPageIdx, targetPageId: page.id},
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
         success: false,
-        message:
-          message === NO_ACTIVE_PAGE_MESSAGE
-            ? message
-            : `清空请求失败：${message}`,
+        message: `清空请求失败：${message}`,
         data: {
           clearedCount: 0,
-          targetPageIdx: resolved?.pageIdx ?? params.targetPageIdx ?? 0,
-          targetPageId: resolved?.pageId ?? null,
+          targetPageIdx,
+          targetPageId: page.id,
         },
       };
     }
@@ -567,11 +533,11 @@ export class NetworkModule {
    * 列出 WebSocket 连接。支持 URL 过滤与分页。
    */
   listWebSockets(
-    services: NetworkServices,
+    page: NetworkPageServices,
     params: ListWebSocketConnectionsParams,
   ): NetworkMethodResult<ListWebSocketConnectionsData> {
     try {
-      let connections = services.getWebSocketConnections(
+      let connections = page.getWebSocketConnections(
         params.includePreservedConnections,
       );
 
@@ -592,7 +558,7 @@ export class NetworkModule {
         message: `找到 ${connections.length} 个 WebSocket 连接`,
         data: {
           connections: paged.map(ws => ({
-            wsid: services.getWebSocketStableId(ws),
+            wsid: page.getWebSocketStableId(ws),
             url: ws.connection.url,
             state: ws.connection.status,
             frameCount: ws.frames.length,
@@ -616,11 +582,11 @@ export class NetworkModule {
    * groupId 模式下复用 `trafficSummaryCache` 缓存的流量摘要。
    */
   async getWebSocketMessages(
-    services: NetworkServices,
+    page: NetworkPageServices,
     params: GetWebSocketMessagesParams,
   ): Promise<NetworkMethodResult<GetWebSocketMessagesData>> {
     try {
-      const ws = services.getWebSocketConnectionById(params.wsid);
+      const ws = page.getWebSocketConnectionById(params.wsid);
       let frames = ws.frames;
 
       if (params.direction && params.direction !== 'both') {
@@ -733,11 +699,11 @@ export class NetworkModule {
    * 获取单条 WebSocket 消息（按帧索引）。
    */
   getWebSocketMessage(
-    services: NetworkServices,
+    page: NetworkPageServices,
     params: GetWebSocketMessageParams,
   ): NetworkMethodResult<GetWebSocketMessageData> {
     try {
-      const ws = services.getWebSocketConnectionById(params.wsid);
+      const ws = page.getWebSocketConnectionById(params.wsid);
       const frameIndex = params.frameIndex;
 
       if (frameIndex >= ws.frames.length) {
@@ -793,11 +759,11 @@ export class NetworkModule {
    * 分析 WebSocket 消息，按模式/指纹分组。结果缓存到 `trafficSummaryCache`。
    */
   async analyzeWebSocketMessages(
-    services: NetworkServices,
+    page: NetworkPageServices,
     params: AnalyzeWebSocketMessagesParams,
   ): Promise<NetworkMethodResult<AnalyzeWebSocketMessagesData>> {
     try {
-      const ws = services.getWebSocketConnectionById(params.wsid);
+      const ws = page.getWebSocketConnectionById(params.wsid);
 
       // Always analyze full frames so cached group indices stay valid
       // regardless of direction. getWebSocketMessages relies on these

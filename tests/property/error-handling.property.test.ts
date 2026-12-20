@@ -28,7 +28,7 @@ describe('Property 25: Error Response Structure', () => {
 
 describe('Property 26: Tool Call Logging', () => {
   it('every recorded tool call appears in token history', () => {
-    const manager = TokenBudgetManager.getInstance();
+    const manager = new TokenBudgetManager();
     manager.reset();
 
     fc.assert(

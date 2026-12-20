@@ -15,7 +15,7 @@ import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {NO_ACTIVE_PAGE_MESSAGE} from './shared/activePageResolver.js';
+import {NO_ACTIVE_PAGE_MESSAGE} from './shared/elementLocator.js';
 import {resolveTargetLocator, toElementError} from './shared/elementLocator.js';
 import {type Context, definePageTool} from './ToolDefinition.js';
 
@@ -68,14 +68,14 @@ export const getCssStyles = definePageTool({
   },
   handler: async (request, response, context) => {
     const {uid, selector, pageSize, pageIdx} = request.params;
-    const ctx = context as Context;
-    const frame = ctx.getSelectedFrame();
+    const ctx = request.page;
+    const frame = ctx.getSelectedFrameOrNull();
     if (!uid && !frame) {
       throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
         toolName: 'get_css_styles',
       });
     }
-    const page = ctx.getSelectedPage?.() ?? frame.page();
+    const page = ctx.rawPage;
     // 探针属性 + DOM.querySelector 基于 page 级顶层文档，子 frame 内的元素
     // 无法桥接；显式报错好过最后以「CDP 查询失败」误导调用方。
     // 仅当上下文确实暴露 parentFrame() 时才判定（测试替身可能没有）。

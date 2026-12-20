@@ -887,8 +887,7 @@ describe('debugger tools extended', () => {
     assert.ok(
       response.lines.some(line => line.includes('Switched to main frame.')),
     );
-    assert.deepStrictEqual(selectedCalls, [childFrame]);
-    assert.strictEqual(resetCount, 1);
+    assert.deepStrictEqual(selectedCalls, [childFrame, null]);
   });
 
   it('covers XHR breakpoint helpers', async () => {

@@ -72,16 +72,9 @@ export const handleDialog = definePageTool({
     const {action, promptText} = request.params;
     const tooltype = 'handle_dialog';
 
-    const page = context.getSelectedPage();
-    if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        'No active page available. Open a page first before handling dialogs.',
-        {toolName: 'handle_dialog'},
-      );
-    }
+    const page = request.page.rawPage;
 
-    const dialog = context.getDialog?.() ?? (await waitForDialog(page));
+    const dialog = request.page.getDialog() ?? (await waitForDialog(page));
     if (!dialog) {
       throw createToolError(
         ErrorCodes.NOT_FOUND,
@@ -93,7 +86,7 @@ export const handleDialog = definePageTool({
     try {
       if (action === 'accept') {
         await dialog.accept(promptText);
-        context.clearDialog?.();
+        request.page.clearDialog();
         response.setStructuredContent({
           success: true,
           message: promptText
@@ -109,7 +102,7 @@ export const handleDialog = definePageTool({
         return;
       }
       await dialog.dismiss();
-      context.clearDialog?.();
+      request.page.clearDialog();
       response.setStructuredContent({
         success: true,
         message: 'Successfully dismissed the dialog',

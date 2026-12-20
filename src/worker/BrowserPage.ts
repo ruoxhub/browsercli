@@ -18,7 +18,14 @@
  * - 快照采集、事件等待、网络/控制台/WS 查询视图
  */
 
-import type {CDPSession, ConsoleMessage, Dialog, Frame, Page} from 'patchright';
+import type {
+  CDPSession,
+  ConsoleMessage,
+  Dialog,
+  Frame,
+  Locator,
+  Page,
+} from 'patchright';
 
 import {
   startCdpScreenRecording,
@@ -49,7 +56,10 @@ import {
   type NetworkMockInput,
   type NetworkOverride,
 } from '../modules/network/NetworkMockManager.js';
-import type {WebSocketData} from '../modules/network/NetworkTypes.js';
+import type {
+  RequestInitiator,
+  WebSocketData,
+} from '../modules/network/NetworkTypes.js';
 import type {
   ExtendedSnapshotOptions,
   PageSnapshotManager,
@@ -175,6 +185,10 @@ export class BrowserPage implements ContextPage {
     } catch {
       return null;
     }
+  }
+
+  getLocatorByUid(uid: string): Locator {
+    return this.snapshotManager.getLocatorByUid(this.rawPage, uid);
   }
 
   selectFrame(frame: Frame | null): void {
@@ -496,8 +510,21 @@ export class BrowserPage implements ContextPage {
     return this.collectors.getNetworkRequests(this.rawPage, includePreserved);
   }
 
+  getNetworkRequestById(reqid: number): HTTPRequest {
+    return this.collectors.getNetworkRequestById([this.rawPage], reqid);
+  }
+
+  getNetworkRequestStableId(request: unknown): number {
+    return this.collectors.getNetworkRequestStableId([this.rawPage], request);
+  }
+
   clearNetworkRequests(): void {
     this.collectors.clearNetworkRequests(this.rawPage);
+  }
+
+  getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined {
+    const req = request as {initiator?: () => RequestInitiator};
+    return typeof req.initiator === 'function' ? req.initiator() : undefined;
   }
 
   async ensureConsoleEnabled(): Promise<void> {
@@ -508,11 +535,27 @@ export class BrowserPage implements ContextPage {
     return this.collectors.getConsoleData(this.rawPage, includePreserved);
   }
 
+  getConsoleMessageById(id: number): ConsoleMessage | Error {
+    return this.collectors.getConsoleMessageById(this.rawPage, id);
+  }
+
+  getConsoleMessageStableId(message: unknown): number {
+    return this.collectors.getConsoleMessageStableId([this.rawPage], message);
+  }
+
   getWebSocketConnections(includePreserved = false): WebSocketData[] {
     return this.collectors.getWebSocketConnections(
       this.rawPage,
       includePreserved,
     );
+  }
+
+  getWebSocketConnectionById(wsid: number): WebSocketData {
+    return this.collectors.getWebSocketConnectionById(this.rawPage, wsid);
+  }
+
+  getWebSocketStableId(ws: unknown): number {
+    return this.collectors.getWebSocketStableId([this.rawPage], ws);
   }
 
   recordHealthy(): void {

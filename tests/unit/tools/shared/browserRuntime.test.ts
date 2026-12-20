@@ -15,7 +15,7 @@ function debuggerContext(
   hitBreakpoints: string[] = [],
 ) {
   return {
-    getExistingDebuggerContext: () => ({
+    getExistingDebugger: () => ({
       getPausedState: () => ({reason, hitBreakpoints}),
       getClient: () => ({
         send: async (method: string, params?: Record<string, unknown>) => {
@@ -102,7 +102,7 @@ describe('withDebuggerTrapBypass', () => {
   it('bounds a debugger bypass command that never settles', async () => {
     let sentinel: ReturnType<typeof setTimeout> | undefined;
     const context = {
-      getExistingDebuggerContext: () => ({
+      getExistingDebugger: () => ({
         getPausedState: () => ({reason: 'debugCommand'}),
         getClient: () => ({
           send: async () => await new Promise<never>(() => undefined),
@@ -134,7 +134,7 @@ describe('withDebuggerTrapBypass', () => {
     let sends = 0;
     let sentinel: ReturnType<typeof setTimeout> | undefined;
     const context = {
-      getExistingDebuggerContext: () => ({
+      getExistingDebugger: () => ({
         getPausedState: () => ({reason: 'debugCommand'}),
         getClient: () => ({
           send: async () => {

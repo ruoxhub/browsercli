@@ -139,7 +139,7 @@ describe('detect_captcha handler', {concurrency: false}, () => {
     await assert.rejects(
       runTool({}, null),
       (error: unknown) =>
-        error instanceof Error && /select_page/.test(error.message),
+        error instanceof Error && /select_page|当前没有活动的页面/.test(error.message),
     );
   });
 

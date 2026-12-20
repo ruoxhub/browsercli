@@ -16,6 +16,10 @@
  * - 通过 `toToolContext(targetPage?)` 为工具执行生成绑定目标 BrowserPage 的 Context 视图
  */
 
+import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import type {
   Browser,
   BrowserContext,
@@ -29,6 +33,7 @@ import {SessionConfig} from '../config/SessionConfig.js';
 import type {EmulateOptions} from '../modules/browser/EmulationManager.js';
 import {
   BrowserManager,
+  type BrowserManagerConfig,
   BrowserTargetInspector,
 } from '../modules/browser/index.js';
 import {
@@ -61,10 +66,7 @@ import type {
   RequestInitiator,
   WebSocketData,
 } from '../modules/network/NetworkTypes.js';
-import {
-  globalPageSnapshotManager,
-  type PageSnapshotManager,
-} from '../modules/snapshot/PageSnapshotManager.js';
+import {PageSnapshotManager} from '../modules/snapshot/PageSnapshotManager.js';
 import {WasmAnalyzer} from '../modules/wasm/WasmAnalyzer.js';
 import {WasmCollector} from '../modules/wasm/WasmCollector.js';
 import {WasmRuntimeInspector} from '../modules/wasm/WasmRuntimeInspector.js';
@@ -76,6 +78,8 @@ import type {
 } from '../tools/ToolDefinition.js';
 import {createAppEventBusOptions, type AppEventMap} from '../types/events.js';
 import {EventBus} from '../utils/EventBus.js';
+import {validateOutputPath} from '../utils/fsSafe.js';
+import {TokenBudgetManager} from '../utils/TokenBudgetManager.js';
 
 import {BrowserPage} from './BrowserPage.js';
 import type {
@@ -84,18 +88,28 @@ import type {
   WsCollector,
 } from './collectors.js';
 import {CollectorContextProvider} from './context/CollectorContextProvider.js';
-import {
-  globalPageHealthTracker,
-  type PageHealthTracker,
-} from './context/PageHealthTracker.js';
-import type {ToolTabContext} from './ToolCallContextGuard.js';
-import {buildToolContext} from './ToolContextBuilder.js';
+import {PageHealthTracker} from './context/PageHealthTracker.js';
+import {WorkerActivityCoordinator} from './WorkerActivityCoordinator.js';
+
+export interface ToolTabContext {
+  url: string | null;
+  title: string | null;
+  tabIndex: number | null;
+  pageId: string | null;
+}
 
 export interface SessionContextOptions {
   snapshotManager?: PageSnapshotManager;
   healthTracker?: PageHealthTracker;
+  tokenBudgetManager?: TokenBudgetManager;
   sessionConfig?: SessionConfig;
 }
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpeg',
+  'image/webp': '.webp',
+};
 
 export class SessionContext {
   private _browser: Browser | null = null;
@@ -107,7 +121,10 @@ export class SessionContext {
   private readonly _collectorContext = new CollectorContextProvider();
   private readonly _snapshotManager: PageSnapshotManager;
   private readonly _healthTracker: PageHealthTracker;
+  private readonly _tokenBudgetManager: TokenBudgetManager;
   private readonly _isolatedContexts = new Map<string, BrowserContext>();
+  inFlightBrowserConnectTarget: BrowserManagerConfig | null = null;
+  inFlightBrowserConnectPromise: Promise<unknown> | null = null;
 
   // 1:1 Page -> BrowserPage 聚合根表
   private _browserPages = new WeakMap<Page, BrowserPage>();
@@ -128,13 +145,14 @@ export class SessionContext {
   private _extensionManager?: ExtensionManager;
 
   private _isDisposed = false;
-  private _activeSessionId?: string;
   public readonly eventBus: EventBus<AppEventMap>;
+  public readonly activityCoordinator = new WorkerActivityCoordinator();
 
   constructor(options: SessionContextOptions = {}) {
-    this._snapshotManager =
-      options.snapshotManager ?? globalPageSnapshotManager;
-    this._healthTracker = options.healthTracker ?? globalPageHealthTracker;
+    this._snapshotManager = options.snapshotManager ?? new PageSnapshotManager();
+    this._healthTracker = options.healthTracker ?? new PageHealthTracker();
+    this._tokenBudgetManager =
+      options.tokenBudgetManager ?? new TokenBudgetManager();
     this._sessionConfig =
       options.sessionConfig ?? SessionConfig.create({validate: false});
     this.eventBus = new EventBus<AppEventMap>(createAppEventBusOptions());
@@ -142,6 +160,19 @@ export class SessionContext {
 
   get sessionConfig(): SessionConfig {
     return this._sessionConfig;
+  }
+
+  getTokenBudgetManager(): TokenBudgetManager {
+    return this._tokenBudgetManager;
+  }
+
+  getOrCreateBrowserManager(): BrowserManager {
+    if (!this._browserManager) {
+      this.setBrowserManager(
+        new BrowserManager(this._sessionConfig.toBrowserManagerConfig()),
+      );
+    }
+    return this._browserManager!;
   }
 
   // ─── 生命周期 ────────────────────────────────────────
@@ -187,18 +218,6 @@ export class SessionContext {
     this._isolatedContexts.clear();
   }
 
-  setActiveSession(id: string): void {
-    this._activeSessionId = id;
-  }
-
-  clearActiveSession(): void {
-    this._activeSessionId = undefined;
-  }
-
-  getActiveSession(): string | undefined {
-    return this._activeSessionId;
-  }
-
   // ─── Browser / BrowserContext 管理 ───────────────────
 
   setBrowser(browser: Browser | null): void {
@@ -228,8 +247,9 @@ export class SessionContext {
     return null;
   }
 
-  setBrowserManager(browserManager: BrowserManager): void {
+  setBrowserManager(browserManager: BrowserManager | null): void {
     this._browserManager = browserManager;
+    if (!browserManager) return;
     browserManager.onDisconnected = () => {
       this._browser = null;
       this.clearContext();
@@ -493,16 +513,12 @@ export class SessionContext {
     bp.ensureFocusEmulation();
     this._selectedPage = bp;
     this._detachedSelectedFrame = null;
+    this._browserManager?.setCurrentPage(page);
+    this._codeCollector?.setPageResolver?.(() => page);
   }
 
   async bringPageToFront(page: Page): Promise<void> {
     await this.getOrCreateBrowserPage(page).bringToFront();
-  }
-
-  syncPageContext(page: Page): void {
-    this.setSelectedPage(page);
-    this._browserManager?.setCurrentPage(page);
-    this._codeCollector?.setPageResolver(() => page);
   }
 
   async getActivePage(): Promise<Page> {
@@ -607,259 +623,11 @@ export class SessionContext {
     await this.syncPages();
   }
 
-  // ─── Frame / Dialog / Emulation / Wait / Mock / Logpoint（委托给目标 BrowserPage） ───
-
-  getSelectedFrame(): Frame | null {
-    if (!this._selectedPage) return this._detachedSelectedFrame ?? null;
-    return this._selectedPage.getSelectedFrameOrNull();
-  }
-
-  setSelectedFrame(frame: Frame | null): void {
-    if (this._selectedPage) {
-      this._selectedPage.selectFrame(frame);
-    } else {
-      this._detachedSelectedFrame = frame;
-    }
-  }
-
-  selectFrameByIdx(frameIdx: number): Frame | null {
-    return this._selectedPage?.selectFrameByIdx(frameIdx) ?? null;
-  }
-
-  getDialog(): Dialog | undefined {
-    return this._selectedPage?.getDialog();
-  }
-
-  clearDialog(): void {
-    this._selectedPage?.clearDialog();
-  }
-
-  setNetworkConditions(conditions: string | null): void {
-    this._selectedPage?.setNetworkConditions(conditions);
-  }
-
-  getNetworkConditions(): string | null {
-    return this._selectedPage?.getNetworkConditions() ?? null;
-  }
-
-  setCpuThrottlingRate(rate: number): void {
-    this._selectedPage?.setCpuThrottlingRate(rate);
-  }
-
-  getCpuThrottlingRate(): number {
-    return this._selectedPage?.getCpuThrottlingRate() ?? 1;
-  }
-
-  async emulate(options: EmulateOptions): Promise<void> {
-    const bp = await this.getActiveBrowserPage();
-    await bp.emulate(options);
-  }
-
-  async waitForEventsAfterAction(
-    action: (signal: AbortSignal) => Promise<unknown>,
-    options?: WaitForEventsOptions,
-  ): Promise<WaitForEventsResult> {
-    const bp = await this.getActiveBrowserPage();
-    return await bp.waitForEventsAfterAction(action, options);
-  }
-
-  async waitForTextOnPage(params: {
-    text: string | string[];
-    timeout?: number;
-    visible?: boolean;
-  }): Promise<void> {
-    const bp = await this.getActiveBrowserPage();
-    await bp.waitForTextOnPage(params);
-  }
-
-  async mockNetwork(input: NetworkMockInput): Promise<NetworkOverride> {
-    const bp = await this.getActiveBrowserPage();
-    return await bp.mockNetwork(input);
-  }
-
-  listNetworkMocks(filter?: NetworkMockFilter): NetworkOverride[] {
-    return this._selectedPage?.listNetworkMocks(filter) ?? [];
-  }
-
-  async removeNetworkMocks(filter: NetworkMockFilter): Promise<number> {
-    const bp = await this.getActiveBrowserPage();
-    return await bp.removeNetworkMocks(filter);
-  }
-
-  async setLogpoints(desired: LogpointOptions[]): Promise<Logpoint[]> {
-    const bp = await this.getActiveBrowserPage();
-    return await bp.setLogpoints(desired);
-  }
-
-  async getDebuggerContext(page?: Page): Promise<DebuggerManager> {
-    const target = page
-      ? this.getOrCreateBrowserPage(page)
-      : await this.getActiveBrowserPage();
-    return await target.ensureDebugger();
-  }
-
-  getExistingDebuggerContext(page?: Page): DebuggerManager | undefined {
-    const target = page
-      ? this._browserPages.get(page)
-      : (this._selectedPage ?? undefined);
-    return target?.getExistingDebugger();
-  }
-
-  async disposeDebuggerContext(page?: Page): Promise<void> {
-    const target = page
-      ? this._browserPages.get(page)
-      : (this._selectedPage ?? undefined);
-    await target?.disposeDebugger();
-  }
-
   // ─── Collectors ─────────────────────────────────────
-
-  get networkCollector(): NetworkRequestCollector {
-    return this._collectorContext.networkCollector;
-  }
-
-  get consoleCollector(): ConsoleMessageCollector {
-    return this._collectorContext.consoleCollector;
-  }
-
-  get wsCollector(): WsCollector {
-    return this._collectorContext.wsCollector;
-  }
-
-  get snapshotManager(): PageSnapshotManager {
-    return this._snapshotManager;
-  }
 
   get healthTracker(): PageHealthTracker {
     return this._healthTracker;
   }
-
-  private getCandidatePages(primary?: Page | null): Page[] {
-    const lead = primary ?? this.getSelectedPage();
-    return lead
-      ? [lead, ...this.getPages().filter(p => p !== lead)]
-      : this.getPages();
-  }
-
-  private resolveNetworkPage(pageIdx?: number): Page | null {
-    if (typeof pageIdx === 'number') {
-      return this.getPageByIdx(pageIdx);
-    }
-    return this.getSelectedPage();
-  }
-
-  getNetworkRequests(
-    includePreservedRequests?: boolean,
-    pageIdx?: number,
-  ): HTTPRequest[] {
-    const page = this.resolveNetworkPage(pageIdx);
-    return this._collectorContext.getNetworkRequests(
-      page,
-      includePreservedRequests,
-    );
-  }
-
-  getNetworkRequestsForPage(
-    page: Page,
-    includePreservedRequests?: boolean,
-  ): HTTPRequest[] {
-    return this._collectorContext.getNetworkRequests(
-      page,
-      includePreservedRequests,
-    );
-  }
-
-  getNetworkRequestById(reqid: number, primaryPage?: Page): HTTPRequest {
-    return this._collectorContext.getNetworkRequestById(
-      this.getCandidatePages(primaryPage),
-      reqid,
-    );
-  }
-
-  clearNetworkRequests(pageIdx?: number): void {
-    const page = this.resolveNetworkPage(pageIdx);
-    this._collectorContext.clearNetworkRequests(page);
-  }
-
-  clearNetworkRequestsForPage(page: Page): void {
-    this._collectorContext.clearNetworkRequests(page);
-  }
-
-  getNetworkRequestStableId(request: unknown, primaryPage?: Page): number {
-    return this._collectorContext.getNetworkRequestStableId(
-      this.getCandidatePages(primaryPage),
-      request,
-    );
-  }
-
-  getRequestInitiator(request: unknown): RequestInitiator | undefined {
-    const req = request as {initiator?: () => RequestInitiator};
-    return typeof req.initiator === 'function' ? req.initiator() : undefined;
-  }
-
-  async getDevToolsData(): Promise<undefined> {
-    return undefined;
-  }
-
-  resolveCdpRequestId(_cdpRequestId: string): undefined {
-    return undefined;
-  }
-
-  async ensureConsoleEnabled(page?: Page): Promise<void> {
-    await this._collectorContext.ensureConsoleEnabled(
-      page ?? this.getSelectedPage(),
-    );
-  }
-
-  getConsoleData(
-    includePreservedMessages?: boolean,
-    page?: Page,
-  ): Array<ConsoleMessage | Error> {
-    return this._collectorContext.getConsoleData(
-      page ?? this.getSelectedPage(),
-      includePreservedMessages,
-    );
-  }
-
-  getConsoleMessageById(id: number, page?: Page): ConsoleMessage | Error {
-    return this._collectorContext.getConsoleMessageById(
-      page ?? this.getSelectedPage(),
-      id,
-    );
-  }
-
-  getConsoleMessageStableId(message: unknown, primaryPage?: Page): number {
-    return this._collectorContext.getConsoleMessageStableId(
-      this.getCandidatePages(primaryPage),
-      message,
-    );
-  }
-
-  getWebSocketConnections(
-    includePreservedData?: boolean,
-    page?: Page,
-  ): WebSocketData[] {
-    return this._collectorContext.getWebSocketConnections(
-      page ?? this.getSelectedPage(),
-      includePreservedData,
-    );
-  }
-
-  getWebSocketConnectionById(wsid: number, page?: Page): WebSocketData {
-    return this._collectorContext.getWebSocketConnectionById(
-      page ?? this.getSelectedPage(),
-      wsid,
-    );
-  }
-
-  getWebSocketStableId(ws: unknown, primaryPage?: Page): number {
-    return this._collectorContext.getWebSocketStableId(
-      this.getCandidatePages(primaryPage),
-      ws,
-    );
-  }
-
-  // ─── Session 级跨页资产与服务（ADR-0008） ────────────
 
   getBrowserTargetInspector(): BrowserTargetInspector {
     this._browserTargetInspector ??= new BrowserTargetInspector(() =>
@@ -874,9 +642,7 @@ export class SessionContext {
 
   getCodeCollector(): CodeCollector {
     if (this._codeCollector) return this._codeCollector;
-    const mgr =
-      this._browserManager ??
-      BrowserManager.getInstance(this._sessionConfig.toBrowserManagerConfig());
+    const mgr = this._browserManager ?? this.getOrCreateBrowserManager();
     const config = {
       timeout: 30000,
       maxCollectedUrls: 10000,
@@ -885,7 +651,7 @@ export class SessionContext {
       maxSingleFileSize: 200 * 1024,
     };
     this._codeCollector = new CodeCollector(config, mgr);
-    this._codeCollector.setPageResolver(() => this.getSelectedPage());
+    this._codeCollector.setPageResolver?.(() => this.getSelectedPage());
     return this._codeCollector;
   }
 
@@ -948,10 +714,64 @@ export class SessionContext {
     return this.getExtensionManager().triggerExtensionAction(id);
   }
 
-  // ─── Context 视图构造（委托 ToolContextBuilder） ──────
+  // ─── Context 视图构造 ────────────────────────────────
 
   toToolContext(targetPage?: BrowserPage): Context {
-    return buildToolContext(this, targetPage);
+    return {
+      getBrowserTargetInspector: () => this.getBrowserTargetInspector(),
+      getSelectedPage: () => targetPage?.rawPage ?? this.getSelectedPage(),
+      getBrowserContext: () => this.getContext(),
+      getPersistentHookRegistry: () => this.getPersistentHookRegistry(),
+      getPageId: page => this.getPageId(page),
+      resolvePage: selector => this.resolvePage(selector),
+      newPage: options => this.newPage(options),
+      closePage: async (pageIdx: number) => {
+        await this.closePage(pageIdx);
+      },
+      closePageBySelector: async selector => {
+        await this.closePage(selector);
+      },
+      selectPage: page => this.selectPage(page),
+      bringPageToFront: page => this.bringPageToFront(page),
+      getPages: () => this.getPages(),
+      isBrowserConnected: () => this.isBrowserConnected(),
+      saveTemporaryFile: async (data, mimeType) => {
+        const ext = MIME_TO_EXT[mimeType] ?? '.bin';
+        const dir = await mkdtemp(path.join(os.tmpdir(), 'browsercli-'));
+        const filename = path.join(dir, `artifact${ext}`);
+        await writeFile(filename, data);
+        return {filename};
+      },
+      saveFile: async (data, filename) => {
+        const resolved = validateOutputPath(filename);
+        await mkdir(path.dirname(resolved), {recursive: true});
+        await writeFile(resolved, data);
+        return {filename: resolved};
+      },
+      ensureExtension: async <Extension extends `.${string}`>(
+        filePath: string,
+        extension: Extension,
+      ): Promise<`${string}${Extension}`> => {
+        const resolved = validateOutputPath(filePath);
+        const currentExtension = path.extname(resolved);
+        return `${resolved.slice(
+          0,
+          resolved.length - currentExtension.length,
+        )}${extension}`;
+      },
+      getScreencastFps: () => this.sessionConfig.getScreencastFps(),
+      installExtension: filePath => this.installExtension(filePath),
+      uninstallExtension: id => this.uninstallExtension(id),
+      listExtensions: () => this.listExtensions(),
+      getExtension: id => this.getExtension(id),
+      triggerExtensionAction: id => this.triggerExtensionAction(id),
+      getBrowserManager: () => this.getBrowserManager(),
+      getCodeCollector: () => this.getCodeCollector(),
+      getHookManager: () => this.getHookManager(),
+      getNetworkModule: () => this.getNetworkModule(),
+      isCollectorRunning: () => this.isCollectorRunning(),
+      getWasmCollector: () => this.getWasmCollector(),
+    };
   }
 
   // ─── 内部页表同步 ────────────────────────────────────

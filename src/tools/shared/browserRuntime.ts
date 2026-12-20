@@ -31,7 +31,7 @@ interface DebuggerTrapManager {
 }
 
 interface DebuggerTrapContext {
-  getExistingDebuggerContext?(): unknown;
+  getExistingDebugger?(): unknown;
 }
 
 export async function withOperationTimeout<T>(
@@ -75,7 +75,7 @@ export async function withDebuggerTrapBypass<T>(
   action: () => Promise<T>,
   timeoutMs = DEFAULT_OPERATION_TIMEOUT_MS,
 ): Promise<T> {
-  const manager = context.getExistingDebuggerContext?.() as
+  const manager = context.getExistingDebugger?.() as
     | DebuggerTrapManager
     | undefined;
   const paused = manager?.getPausedState();

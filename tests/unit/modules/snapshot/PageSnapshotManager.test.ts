@@ -9,7 +9,6 @@ import {describe, it} from 'node:test';
 
 import {
   PageSnapshotManager,
-  globalPageSnapshotManager,
   type AXNode,
 } from '../../../../src/modules/snapshot/PageSnapshotManager.js';
 
@@ -252,7 +251,4 @@ describe('PageSnapshotManager', () => {
     assert.equal(locatorsCalled[0]?.args[0], 'button');
   });
 
-  it('provides a singleton globalPageSnapshotManager', () => {
-    assert.ok(globalPageSnapshotManager instanceof PageSnapshotManager);
-  });
 });

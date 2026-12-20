@@ -42,19 +42,11 @@ export const listFrames = definePageTool({
   },
   schema: {},
   handler: async (request, response, context) => {
-    const page = request.page?.rawPage ?? context.getSelectedPage();
-    if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '没有可用的页面，请先导航到目标页面',
-        {toolName: 'list_frames'},
-      );
-    }
+    const page = request.page.rawPage;
 
     try {
       const frames = page.frames();
-      const currentFrame =
-        request.page?.getSelectedFrame() ?? context.getSelectedFrame();
+      const currentFrame = request.page.getSelectedFrameOrNull();
 
       if (frames.length === 0) {
         response.setStructuredContent({
@@ -118,14 +110,7 @@ export const selectFrame = definePageTool({
 
     // Context.getSelectedPage() 在未选中页面时返回 null（不抛异常），
     // 这里统一归一化为 null 以给出友好的“无页面”提示。
-    const page = context.getSelectedPage();
-    if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '没有可用的页面，请先导航到目标页面',
-        {toolName: 'select_frame'},
-      );
-    }
+    const page = request.page.rawPage;
 
     try {
       const frames = page.frames();
@@ -140,7 +125,7 @@ export const selectFrame = definePageTool({
 
       const frame = frames[frameIdx];
       if (frameIdx === 0) {
-        context.resetSelectedFrame();
+        request.page.selectFrame(null);
         response.setStructuredContent({
           success: true,
           message: 'Switched to main frame.',
@@ -150,7 +135,7 @@ export const selectFrame = definePageTool({
         return;
       }
 
-      context.selectFrame(frame);
+      request.page.selectFrame(frame);
       const name = frame.name() || undefined;
       response.setStructuredContent({
         success: true,

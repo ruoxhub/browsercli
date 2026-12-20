@@ -8,7 +8,7 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {NetworkModule} from '../../../../src/modules/network/NetworkModule.js';
-import type {NetworkServices} from '../../../../src/modules/network/NetworkTypes.js';
+import type {NetworkPageServices} from '../../../../src/modules/network/NetworkTypes.js';
 
 function frame(direction: 'sent' | 'received') {
   return {
@@ -19,13 +19,13 @@ function frame(direction: 'sent' | 'received') {
   };
 }
 
-function services(): NetworkServices {
+function services(): NetworkPageServices {
   return {
     getWebSocketConnectionById: () => ({
       connection: {url: 'wss://x', status: 'open'},
       frames: [frame('sent'), frame('received'), frame('sent')],
     }),
-  } as unknown as NetworkServices;
+  } as unknown as NetworkPageServices;
 }
 
 describe('getWebSocketMessages direction both', () => {

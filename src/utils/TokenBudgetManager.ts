@@ -21,7 +21,6 @@ export interface TokenBudgetStats {
 }
 
 export class TokenBudgetManager {
-  private static instance: TokenBudgetManager;
   private readonly MAX_TOKENS = 200000;
   private readonly WARNING_THRESHOLDS = [0.8, 0.9, 0.95];
   private readonly AUTO_CLEANUP_THRESHOLD = 0.9;
@@ -31,8 +30,7 @@ export class TokenBudgetManager {
   private warnings = new Set<number>();
   private sessionStartTime = Date.now();
 
-  private constructor() { logger.info('TokenBudgetManager initialized'); }
-  static getInstance(): TokenBudgetManager { return (this.instance ??= new TokenBudgetManager()); }
+  constructor() { logger.info('TokenBudgetManager initialized'); }
 
   recordToolCall(toolName: string, request: any, response: any): void {
     try {

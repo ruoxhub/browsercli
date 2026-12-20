@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {globalPageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+const globalPageSnapshotManager = new PageSnapshotManager();
 import {takeSnapshot} from '../../../../src/tools/dom.js';
 
 function createMockContext(mockPage: any) {
@@ -16,6 +17,11 @@ function createMockContext(mockPage: any) {
     getSelectedFrame: () => ({
       page: () => mockPage,
     }),
+    captureSnapshot: (options?: {
+      mode?: 'ax' | 'vom';
+      verbose?: boolean;
+      interestingOnly?: boolean;
+    }) => globalPageSnapshotManager.capture(mockPage, options),
   };
 }
 

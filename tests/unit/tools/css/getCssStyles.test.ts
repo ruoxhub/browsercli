@@ -189,7 +189,7 @@ describe('get_css_styles', () => {
           output.response as never,
           {getSelectedFrame: () => null} as never,
         ),
-      /当前无活跃页面|没有可用的 Frame|No active page/i,
+      /当前没有活动的页面|当前无活跃页面|没有可用的 Frame|No active page/i,
     );
   });
 });

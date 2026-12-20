@@ -74,7 +74,7 @@ describe('browser.ts mocked', () => {
   let originalInjectAll: typeof StealthScripts2025.injectAll;
 
   beforeEach(async () => {
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
     originalLaunch = chromium.launch;
     originalConnect = chromium.connectOverCDP;
     originalInjectAll = StealthScripts2025.injectAll;
@@ -86,7 +86,7 @@ describe('browser.ts mocked', () => {
     (StealthScripts2025 as unknown as ResettableStealthScripts).injectAll =
       originalInjectAll;
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -94,7 +94,7 @@ describe('browser.ts mocked', () => {
     } catch {
       // no-op
     }
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
   });
 
   it('launch() passes options, resizes viewport and handles already running error', async () => {
@@ -167,7 +167,7 @@ describe('browser.ts mocked', () => {
   });
 
   it('connectToRemoteBrowser handles success and failure', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       remoteDebuggingUrl: 'http://127.0.0.1:9222',
       wsHeaders: {Authorization: 'x'},
       isolated: true,
@@ -229,7 +229,7 @@ describe('browser.ts mocked', () => {
   });
 
   it('launchBrowser handles success path and failure wrapping', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       isolated: true,
       headless: true,
       devtools: false,
@@ -262,8 +262,8 @@ describe('browser.ts mocked', () => {
   });
 
   it('routes moz-firefox channel to firefox.launch without Chromium-only args', async () => {
-    await BrowserManager.resetInstance();
-    const manager = BrowserManager.getInstance({
+    await Promise.resolve();
+    const manager = new BrowserManager({
       channel: 'moz-firefox',
       isolated: true,
       headless: true,
@@ -338,8 +338,8 @@ describe('browser.ts mocked', () => {
   });
 
   it('passes bidi-chrome channel through to chromium.launch unchanged', async () => {
-    await BrowserManager.resetInstance();
-    const manager = BrowserManager.getInstance({
+    await Promise.resolve();
+    const manager = new BrowserManager({
       channel: 'bidi-chrome',
       isolated: true,
       headless: true,
@@ -373,7 +373,7 @@ describe('browser.ts mocked', () => {
   });
 
   it('injectStealth supports duplicate skip and targetcreated injection', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     });
@@ -458,7 +458,7 @@ describe('browser.ts mocked', () => {
     }) as typeof fs.readFileSync;
 
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         browserURL: `http://127.0.0.1:${port}`,
         isolated: true,
         headless: true,
@@ -517,7 +517,7 @@ describe('browser.ts mocked', () => {
     }) as typeof fs.readFileSync;
 
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         browserURL: 'http://127.0.0.1:9222',
         isolated: true,
         headless: true,
@@ -598,7 +598,7 @@ describe('browser.ts mocked', () => {
     }) as typeof fs.readFileSync;
 
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         browserURL: `127.0.0.1:${port}`, // 无 http:// 前缀
         isolated: true,
         headless: true,
@@ -640,7 +640,7 @@ describe('browser.ts mocked', () => {
     }) as unknown as typeof fetch;
 
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         browserURL: 'http://127.0.0.1:9999',
         isolated: true,
         headless: true,
@@ -684,7 +684,7 @@ describe('browser.ts mocked', () => {
     }) as typeof fs.readFileSync;
 
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         browserURL: 'http://127.0.0.1:9222',
         isolated: true,
         headless: true,
@@ -740,7 +740,7 @@ describe('browser.ts mocked', () => {
     }) as typeof fs.readFileSync;
 
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         browserURL: 'http://127.0.0.1:19222',
         isolated: true,
         headless: true,

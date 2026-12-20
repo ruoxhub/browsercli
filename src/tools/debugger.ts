@@ -45,7 +45,7 @@ import type {DomainManifest} from './manifest.js';
 import {toElementError} from './shared/elementLocator.js';
 import {getErrorMessage} from './shared/pageResponse.js';
 import {resolveScript} from './shared/scriptResolver.js';
-import {type Context, definePageTool, type Response} from './ToolDefinition.js';
+import {type ContextPage, definePageTool, type Response} from './ToolDefinition.js';
 
 export {
   buildPausedInfoData,
@@ -65,11 +65,11 @@ export {
  * 获取当前选中的 Frame，若不存在则抛出 ToolError。
  */
 export function getFrameOrRespond(
-  context: Context,
+  context: ContextPage,
   _response: Response,
   tooltype: string,
 ): Frame {
-  const frame = context.getSelectedFrame();
+  const frame = context.getSelectedFrameOrNull();
   if (!frame) {
     throw createToolError(
       ErrorCodes.FRAME_REQUIRED,
@@ -89,7 +89,7 @@ export function getFrameOrRespond(
  * 3. result 类型检查与成功/失败分发（12 行 × 5 个工具）
  */
 export async function evaluateAndRespond<T>(options: {
-  context: Context;
+  context: ContextPage;
   response: Response;
   tooltype: string;
   evaluate: (frame: Frame) => Promise<T>;
@@ -129,24 +129,20 @@ export async function evaluateAndRespond<T>(options: {
 
 // ─── runtime-helpers.ts ──────────────────────────────────
 
-export interface DebuggerRuntime {
-  getDebuggerContext(): Promise<DebuggerManager>;
-}
-
 export async function getDebuggerFromContext(
   runtime: unknown,
 ): Promise<DebuggerManager> {
   if (
     !runtime ||
-    typeof (runtime as DebuggerRuntime).getDebuggerContext !== 'function'
+    typeof (runtime as ContextPage).ensureDebugger !== 'function'
   ) {
     throw createToolError(
       ErrorCodes.PAGE_REQUIRED,
-      '缺少调试运行时上下文。请确保：1) 已选中页面；2) 工具通过 definePageTool 上下文调用（ToolAdapter）。',
+      '缺少调试运行时上下文。请确保：1) 已选中页面；2) 工具通过 definePageTool 上下文调用（ToolExecutor）。',
     );
   }
   try {
-    return await (runtime as DebuggerRuntime).getDebuggerContext();
+    return await (runtime as ContextPage).ensureDebugger();
   } catch (err) {
     if (err instanceof ToolError) throw err;
     throw createToolError(
@@ -267,14 +263,7 @@ export const getStorage = definePageTool({
 
     try {
       if (type === 'all' || type === 'cookies') {
-        const page = context.getSelectedPage();
-        if (!page) {
-          throw createToolError(
-            ErrorCodes.PAGE_REQUIRED,
-            '当前没有选中的页面',
-            {toolName: 'get_storage'},
-          );
-        }
+        const page = request.page.rawPage;
 
         let cookies: any[] = [];
         try {
@@ -329,11 +318,7 @@ export const getStorage = definePageTool({
         type === 'localStorage' ||
         type === 'sessionStorage'
       ) {
-        const frame = getFrameOrRespond(
-          context as Context,
-          response,
-          'get_storage',
-        );
+        const frame = getFrameOrRespond(request.page, response, 'get_storage');
         Object.assign(result, await frame.evaluate(storageCode));
       }
 
@@ -407,7 +392,7 @@ export const inspectObject = definePageTool({
     const {expression, depth, showMethods, showPrototype} = request.params;
 
     try {
-      const frame = (context as Context).getSelectedFrame();
+      const frame = getFrameOrRespond(request.page, response, 'evaluate_script');
       const result = await evaluateInPageRuntime<Record<string, unknown>>(
         frame,
         `
@@ -579,7 +564,7 @@ export const monitorEvents = definePageTool({
       monitorId?: string;
       eventCount?: number;
     }>({
-      context: context as Context,
+      context: request.page,
       response,
       tooltype: 'monitor_events',
       evaluate: async frame => {
@@ -703,17 +688,9 @@ export const setLogpoints = definePageTool({
       ),
   },
   handler: async (request, response, context) => {
-    if (!context.setLogpoints) {
-      throw createToolError(
-        ErrorCodes.RUNTIME,
-        '当前运行时上下文不支持 set_logpoints。',
-        {toolName: 'set_logpoints'},
-      );
-    }
-
     try {
       const parsed = request.params.logpoints.map(parseLogpoint);
-      const logpoints = await context.setLogpoints(parsed);
+      const logpoints = await request.page.setLogpoints(parsed);
       const formatted = formatLogpoints(logpoints);
       response.appendResponseLine(formatted);
       response.setStructuredContent({
@@ -758,7 +735,7 @@ export const stopMonitor = definePageTool({
     const {monitorId} = request.params;
 
     await evaluateAndRespond<{error?: string}>({
-      context: context as Context,
+      context: request.page,
       response,
       tooltype: 'stop_monitor',
       evaluate: frame =>
@@ -873,7 +850,7 @@ function defineXhrBreakpointTool(config: {
         request,
         config.name,
         async () => {
-          const debuggerContext = await getDebuggerFromContext(context);
+          const debuggerContext = await getDebuggerFromContext(request.page);
           const client = debuggerContext.getClient();
           if (!client) {
             throw createToolError(
@@ -970,7 +947,7 @@ export const setBreakpoint = definePageTool({
     const lineNum = typeof lineNumber === 'number' ? lineNumber : 1;
 
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       let breakpoint: BreakpointInfo;
       if (hasScriptId) {
         breakpoint = await debuggerContext.setBreakpoint({
@@ -1055,7 +1032,7 @@ export const removeBreakpoint = definePageTool({
     }
 
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       await debuggerContext.removeBreakpoint(breakpointId);
       response.setStructuredContent({
         success: true,
@@ -1091,7 +1068,7 @@ export const listBreakpoints = definePageTool({
   schema: {},
   handler: async (request, response, context) => {
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       const breakpoints = debuggerContext.getBreakpoints();
 
       if (breakpoints.length === 0) {
@@ -1174,7 +1151,7 @@ export const resume = definePageTool({
   schema: {},
   handler: async (request, response, context) => {
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       await debuggerContext.resume();
       response.setStructuredContent({
         success: true,
@@ -1210,7 +1187,7 @@ export const pause = definePageTool({
   schema: {},
   handler: async (request, response, context) => {
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       const client = debuggerContext.getClient();
       if (!client) {
         throw createToolError(
@@ -1281,7 +1258,7 @@ export const listScripts = definePageTool({
   },
   handler: async (request, response, context) => {
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       let scripts = debuggerContext.getScripts();
 
       // 应用过滤
@@ -1403,7 +1380,7 @@ export const getScriptSource = definePageTool({
         throw new Error('startLine 不能大于 endLine');
       }
 
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       const resolved = await resolveScript(
         {
           getScripts: () => debuggerContext.getScripts(),
@@ -1450,7 +1427,7 @@ export const getScriptSource = definePageTool({
               .join('\n')
           : undefined;
 
-      const selectedPage = context.getSelectedPage();
+      const selectedPage = request.page.rawPage;
 
       response.setStructuredContent({
         success: true,
@@ -1598,7 +1575,7 @@ export const searchInSources = definePageTool({
 
     if (targetScriptId) {
       try {
-        const debuggerContext = await getDebuggerFromContext(context);
+        const debuggerContext = await getDebuggerFromContext(request.page);
         const scriptSource =
           await debuggerContext.getScriptSource(targetScriptId);
 
@@ -1706,7 +1683,7 @@ export const searchInSources = definePageTool({
     }
 
     const searchWithCdp = async () => {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       const result = await debuggerContext.searchInScripts(query, {
         caseSensitive,
         isRegex,
@@ -1796,7 +1773,7 @@ export const searchInSources = definePageTool({
         ReturnType<typeof getDebuggerFromContext>
       > | null = null;
       try {
-        debuggerContextForPaths = await getDebuggerFromContext(context);
+        debuggerContextForPaths = await getDebuggerFromContext(request.page);
       } catch {
         debuggerContextForPaths = null;
       }
@@ -1962,7 +1939,7 @@ export const traceFunction = definePageTool({
       );
     }
 
-    const debugger_ = await getDebuggerFromContext(context);
+    const debugger_ = await getDebuggerFromContext(request.page);
     if (!debugger_.isEnabled()) {
       throw createToolError(
         ErrorCodes.PREREQUISITE,
@@ -2130,8 +2107,8 @@ export const getRequestInitiator = definePageTool({
     const {requestId} = request.params;
 
     try {
-      const httpRequest = context.getNetworkRequestById(requestId);
-      const initiator = context.getRequestInitiator(httpRequest);
+      const httpRequest = request.page.getNetworkRequestById(requestId);
+      const initiator = request.page.getRequestInitiator(httpRequest);
 
       if (!initiator) {
         throw createToolError(
@@ -2220,7 +2197,7 @@ export const getPausedInfo = definePageTool({
   },
   handler: async (request, response, context) => {
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       const pausedInfo = await buildPausedInfoData(debuggerContext, {
         includeScopes: request.params.includeScopes,
         scopeFrames: request.params.scopeFrames,
@@ -2292,7 +2269,7 @@ export const evaluateOnCallframe = definePageTool({
     const frameIndex = rawFrameIndex ?? 0;
 
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
       const pausedState = debuggerContext.getPausedState();
 
       if (!pausedState) {
@@ -2408,7 +2385,7 @@ export const setBreakpointOnText = definePageTool({
     const {text, urlFilter, occurrence = 1, condition} = request.params;
 
     try {
-      const debuggerContext = await getDebuggerFromContext(context);
+      const debuggerContext = await getDebuggerFromContext(request.page);
 
       // 步骤 1: 在所有脚本中搜索文本
       const searchResult = await debuggerContext.searchInScripts(text, {
@@ -2592,7 +2569,7 @@ export const debuggerStep = definePageTool({
       request,
       'debugger_step',
       async () => {
-        const debuggerContext = await getDebuggerFromContext(context);
+        const debuggerContext = await getDebuggerFromContext(request.page);
         if (!debuggerContext.isPaused()) {
           throw createToolError(
             ErrorCodes.DEBUGGER_NOT_PAUSED,
@@ -2670,7 +2647,7 @@ export const debuggerWaitForPaused = definePageTool({
       request,
       'debugger_wait_for_paused',
       async () => {
-        const debuggerContext = await getDebuggerFromContext(context);
+        const debuggerContext = await getDebuggerFromContext(request.page);
         if (!debuggerContext.isPaused()) {
           try {
             await debuggerContext.waitForPaused(timeoutMs);
@@ -2723,7 +2700,7 @@ export const debuggerDisable = definePageTool({
       request,
       'debugger_disable',
       async () => {
-        const debuggerContext = await getDebuggerFromContext(context);
+        const debuggerContext = await getDebuggerFromContext(request.page);
         if (debuggerContext.isPaused()) {
           await debuggerContext.resume().catch(() => undefined);
         }

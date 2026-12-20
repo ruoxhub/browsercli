@@ -33,20 +33,31 @@ import {createToolError, ErrorCodes, ToolError} from '../utils/errors.js';
 import type {BrowserPage} from './BrowserPage.js';
 import {ConcurrencyQueue} from './ConcurrencyQueue.js';
 import type {PageHealthTracker} from './context/PageHealthTracker.js';
-import type {SessionContext} from './SessionContext.js';
-import type {ToolCallContextGuard} from './ToolCallContextGuard.js';
+import type {SessionContext, ToolTabContext} from './SessionContext.js';
 import {
   ToolResponseAccumulator,
   ToolResponseProcessor,
   ToolResultRecorder,
   ToolTelemetry,
 } from './ToolResponse.js';
-import {
-  type WorkerActivityCoordinator,
-  workerActivityCoordinator,
-} from './WorkerActivityCoordinator.js';
 
 export {ConcurrencyQueue};
+
+const CONTEXT_SENSITIVE_PREFIXES = [
+  'page',
+  'navigation',
+  'dom',
+  'debugger',
+  'network',
+  'hook',
+  'script',
+  'console',
+  'input',
+  'frames',
+  'screenshot',
+] as const;
+
+const MAX_CONSECUTIVE_REPEATS = 3;
 
 function hasZodEffects(field: zod.ZodTypeAny): boolean {
   let current: zod.ZodTypeAny = field;
@@ -82,10 +93,8 @@ export interface ToolExecutorOptions {
   session: SessionContext;
   processor?: ToolResponseProcessor;
   telemetry?: ToolTelemetry;
-  contextGuard?: ToolCallContextGuard;
   prerequisiteChecker?: ToolPrerequisiteChecker;
   resultRecorder?: ToolResultRecorder;
-  activityCoordinator?: WorkerActivityCoordinator;
   healthTracker?: PageHealthTracker;
   /** 可选自定义静态表（供单测注入 fake 工具） */
   staticHandlers?: Readonly<Record<string, AnyToolDefinition>>;
@@ -95,20 +104,20 @@ export class ToolExecutor {
   private readonly session: SessionContext;
   private readonly processor: ToolResponseProcessor;
   private readonly telemetry: ToolTelemetry;
-  private readonly contextGuard?: ToolCallContextGuard;
   private readonly prerequisiteChecker: ToolPrerequisiteChecker;
   private readonly resultRecorder: ToolResultRecorder;
-  private readonly activityCoordinator: WorkerActivityCoordinator;
   private readonly healthTracker: PageHealthTracker;
   private readonly staticHandlers: Readonly<Record<string, AnyToolDefinition>>;
   private readonly concurrencyQueue = new ConcurrencyQueue();
   private readonly dynamicFallbackCache = new Map<string, AnyToolDefinition>();
+  private readonly contextSensitiveCache = new Map<string, boolean>();
+  private lastToolName: string | null = null;
+  private consecutiveCount = 0;
 
   constructor(options: ToolExecutorOptions) {
     this.session = options.session;
     this.processor = options.processor ?? new ToolResponseProcessor();
     this.telemetry = options.telemetry ?? new ToolTelemetry(options.session);
-    this.contextGuard = options.contextGuard;
     this.healthTracker = options.healthTracker ?? options.session.healthTracker;
     this.prerequisiteChecker =
       options.prerequisiteChecker ??
@@ -118,8 +127,6 @@ export class ToolExecutor {
       new ToolResultRecorder(() =>
         options.session.sessionConfig.toToolResultRecordingConfig(),
       );
-    this.activityCoordinator =
-      options.activityCoordinator ?? workerActivityCoordinator;
     this.staticHandlers = options.staticHandlers ?? STATIC_TOOL_HANDLERS;
   }
 
@@ -128,7 +135,7 @@ export class ToolExecutor {
     rawParams: unknown,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    return await this.activityCoordinator.runTool(async () => {
+    return await this.session.activityCoordinator.runTool(async () => {
       if (!this.session.isBrowserConnected()) {
         await this.session.ensureConnectedBrowser().catch(() => undefined);
       }
@@ -299,9 +306,7 @@ export class ToolExecutor {
     if (tool.blockedByDialog !== true) {
       return;
     }
-    const dialog = targetPage
-      ? targetPage.getDialog()
-      : this.session.getDialog();
+    const dialog = targetPage?.getDialog();
     if (dialog) {
       throw createToolError(
         ErrorCodes.PREREQUISITE,
@@ -407,14 +412,66 @@ export class ToolExecutor {
 
     const rawResult = accumulator.toJSON();
     const normalized = this.processor.normalize(rawResult);
-    this.contextGuard?.recordCall(toolName);
+    this.recordToolCall(toolName);
     const targetMeta = targetPage
       ? this.session.getContextMetaForPage(targetPage)
       : undefined;
-    const enriched =
-      this.contextGuard?.enrichResponse(toolName, normalized, targetMeta) ??
-      normalized;
+    const enriched = this.enrichResponse(toolName, normalized, targetMeta);
     return this.processor.process(enriched, toolName);
+  }
+
+  private recordToolCall(toolName: string): void {
+    if (toolName === this.lastToolName) {
+      this.consecutiveCount += 1;
+    } else {
+      this.lastToolName = toolName;
+      this.consecutiveCount = 1;
+    }
+  }
+
+  private enrichResponse<T>(
+    toolName: string,
+    response: T,
+    overrideMeta?: ToolTabContext,
+  ): T {
+    if (typeof response !== 'object' || response === null) return response;
+
+    const target = response as Record<string, unknown>;
+    const structured =
+      typeof target.structuredContent === 'object' &&
+      target.structuredContent !== null
+        ? (target.structuredContent as Record<string, unknown>)
+        : target;
+
+    if (
+      toolName !== 'evaluate_script' &&
+      this.consecutiveCount >= MAX_CONSECUTIVE_REPEATS
+    ) {
+      structured.repeatWarning = `Tool "${toolName}" was called ${this.consecutiveCount} times consecutively. Check whether a different observation or navigation tool is needed.`;
+    }
+
+    if (!this.isContextSensitive(toolName)) return response;
+
+    const meta = overrideMeta ?? this.session.getContextMeta();
+    if (!meta.pageId && meta.tabIndex === null) return response;
+
+    if (!('_tabContext' in structured)) {
+      structured._tabContext = meta;
+    }
+
+    return response;
+  }
+
+  private isContextSensitive(toolName: string): boolean {
+    const cached = this.contextSensitiveCache.get(toolName);
+    if (cached !== undefined) return cached;
+
+    const lower = toolName.toLowerCase();
+    const result = CONTEXT_SENSITIVE_PREFIXES.some(prefix =>
+      lower.startsWith(prefix),
+    );
+    this.contextSensitiveCache.set(toolName, result);
+    return result;
   }
 
   private recordSuccess(

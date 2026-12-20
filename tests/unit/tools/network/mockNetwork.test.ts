@@ -12,7 +12,7 @@ import {after, before, describe, it} from 'node:test';
 
 import {NetworkMockManager} from '../../../../src/modules/network/NetworkMockManager.js';
 import {NetworkModule} from '../../../../src/modules/network/NetworkModule.js';
-import type {NetworkServices} from '../../../../src/modules/network/NetworkTypes.js';
+import type {NetworkPageServices} from '../../../../src/modules/network/NetworkTypes.js';
 import {mockNetwork} from '../../../../src/tools/network.js';
 import {removeNetworkMock} from '../../../../src/tools/network.js';
 import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
@@ -152,24 +152,15 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
       }),
     };
     const services = {
-      resolvePage: () => {
-        throw new Error('unused');
-      },
-      getPages: () => [],
-      getSelectedPage: () => null,
-      getNetworkRequests: () => [],
-      getNetworkRequestsForPage: () => [],
+      id: 'page-1',
       getNetworkRequestById: () => request as never,
       getNetworkRequestStableId: () => 5,
       getRequestInitiator: () => undefined,
       clearNetworkRequests: () => undefined,
-      clearNetworkRequestsForPage: () => undefined,
       getWebSocketConnections: () => [],
       getWebSocketConnectionById: () => ({connection: {}, frames: []}) as never,
       getWebSocketStableId: () => 0,
-      getDevToolsData: async () => undefined,
-      resolveCdpRequestId: () => undefined,
-    } as NetworkServices;
+    } as unknown as NetworkPageServices;
 
     const reqFile = path.join(tmpDir, 'nested', 'req.json');
     const respFile = path.join(tmpDir, 'nested', 'resp.json');

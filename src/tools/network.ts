@@ -6,7 +6,6 @@
 
 import fs from 'node:fs/promises';
 
-import {normalizePageId} from '../modules/browser/PageIdentity.js';
 import {
   formatNetworkOverrides,
   type NetworkMockInput,
@@ -50,7 +49,7 @@ export const analyzeWebSocketMessages = definePageTool({
   },
   handler: async (request, response, context) => {
     const result = await context.getNetworkModule!().analyzeWebSocketMessages(
-      context.getNetworkServices!(),
+      request.page,
       request.params as AnalyzeWebSocketMessagesParams,
     );
     response.setStructuredContent({
@@ -71,34 +70,14 @@ export const clearNetworkRequests = definePageTool({
     readOnlyHint: false,
   },
   schema: {
-    targetPageIdx: zod
-      .number()
-      .int()
-      .min(0)
-      .optional()
-      .describe('浏览器页面索引。省略时使用当前活动页面。'),
-    targetPageId: zod
-      .string()
-      .min(1)
-      .optional()
-      .describe('稳定浏览器页面 ID。可与 targetPageIdx 同时提供以校验一致性。'),
   },
   handler: async (request, response, context) => {
-    const {pageId, targetPageId} = request.params;
-    if (
-      pageId &&
-      targetPageId &&
-      normalizePageId(pageId) !== normalizePageId(targetPageId)
-    ) {
-      throw createToolError(
-        ErrorCodes.VALIDATION,
-        `pageId (${pageId}) 与 targetPageId (${targetPageId}) 指向不同页面`,
-        {toolName: 'clear_network_requests', pageId, targetPageId},
-      );
-    }
+    const pages = context.getPages?.() ?? [];
+    const pageIdx = pages.indexOf(request.page.rawPage);
     const result = context.getNetworkModule!().clearRequests(
-      context.getNetworkServices!(),
+      request.page,
       request.params,
+      pageIdx >= 0 ? pageIdx : 0,
     );
     response.setStructuredContent({
       ...result,
@@ -132,7 +111,7 @@ export const getWebSocketMessage = definePageTool({
   },
   handler: async (request, response, context) => {
     const result = context.getNetworkModule!().getWebSocketMessage(
-      context.getNetworkServices!(),
+      request.page,
       request.params as GetWebSocketMessageParams,
     );
     response.setStructuredContent({
@@ -199,7 +178,7 @@ export const getWebSocketMessages = definePageTool({
         | undefined,
     };
     const result = await context.getNetworkModule!().getWebSocketMessages(
-      context.getNetworkServices!(),
+      request.page,
       params,
     );
     response.setStructuredContent({
@@ -257,7 +236,7 @@ export const getNetworkRequest = definePageTool({
   },
   handler: async (request, response, context) => {
     const result = await context.getNetworkModule!().getRequest(
-      context.getNetworkServices!(),
+      request.page,
       request.params,
     );
     response.setStructuredContent({
@@ -303,7 +282,7 @@ export const listWebSocketConnections = definePageTool({
   },
   handler: async (request, response, context) => {
     const result = context.getNetworkModule!().listWebSockets(
-      context.getNetworkServices!(),
+      request.page,
       request.params,
     );
     response.setStructuredContent({
@@ -350,17 +329,6 @@ export const listNetworkRequests = definePageTool({
       .default(false)
       .optional()
       .describe('设为 true 可包含 chrome-extension:// 扩展请求。'),
-    targetPageIdx: zod
-      .number()
-      .int()
-      .min(0)
-      .optional()
-      .describe('浏览器页面索引。省略时使用当前活动页面。'),
-    targetPageId: zod
-      .string()
-      .min(1)
-      .optional()
-      .describe('稳定浏览器页面 ID。可与 targetPageIdx 同时提供以校验一致性。'),
     waitForRequest: zod
       .string()
       .optional()
@@ -387,21 +355,12 @@ export const listNetworkRequests = definePageTool({
       .describe('在响应中包含与签名相关的证据关联。'),
   },
   handler: async (request, response, context) => {
-    const {pageId, targetPageId} = request.params;
-    if (
-      pageId &&
-      targetPageId &&
-      normalizePageId(pageId) !== normalizePageId(targetPageId)
-    ) {
-      throw createToolError(
-        ErrorCodes.VALIDATION,
-        `pageId (${pageId}) 与 targetPageId (${targetPageId}) 指向不同页面`,
-        {toolName: 'list_network_requests', pageId, targetPageId},
-      );
-    }
+    const pages = context.getPages?.() ?? [];
+    const pageIdx = pages.indexOf(request.page.rawPage);
     const result = await context.getNetworkModule!().listRequests(
-      context.getNetworkServices!(),
+      request.page,
       request.params,
+      pageIdx >= 0 ? pageIdx : 0,
     );
     response.setStructuredContent({
       ...result,
@@ -512,14 +471,6 @@ export const mockNetwork = definePageTool({
       );
     }
 
-    if (!context.mockNetwork || !context.listNetworkMocks) {
-      throw createToolError(
-        ErrorCodes.RUNTIME,
-        '当前运行时上下文不支持 mock_network。',
-        {toolName: 'mock_network'},
-      );
-    }
-
     const filter = {
       urlPattern: route,
       resourceType: resourceType as ResourceType | undefined,
@@ -534,7 +485,7 @@ export const mockNetwork = definePageTool({
         body === undefined &&
         upstream === undefined
       ) {
-        overrides = context.listNetworkMocks(filter);
+        overrides = request.page.listNetworkMocks(filter);
       } else {
         let input: NetworkMockInput = {
           ...filter,
@@ -555,7 +506,7 @@ export const mockNetwork = definePageTool({
             },
           };
         }
-        overrides = [await context.mockNetwork(input)];
+        overrides = [await request.page.mockNetwork(input)];
         configured = true;
       }
 
@@ -605,16 +556,8 @@ export const removeNetworkMock = definePageTool({
   schema: mockFilterSchema,
   handler: async (request, response, context) => {
     const {route, resourceType} = request.params;
-    if (!context.removeNetworkMocks) {
-      throw createToolError(
-        ErrorCodes.RUNTIME,
-        '当前运行时上下文不支持 remove_network_mock。',
-        {toolName: 'remove_network_mock'},
-      );
-    }
-
     try {
-      const count = await context.removeNetworkMocks({
+      const count = await request.page.removeNetworkMocks({
         urlPattern: route,
         resourceType: resourceType as ResourceType | undefined,
       });

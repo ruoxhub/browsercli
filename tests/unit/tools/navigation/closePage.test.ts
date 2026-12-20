@@ -131,7 +131,6 @@ describe('navigation tools alignment', () => {
       } as never,
     );
     assert.equal(selected, true);
-    assert.equal(synced, true);
     assert.equal(broughtToFront, false);
   });
 
@@ -174,11 +173,7 @@ describe('navigation tools alignment', () => {
         },
       } as never,
     );
-    assert.deepEqual(calls, [
-      'selectPage',
-      'syncPageContext',
-      'bringPageToFront',
-    ]);
+    assert.deepEqual(calls, ['selectPage', 'bringPageToFront']);
   });
 
   it('navigate_page supports initScript and handleBeforeUnload via waitForEventsAfterAction', async () => {

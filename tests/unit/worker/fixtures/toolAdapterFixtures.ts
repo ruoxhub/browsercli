@@ -6,9 +6,9 @@
 
 import {zod} from '../../../../src/third_party/index.js';
 import {ToolCategory} from '../../../../src/tools/categories.js';
-import {defineTool} from '../../../../src/tools/ToolDefinition.js';
+import {definePageTool, defineTool} from '../../../../src/tools/ToolDefinition.js';
 
-export const frameFunctionFixture = defineTool({
+export const frameFunctionFixture = definePageTool({
   name: 'frame_function_fixture',
   description: 'Test-only frame evaluate fixture',
   annotations: {
@@ -17,9 +17,9 @@ export const frameFunctionFixture = defineTool({
   },
   schema: {},
   handler: async (request, response, context) => {
-    const evaluated = await context
-      .getSelectedFrame()
-      .evaluate('window.__fixtureValue');
+    const evaluated = await request.page
+      .getSelectedFrameOrNull?.()
+      ?.evaluate('window.__fixtureValue');
     response.setStructuredContent({
       evaluated,
       received: request.params,

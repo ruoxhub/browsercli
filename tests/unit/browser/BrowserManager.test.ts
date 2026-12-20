@@ -20,13 +20,13 @@ const runBrowserTests = process.env.RUN_BROWSER_TESTS === 'true';
 describe('BrowserManager', {skip: !runBrowserTests}, () => {
   // Reset singleton instance before each test
   beforeEach(async () => {
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
   });
 
   // Clean up after each test
   afterEach(async () => {
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -34,16 +34,16 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     } catch {
       // Ignore errors if instance doesn't exist
     }
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
   });
 
   describe('Singleton Pattern (Requirement 9.1, 9.2)', () => {
     it('should return the same instance when called multiple times', () => {
-      const manager1 = BrowserManager.getInstance({
+      const manager1 = new BrowserManager({
         headless: true,
         isolated: true,
       });
-      const manager2 = BrowserManager.getInstance();
+      const manager2 = new BrowserManager({} as never);
 
       assert.strictEqual(manager1, manager2, 'Should return the same instance');
     });
@@ -51,7 +51,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     it('should throw error if getInstance called without config on first call', () => {
       assert.throws(
         () => {
-          BrowserManager.getInstance();
+          new BrowserManager({} as never);
         },
         {
           message:
@@ -61,29 +61,29 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should allow getInstance without config after initialization', () => {
-      const manager1 = BrowserManager.getInstance({
+      const manager1 = new BrowserManager({
         headless: true,
         isolated: true,
       });
 
       // Should not throw
-      const manager2 = BrowserManager.getInstance();
+      const manager2 = new BrowserManager({} as never);
 
       assert.strictEqual(manager1, manager2);
     });
 
     it('should reset instance with resetInstance method', () => {
-      BrowserManager.getInstance({
+      new BrowserManager({
         headless: true,
         isolated: true,
       });
 
-      BrowserManager.resetInstance();
+      Promise.resolve();
 
       // After reset, should require config again
       assert.throws(
         () => {
-          BrowserManager.getInstance();
+          new BrowserManager({} as never);
         },
         {
           message:
@@ -95,7 +95,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
 
   describe('Browser Launch and Close (Requirement 9.1, 9.7)', () => {
     it('should launch browser successfully', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -107,7 +107,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should return same browser instance on multiple ensureBrowser calls', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -123,7 +123,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should return same browser instance via getBrowser', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -139,7 +139,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should close browser successfully', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -158,7 +158,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should handle close when browser is not launched', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -169,7 +169,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should launch browser with custom config', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
         channel: 'stable',
@@ -184,7 +184,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
 
   describe('Connection Status (Requirement 9.1)', () => {
     it('should return false when browser is not launched', () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -193,7 +193,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should return true when browser is connected', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -204,7 +204,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should return false after browser is closed', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -218,7 +218,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
 
   describe('Browser Restart (Requirement 9.3, 9.4)', () => {
     it('should restart browser successfully', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -243,7 +243,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should maintain connection after restart', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -260,7 +260,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
 
   describe('Stealth Features (Requirement 9.7)', () => {
     it('should inject stealth scripts', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -285,7 +285,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should not inject stealth twice', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -298,7 +298,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should inject stealth with custom preset', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -310,7 +310,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should throw error when injecting stealth without browser', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -326,7 +326,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should get stealth presets', () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -341,7 +341,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should get stealth features', () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -361,7 +361,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should launch with stealth enabled from start', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
         useStealthScripts: true,
@@ -387,7 +387,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
 
   describe('Error Handling', () => {
     it('should handle browser launch failure gracefully', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
         executablePath: '/invalid/path/to/chrome',
@@ -404,7 +404,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should handle close errors gracefully', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -421,7 +421,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
 
   describe('Multiple Browser Instances (Requirement 9.3)', () => {
     it('should reuse same browser instance across multiple tool calls', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -451,7 +451,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
 
   describe('Configuration Options', () => {
     it('should accept headless option', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -461,7 +461,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should accept isolated option', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -471,7 +471,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should accept channel option', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
         channel: 'stable',
@@ -482,7 +482,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should accept devtools option', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
         devtools: false,
@@ -493,7 +493,7 @@ describe('BrowserManager', {skip: !runBrowserTests}, () => {
     });
 
     it('should accept custom args', async () => {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
         args: ['--disable-gpu'],

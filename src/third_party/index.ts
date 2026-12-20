@@ -15,6 +15,7 @@ export type {
   BrowserContext,
   Page,
   Frame,
+  Locator,
   CDPSession,
   JSHandle,
   ElementHandle,

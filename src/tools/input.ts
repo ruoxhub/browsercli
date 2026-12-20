@@ -15,18 +15,18 @@ import {parseKey} from '../utils/keyboard.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {NO_ACTIVE_PAGE_MESSAGE} from './shared/activePageResolver.js';
 import {
   browserTimeoutSchema,
   withDebuggerTrapBypass,
   withOperationTimeout,
 } from './shared/browserRuntime.js';
+import {NO_ACTIVE_PAGE_MESSAGE} from './shared/elementLocator.js';
 import {
   classifyElementError,
   resolveTargetLocator,
   toElementError,
 } from './shared/elementLocator.js';
-import {type Context, definePageTool, type Response} from './ToolDefinition.js';
+import {type ContextPage, definePageTool, type Response} from './ToolDefinition.js';
 
 // ─── fillElement.ts ──────────────────────────────────────
 
@@ -161,7 +161,7 @@ export interface InputActionOptions {
  * 则直接执行 action 并保持向后兼容。
  */
 export async function runInputAction<T>(
-  context: Context,
+  context: ContextPage,
   response: Response,
   action: () => Promise<T>,
   options: InputActionOptions = {},
@@ -169,7 +169,11 @@ export async function runInputAction<T>(
   let result!: T;
   let dialogOpened: {type: string; message: string} | undefined;
 
-  if (typeof context.waitForEventsAfterAction === 'function') {
+  {
+    if (typeof context.waitForEventsAfterAction !== 'function') {
+      result = await action();
+      return result;
+    }
     const waitResult = await context.waitForEventsAfterAction(async () => {
       result = await action();
     }, options.waitOptions);
@@ -182,8 +186,6 @@ export async function runInputAction<T>(
         `Action triggered a "${dialogOpened.type}" dialog ("${dialogOpened.message}"). Call handle_dialog to accept or dismiss it.`,
       );
     }
-  } else {
-    result = await action();
   }
 
   if (options.includeSnapshot && response.includeSnapshot && !dialogOpened) {
@@ -251,12 +253,12 @@ export const click = definePageTool({
     try {
       const targetDescription =
         (await runInputAction(
-          context,
+          request.page,
           response,
           () =>
-            withDebuggerTrapBypass(context, async () => {
+            withDebuggerTrapBypass(request.page, async () => {
               const {locator, targetDescription} = resolveTargetLocator(
-                context,
+                request.page,
                 {
                   uid,
                   selector,
@@ -373,7 +375,7 @@ export const clickAt = definePageTool({
       dblClick = false,
       includeSnapshot,
     } = request.params;
-    const ctx = context as Context;
+    const ctx = request.page;
     const hasX = x !== undefined;
     const hasY = y !== undefined;
 
@@ -400,7 +402,7 @@ export const clickAt = definePageTool({
         async () => {
           if (hasX && hasY) {
             const page =
-              ctx.getSelectedPage?.() ?? ctx.getSelectedFrame?.()?.page();
+              ctx.rawPage ?? ctx.rawPage;
             if (!page) {
               throw createToolError(
                 ErrorCodes.PAGE_REQUIRED,
@@ -430,7 +432,7 @@ export const clickAt = definePageTool({
               uid,
               toolName: 'click_at',
             });
-            const page = ctx.getSelectedPage?.();
+            const page = ctx.rawPage;
             if (!page) {
               throw createToolError(
                 ErrorCodes.PAGE_REQUIRED,
@@ -478,7 +480,7 @@ export const clickAt = definePageTool({
             return;
           }
 
-          const frame = ctx.getSelectedFrame();
+          const frame = ctx.getSelectedFrameOrNull() ?? ctx.rawPage.mainFrame();
           const resolution = await resolveClickPoint(frame, selector!);
 
           if (resolution.kind === 'jsClick') {
@@ -569,7 +571,7 @@ export const drag = definePageTool({
   handler: async (request, response, context) => {
     const {fromUid, toUid, fromSelector, toSelector, includeSnapshot} =
       request.params;
-    const ctx = context as Context;
+    const ctx = request.page;
 
     if ((!fromUid && !fromSelector) || (!toUid && !toSelector)) {
       throw createToolError(
@@ -579,7 +581,7 @@ export const drag = definePageTool({
       );
     }
 
-    const page = ctx.getSelectedPage?.() ?? ctx.getSelectedFrame().page();
+    const page = ctx.rawPage;
 
     try {
       const result = await runInputAction(
@@ -704,12 +706,12 @@ export const fill = definePageTool({
     try {
       const {found, isSelect, isToggle, targetDescription} =
         await runInputAction(
-          context,
+          request.page,
           response,
           () =>
-            withDebuggerTrapBypass(context, async () => {
+            withDebuggerTrapBypass(request.page, async () => {
               const {locator, targetDescription} = resolveTargetLocator(
-                context,
+                request.page,
                 {
                   uid,
                   selector,
@@ -799,7 +801,7 @@ export const fillForm = definePageTool({
   },
   handler: async (request, response, context) => {
     const {elements, timeoutMs, includeSnapshot} = request.params;
-    const ctx = context as Context;
+    const ctx = request.page;
 
     if (!Array.isArray(elements) || elements.length === 0) {
       throw createToolError(
@@ -892,10 +894,10 @@ export const hover = definePageTool({
 
     try {
       const targetDescription = await runInputAction(
-        context,
+        request.page,
         response,
         async () => {
-          const {locator, targetDescription} = resolveTargetLocator(context, {
+          const {locator, targetDescription} = resolveTargetLocator(request.page, {
             uid,
             selector,
             toolName: 'hover',
@@ -951,8 +953,8 @@ export const pressKey = definePageTool({
   },
   handler: async (request, response, context) => {
     const {key, includeSnapshot} = request.params;
-    const ctx = context as Context;
-    const frame = ctx.getSelectedFrame();
+    const ctx = request.page;
+    const frame = ctx.getSelectedFrameOrNull() ?? ctx.rawPage.mainFrame();
     const page = frame.page();
 
     try {
@@ -1045,8 +1047,8 @@ export const uploadFile = definePageTool({
   handler: async (request, response, context) => {
     const {uid, selector, filePath, filePaths, includeSnapshot} =
       request.params;
-    const ctx = context as Context;
-    const frame = ctx.getSelectedFrame();
+    const ctx = request.page;
+    const frame = ctx.getSelectedFrameOrNull();
     if (!uid && !frame) {
       throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
         toolName: 'upload_file',
@@ -1075,7 +1077,7 @@ export const uploadFile = definePageTool({
       selector,
       toolName: 'upload_file',
     });
-    const page = ctx.getSelectedPage?.() ?? frame.page();
+    const page = ctx.rawPage;
     let nativeError: string | undefined;
     let fileChooserError: string | undefined;
 

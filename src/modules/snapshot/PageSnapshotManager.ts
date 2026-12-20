@@ -204,5 +204,3 @@ export class PageSnapshotManager {
     return lines.join('\n');
   }
 }
-
-export const globalPageSnapshotManager = new PageSnapshotManager();

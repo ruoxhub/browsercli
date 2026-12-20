@@ -109,10 +109,6 @@ export const checkBrowserHealth = defineBrowserTool({
       url = page.url();
       title = await withOperationTimeout(page.title(), '读取页面标题');
       await withOperationTimeout(page.evaluate('1+1'), '执行页面健康探针');
-      const pageId = context.getPageId?.(page);
-      if (pageId) {
-        context.recordPageHealthy?.(pageId);
-      }
     } catch (error) {
       const message = normalizeBrowserRuntimeError(error);
       issues.push({
@@ -202,13 +198,11 @@ export const detectCaptcha = definePageTool({
   },
   handler: async (request, response, context) => {
     const {action, timeout} = request.params;
-    const page = context.getSelectedPage();
+    const page = request.page.rawPage;
     if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '未选中页面，请先使用 select_page 选择目标页面。',
-        {toolName: 'detect_captcha'},
-      );
+      throw createToolError(ErrorCodes.PAGE_REQUIRED, '当前没有活动的页面', {
+        toolName: 'detect_captcha',
+      });
     }
     try {
       if (action === 'wait_for_clear') {
@@ -267,13 +261,11 @@ export const scrollBy = definePageTool({
   handler: async (request, response, context) => {
     const {direction, pixels = 1000} = request.params;
 
-    const page = context.getSelectedPage();
+    const page = request.page.rawPage;
     if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '未选中页面，请先使用 select_page 选择目标页面。',
-        {toolName: 'scroll_by'},
-      );
+      throw createToolError(ErrorCodes.PAGE_REQUIRED, '当前没有活动的页面', {
+        toolName: 'scroll_by',
+      });
     }
 
     try {
@@ -360,17 +352,15 @@ export const waitFor = definePageTool({
       includeSnapshot = true,
     } = request.params;
 
-    const page = context.getSelectedPage();
+    const page = request.page.rawPage;
     if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '未选中页面，请先使用 select_page 选择目标页面。',
-        {toolName: 'wait_for'},
-      );
+      throw createToolError(ErrorCodes.PAGE_REQUIRED, '当前没有活动的页面', {
+        toolName: 'wait_for',
+      });
     }
 
     try {
-      await context.waitForTextOnPage({text, timeout, visible});
+      await request.page.waitForTextOnPage({text, timeout, visible});
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       const isTimeout = /timed?\s*out/i.test(msg);
@@ -423,13 +413,11 @@ export const waitForElement = definePageTool({
   handler: async (request, response, context) => {
     const {selector, timeout} = request.params;
 
-    const page = context.getSelectedPage();
+    const page = request.page.rawPage;
     if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '未选中页面，请先使用 select_page 选择目标页面。',
-        {toolName: 'wait_for_element'},
-      );
+      throw createToolError(ErrorCodes.PAGE_REQUIRED, '当前没有活动的页面', {
+        toolName: 'wait_for_element',
+      });
     }
 
     try {

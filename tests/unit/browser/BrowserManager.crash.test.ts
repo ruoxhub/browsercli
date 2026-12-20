@@ -32,7 +32,7 @@ describe('BrowserManager crash handling', () => {
   const originalSetTimeout = global.setTimeout;
 
   beforeEach(async () => {
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
   });
 
   afterEach(async () => {
@@ -40,7 +40,7 @@ describe('BrowserManager crash handling', () => {
     global.clearInterval = originalClearInterval;
     global.setTimeout = originalSetTimeout;
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -48,11 +48,11 @@ describe('BrowserManager crash handling', () => {
     } catch {
       // no-op
     }
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
   });
 
   it('setupCrashDetection registers handlers and periodic check triggers crash handling', () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     }) as unknown as BrowserManagerCrashHarness;
@@ -102,7 +102,7 @@ describe('BrowserManager crash handling', () => {
   });
 
   it('setupCrashDetection clears existing interval and skips when browser is absent', () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     }) as unknown as BrowserManagerCrashHarness;
@@ -135,7 +135,7 @@ describe('BrowserManager crash handling', () => {
   });
 
   it('handleBrowserCrash restarts browser and always resets restarting flag', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     }) as unknown as BrowserManagerCrashHarness;
@@ -178,7 +178,7 @@ describe('BrowserManager crash handling', () => {
   });
 
   it('handleBrowserCrash early returns when already restarting', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     }) as unknown as BrowserManagerCrashHarness;

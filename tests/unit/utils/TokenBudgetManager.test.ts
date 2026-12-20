@@ -43,7 +43,7 @@ describe('TokenBudgetManager', () => {
   });
 
   it('records tool calls and reports stats', () => {
-    const manager = TokenBudgetManager.getInstance();
+    const manager = new TokenBudgetManager();
     manager.recordToolCall('collect_code', {a: 1}, {data: 'x'.repeat(100)});
     manager.recordToolCall('page_evaluate', {b: 2}, {data: 'y'.repeat(80)});
 
@@ -56,7 +56,7 @@ describe('TokenBudgetManager', () => {
 
   it('emits warning levels and triggers auto cleanup path', () => {
     const manager =
-      TokenBudgetManager.getInstance() as unknown as MutableTokenBudgetManager;
+      new TokenBudgetManager() as unknown as MutableTokenBudgetManager;
     const detailed =
       DetailedDataManager.getInstance() as unknown as MutableDetailedDataManager;
     let clearCount = 0;
@@ -97,7 +97,7 @@ describe('TokenBudgetManager', () => {
 
   it('generates actionable suggestions by usage level and top tool', () => {
     const manager =
-      TokenBudgetManager.getInstance() as unknown as MutableTokenBudgetManager;
+      new TokenBudgetManager() as unknown as MutableTokenBudgetManager;
 
     manager.currentUsage = 195000;
     const critical = manager.generateSuggestions([
@@ -115,7 +115,7 @@ describe('TokenBudgetManager', () => {
 
   it('resets state completely', () => {
     const manager =
-      TokenBudgetManager.getInstance() as unknown as MutableTokenBudgetManager;
+      new TokenBudgetManager() as unknown as MutableTokenBudgetManager;
     manager.recordToolCall('a', {p: 1}, {q: 2});
     manager.warnings.add(0.8);
 

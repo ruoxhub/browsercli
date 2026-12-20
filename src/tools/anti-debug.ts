@@ -321,7 +321,8 @@ export const antiAntiDebug = definePageTool({
     const features = request.params.features ?? ALL_ANTI_ANTI_DEBUG_FEATURES;
 
     await runHook(response, ANTI_ANTI_DEBUG_TOOLTYPE, async () => {
-      const frame = (context as Context).getSelectedFrame();
+      const frame =
+        request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
       await frame.evaluate(buildAntiAntiDebugScript(features));
       return `Anti-Anti-Debug 已安装，启用功能：${features.join(', ')}（共 ${features.length} 项）`;
     });
@@ -355,7 +356,8 @@ export const bypassDebugger = definePageTool({
       request.params.targets ?? DEFAULT_BYPASS_TARGETS;
 
     await runHook(response, BYPASS_DEBUGGER_TOOLTYPE, async () => {
-      const frame = (context as Context).getSelectedFrame();
+      const frame =
+        request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
       await frame.evaluate(buildBypassDebuggerScript(targets));
       return `Bypass Debugger 已安装，Hook 目标：${targets.join(', ')}`;
     });

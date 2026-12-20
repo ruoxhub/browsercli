@@ -139,7 +139,7 @@ describe('input fill tools', () => {
           output.response as never,
           {
             getSelectedFrame: () => frame,
-            getExistingDebuggerContext: () => ({
+            getExistingDebugger: () => ({
               getPausedState: () => ({reason: 'debugCommand'}),
               getClient: () => ({
                 send: async (

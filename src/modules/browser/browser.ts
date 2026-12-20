@@ -61,8 +61,6 @@ export {
 };
 export type {BrowserManagerConfig, Channel};
 
-let browserManager: BrowserManager | undefined;
-
 export function isPatchrightDetachedFrameError(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
@@ -85,23 +83,6 @@ export function isPatchrightSessionClosedError(error: unknown): boolean {
     error.message.includes('session closed') &&
     (error.stack?.includes('patchright-core') ?? false)
   );
-}
-
-export async function ensureBrowserConnected(options: {
-  browserURL?: string;
-  wsEndpoint?: string;
-  wsHeaders?: Record<string, string>;
-  devtools: boolean;
-}) {
-  const config: BrowserManagerConfig = {
-    browserURL: options.browserURL,
-    wsEndpoint: options.wsEndpoint,
-    wsHeaders: options.wsHeaders,
-    devtools: options.devtools,
-  };
-
-  const manager = BrowserManager.getInstance(config);
-  return manager.ensureBrowser();
 }
 
 interface McpLaunchOptions {
@@ -169,25 +150,6 @@ export async function launch(options: McpLaunchOptions): Promise<Browser> {
   }
 }
 
-export async function ensureBrowserLaunched(
-  options: McpLaunchOptions,
-): Promise<Browser> {
-  const config: BrowserManagerConfig = {
-    headless: options.headless,
-    executablePath: options.executablePath,
-    channel: options.channel,
-    isolated: options.isolated,
-    userDataDir: options.userDataDir,
-    acceptInsecureCerts: options.acceptInsecureCerts,
-    viewport: options.viewport,
-    args: options.args,
-    devtools: options.devtools,
-  };
-
-  const manager = BrowserManager.getInstance(config);
-  return manager.ensureBrowser();
-}
-
 /**
  * Wrap 'The browser is already running' errors with a user-facing hint.
  * Returns null for any other error so callers can apply their own wrapping.
@@ -238,7 +200,7 @@ export class BrowserManager {
   public onDisconnected?: () => void;
   public onReconnected?: (browser: Browser, context?: BrowserContext) => void;
 
-  private constructor(config: BrowserManagerConfig) {
+  constructor(config: BrowserManagerConfig) {
     const remoteDebuggingUrl = config.remoteDebuggingUrl;
     this.config = {
       headless: false,
@@ -255,36 +217,6 @@ export class BrowserManager {
         (remoteDebuggingUrl?.startsWith('ws') ? remoteDebuggingUrl : undefined),
       ...config,
     };
-  }
-
-  static getInstance(config?: BrowserManagerConfig): BrowserManager {
-    if (!browserManager) {
-      if (!config) {
-        throw new Error(
-          'BrowserManager must be initialized with config on first call',
-        );
-      }
-      browserManager = new BrowserManager(config);
-    }
-    return browserManager;
-  }
-
-  /**
-   * Close and forget the singleton browser.
-   *
-   * @returns `true` when no instance is left behind (nothing to close, or the
-   * close succeeded), `false` when `close()` failed and the instance was kept.
-   */
-  static async resetInstance(): Promise<boolean> {
-    if (!browserManager) return true;
-    try {
-      await browserManager.close();
-    } catch (err) {
-      logger.debug('Error closing browser during reset:', err);
-      return false;
-    }
-    browserManager = undefined;
-    return true;
   }
 
   async ensureBrowser(): Promise<Browser> {

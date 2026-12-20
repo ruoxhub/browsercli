@@ -24,20 +24,20 @@ import {
 import {BrowserManager} from '../../../src/modules/browser/index.js';
 import type {ToolMeta} from '../../../src/tools/tools-meta.js';
 import {JobStore} from '../../../src/worker/JobStore.js';
+import {WorkerActivityCoordinator} from '../../../src/worker/WorkerActivityCoordinator.js';
 
 interface Gate {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 }
 
-function createStubAdapter() {
+function createStubExecutor() {
   const pending: Gate[] = [];
   return {
     pending,
-    executeTool: async (
+    execute: async (
       _meta: ToolMeta,
       params: Record<string, unknown>,
-      _sessionId?: string,
       _signal?: AbortSignal,
     ): Promise<unknown> => {
       if (params.immediate !== undefined) {
@@ -115,7 +115,7 @@ function stubMeta(name: string): ToolMeta {
 interface Fixture {
   deps: DaemonDeps;
   handle: DaemonHandle;
-  adapter: ReturnType<typeof createStubAdapter>;
+  adapter: ReturnType<typeof createStubExecutor>;
   jobStore: JobStore;
   stopCalls: {count: number};
 }
@@ -132,6 +132,7 @@ function createStubContextProvider(): DaemonDeps['contextProvider'] {
   let manager: {getConfig: () => unknown; isConnected: () => boolean} | null =
     null;
   return {
+    activityCoordinator: new WorkerActivityCoordinator(),
     isBrowserConnected: () => manager?.isConnected() === true,
     getBrowser: () => null,
     getBrowserManager: () => manager,
@@ -158,32 +159,23 @@ function stubBrowserManager(): {restore: () => void; configs: unknown[]} {
     isConnected: () => true,
     contexts: () => [{pages: () => []}],
   };
-  const reset = mock.method(BrowserManager, 'resetInstance', async () => true);
-  const getInstance = mock.method(
-    BrowserManager,
-    'getInstance',
-    (config: unknown) => {
-      configs.push(config);
-      return {
-        ensureBrowser: async () => fakeBrowser,
-        getContext: () => fakeBrowser.contexts()[0],
-        getBrowser: () => fakeBrowser,
-        getConfig: () => config,
-        isConnected: () => true,
-      };
-    },
-  );
+  const mocks = [
+    mock.method(BrowserManager.prototype, 'ensureBrowser', async () => fakeBrowser as never),
+    mock.method(BrowserManager.prototype, 'getContext', () => fakeBrowser.contexts()[0] as never),
+    mock.method(BrowserManager.prototype, 'getBrowser', () => fakeBrowser as never),
+    mock.method(BrowserManager.prototype, 'isConnected', () => true),
+    mock.method(BrowserManager.prototype, 'close', async () => undefined),
+  ];
   return {
     configs,
     restore: () => {
-      reset.mock.restore();
-      getInstance.mock.restore();
+      for (const stub of mocks) stub.mock.restore();
     },
   };
 }
 
 async function startFixture(): Promise<Fixture> {
-  const adapter = createStubAdapter();
+  const adapter = createStubExecutor();
   const jobStore = new JobStore();
   const stopCalls = {count: 0};
   const deps = {
@@ -192,7 +184,7 @@ async function startFixture(): Promise<Fixture> {
     startedAt: Date.now(),
     runtime: {contextProvider: {}, browserManager: {}},
     contextProvider: createStubContextProvider(),
-    toolAdapter: adapter,
+    toolExecutor: adapter,
     jobStore,
     wsHub: new WsHub(),
     listToolsMeta: () => [stubMeta('alpha'), stubMeta('beta')],
@@ -456,6 +448,40 @@ describe('daemonServer', () => {
       });
     } finally {
       preview.mock.restore();
+      stub.restore();
+    }
+  });
+
+  it('browser.disconnect validates force as an optional literal boolean with no extra keys', async () => {
+    const stub = stubBrowserManager();
+    try {
+      await withFixture(async (_fixture, client) => {
+        for (const body of [{}, {force: false}, {force: true}]) {
+          const id = await client.request('browser.disconnect', {body});
+          const response = await client.responseFor(id);
+          assert.deepStrictEqual(
+            response['error'],
+            undefined,
+            `expected valid disconnect body for ${JSON.stringify(body)}`,
+          );
+        }
+
+        for (const body of [
+          {force: 'true'},
+          {force: 1},
+          {force: true, extra: 1},
+        ]) {
+          const id = await client.request('browser.disconnect', {body});
+          const response = await client.responseFor(id);
+          const error = response['error'] as {code?: string};
+          assert.equal(
+            error.code,
+            'VALIDATION',
+            `expected VALIDATION for ${JSON.stringify(body)}`,
+          );
+        }
+      });
+    } finally {
       stub.restore();
     }
   });

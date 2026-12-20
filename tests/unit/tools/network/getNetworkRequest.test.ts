@@ -11,7 +11,7 @@ import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 
 import {NetworkModule} from '../../../../src/modules/network/NetworkModule.js';
-import type {NetworkServices} from '../../../../src/modules/network/NetworkTypes.js';
+import type {NetworkPageServices} from '../../../../src/modules/network/NetworkTypes.js';
 
 function createRequest(responseBody: string) {
   return {
@@ -29,27 +29,18 @@ function createRequest(responseBody: string) {
   };
 }
 
-function createServices(body: string): NetworkServices {
+function createServices(body: string): NetworkPageServices {
   const request = createRequest(body);
   return {
-    resolvePage: () => {
-      throw new Error('unused');
-    },
-    getPages: () => [],
-    getSelectedPage: () => null,
-    getNetworkRequests: () => [],
-    getNetworkRequestsForPage: () => [],
+    id: 'page-1',
     getNetworkRequestById: () => request as never,
     getNetworkRequestStableId: () => 101,
     getRequestInitiator: () => undefined,
     clearNetworkRequests: () => undefined,
-    clearNetworkRequestsForPage: () => undefined,
     getWebSocketConnections: () => [],
     getWebSocketConnectionById: () => ({connection: {}, frames: []}) as never,
     getWebSocketStableId: () => 0,
-    getDevToolsData: async () => undefined,
-    resolveCdpRequestId: () => undefined,
-  } as NetworkServices;
+  } as unknown as NetworkPageServices;
 }
 
 describe('getNetworkRequest body handling', () => {

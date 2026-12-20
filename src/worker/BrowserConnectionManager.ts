@@ -15,7 +15,6 @@ import type {BrowserManagerConfig} from '../modules/browser/index.js';
 import {BrowserManager} from '../modules/browser/index.js';
 
 import type {SessionContext} from './SessionContext.js';
-import {workerActivityCoordinator} from './WorkerActivityCoordinator.js';
 
 export interface ConnectResult {
   connected: boolean;
@@ -42,16 +41,6 @@ export interface ConnectBrowserOptions {
 
 export interface DisconnectBrowserOptions {
   force?: boolean;
-}
-
-let inFlightConnectPromise: Promise<ConnectResult> | null = null;
-let inFlightConnectTarget: BrowserManagerConfig | null = null;
-
-/**
- * 获取当前正在执行中的浏览器连接目标配置（若有）。
- */
-export function getInFlightBrowserConnectTarget(): BrowserManagerConfig | null {
-  return inFlightConnectTarget;
 }
 
 /**
@@ -164,11 +153,14 @@ export async function connectBrowser(
 
     // 并发去重：若当前已有针对相同目标的连接正在执行中，直接共享并等待该 Promise，避免并发锁竞争产生 WORKER_BUSY
     if (
-      inFlightConnectPromise &&
-      inFlightConnectTarget &&
-      isSameBrowserTarget(inFlightConnectTarget, config)
+      contextProvider.inFlightBrowserConnectPromise &&
+      contextProvider.inFlightBrowserConnectTarget &&
+      isSameBrowserTarget(
+        contextProvider.inFlightBrowserConnectTarget,
+        config,
+      )
     ) {
-      return await inFlightConnectPromise;
+      return (await contextProvider.inFlightBrowserConnectPromise) as ConnectResult;
     }
   }
 
@@ -180,20 +172,27 @@ export async function connectBrowser(
 
   const connectPromise = (async () => {
     try {
-      return await workerActivityCoordinator.runBrowserOperation(
+      return await contextProvider.activityCoordinator.runBrowserOperation(
         'connect',
         async () => {
           let lastError: unknown;
           for (let attempt = 0; attempt < maxRetries; attempt++) {
             try {
-              if ((await BrowserManager.resetInstance()) === false) {
-                throw new Error(
-                  'Failed to tear down the previous browser before reconnecting',
-                );
+              const previousManager = contextProvider.getBrowserManager?.() ?? null;
+              if (previousManager) {
+                try {
+                  await previousManager.close();
+                } catch (err) {
+                  throw new Error(
+                    'Failed to tear down the previous browser before reconnecting',
+                    {cause: err},
+                  );
+                }
+                contextProvider.setBrowserManager(null);
               }
               contextProvider.setBrowser(null);
               contextProvider.clearContext();
-              const manager = BrowserManager.getInstance(config);
+              const manager = new BrowserManager(config);
               const browser = await manager.ensureBrowser();
               const context =
                 manager.getContext() ?? browser.contexts()[0] ?? null;
@@ -221,15 +220,15 @@ export async function connectBrowser(
         },
       );
     } finally {
-      if (inFlightConnectPromise === connectPromise) {
-        inFlightConnectPromise = null;
-        inFlightConnectTarget = null;
+      if (contextProvider.inFlightBrowserConnectPromise === connectPromise) {
+        contextProvider.inFlightBrowserConnectPromise = null;
+        contextProvider.inFlightBrowserConnectTarget = null;
       }
     }
   })();
 
-  inFlightConnectPromise = connectPromise;
-  inFlightConnectTarget = config;
+  contextProvider.inFlightBrowserConnectPromise = connectPromise;
+  contextProvider.inFlightBrowserConnectTarget = config;
   return await connectPromise;
 }
 
@@ -241,13 +240,17 @@ export async function disconnectBrowser(
   options: DisconnectBrowserOptions = {},
 ): Promise<void> {
   const disconnect = async () => {
-    inFlightConnectPromise = null;
-    inFlightConnectTarget = null;
-    await BrowserManager.resetInstance();
+    contextProvider.inFlightBrowserConnectPromise = null;
+    contextProvider.inFlightBrowserConnectTarget = null;
+    const manager = contextProvider.getBrowserManager?.() ?? null;
+    if (manager) {
+      await manager.close();
+      contextProvider.setBrowserManager(null);
+    }
     contextProvider.setBrowser(null);
     contextProvider.clearContext();
   };
-  await workerActivityCoordinator.runBrowserOperation(
+  await contextProvider.activityCoordinator.runBrowserOperation(
     'disconnect',
     disconnect,
     {allowActiveTools: options.force === true},

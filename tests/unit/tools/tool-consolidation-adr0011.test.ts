@@ -122,7 +122,7 @@ describe('ADR-0011: Unified PageHook lifecycle (create_hook inject + reversible 
     };
     const fakeContext = {
       getHookManager: () => hookManager,
-      getPageHookStore: () => ({
+      getHookStore: () => ({
         clear: (id: string) => clearedIds.push(id),
       }),
       getSelectedFrame: () => fakeFrame,

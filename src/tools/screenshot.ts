@@ -111,14 +111,7 @@ export const takeScreenshot = definePageTool({
       );
     }
 
-    const page = context.getSelectedPage();
-    if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '未选中页面，请先使用 select_page 选择目标页面。',
-        {toolName: 'take_screenshot'},
-      );
-    }
+    const page = request.page.rawPage;
 
     try {
       // 自动创建截图目录
@@ -138,7 +131,7 @@ export const takeScreenshot = definePageTool({
 
       const target =
         uid || selector
-          ? resolveTargetLocator(context, {
+          ? resolveTargetLocator(request.page, {
               uid,
               selector,
               toolName: 'take_screenshot',
@@ -148,7 +141,7 @@ export const takeScreenshot = definePageTool({
       let screenshot: Buffer | Uint8Array;
       try {
         screenshot = await withDebuggerTrapBypass(
-          context,
+          request.page,
           async () =>
             await withOperationTimeout(
               target

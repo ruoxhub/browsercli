@@ -6,10 +6,7 @@
 
 import type {DebuggerManager} from '../../modules/debugger/DebuggerManager.js';
 import {createToolError, ErrorCodes} from '../../utils/errors.js';
-import {
-  globalPageHealthTracker,
-  type PageHealthTracker,
-} from '../../worker/context/PageHealthTracker.js';
+import type {PageHealthTracker} from '../../worker/context/PageHealthTracker.js';
 import type {ToolPrerequisite} from '../manifest.js';
 import type {ToolRuntimeRequirements} from '../ToolDefinition.js';
 
@@ -19,23 +16,13 @@ export interface ToolPrerequisiteContext {
   getBrowser?(): unknown | null;
   isBrowserConnected?(): boolean;
   getSelectedPage(): unknown | null;
-  getSelectedFrame?(): unknown | null;
-  getSelectedPageId?(): string | undefined;
   getPageId?(page: unknown): string;
-  getExistingDebuggerContext?(
-    page?: unknown,
-  ):
-    | DebuggerManager
-    | {isPaused?(): boolean; getPausedState?(): unknown | null}
-    | undefined;
-  getDebuggerContext?: () => Promise<unknown>;
 }
 
 export interface ToolPrerequisiteTargetPage {
   readonly id: string;
   readonly rawPage: unknown;
   getSelectedFrameOrNull?(): unknown | null;
-  getSelectedFrame?(): unknown | null;
   getExistingDebugger?():
     | DebuggerManager
     | {isPaused?(): boolean; getPausedState?(): unknown | null}
@@ -45,7 +32,7 @@ export interface ToolPrerequisiteTargetPage {
 export class ToolPrerequisiteChecker {
   constructor(
     private readonly context: ToolPrerequisiteContext,
-    private readonly pageHealthTracker: PageHealthTracker = globalPageHealthTracker,
+    private readonly pageHealthTracker: PageHealthTracker,
   ) {}
 
   check(
@@ -69,7 +56,7 @@ export class ToolPrerequisiteChecker {
       prerequisites = legacyPrerequisites;
     }
 
-    const effectivePage = targetPage?.rawPage ?? this.context.getSelectedPage();
+    const effectivePage = targetPage?.rawPage;
 
     if (requirements) {
       // 1. Browser connection check
@@ -112,13 +99,7 @@ export class ToolPrerequisiteChecker {
 
       // 3. Frame selection check
       if (requirements.frame === 'selected') {
-        const frame = targetPage
-          ? (targetPage.getSelectedFrameOrNull?.() ??
-            targetPage.getSelectedFrame?.() ??
-            null)
-          : typeof this.context.getSelectedFrame === 'function'
-            ? this.context.getSelectedFrame()
-            : null;
+        const frame = targetPage?.getSelectedFrameOrNull?.() ?? null;
         if (!frame) {
           throw createToolError(
             ErrorCodes.FRAME_REQUIRED,
@@ -131,28 +112,16 @@ export class ToolPrerequisiteChecker {
     }
 
     // 4. Page health check (unresponsive guard, bypassed when recovery is true)
-    if (requirements?.recovery !== true) {
-      if (effectivePage) {
-        let pageId: string | undefined;
-        try {
-          pageId =
-            targetPage?.id ??
-            (typeof this.context.getPageId === 'function'
-              ? this.context.getPageId(effectivePage)
-              : this.context.getSelectedPageId?.());
-        } catch {
-          pageId = undefined;
-        }
-
-        if (pageId && !this.pageHealthTracker.isPageHealthy(pageId)) {
-          const record = this.pageHealthTracker.getRecord(pageId);
-          throw createToolError(
-            ErrorCodes.PAGE_UNRESPONSIVE,
-            `页面 [${pageId}] 当前处于卡死状态 (UNRESPONSIVE: 连续 ${record?.consecutiveTimeouts ?? 0} 次超时)。请先调用 check_browser_health 探测页面状态，或通过浏览器重连恢复。`,
-            {toolName, pageId, healthRecord: record},
-            {retryable: true},
-          );
-        }
+    if (requirements?.recovery !== true && targetPage) {
+      const pageId = targetPage.id;
+      if (!this.pageHealthTracker.isPageHealthy(pageId)) {
+        const record = this.pageHealthTracker.getRecord(pageId);
+        throw createToolError(
+          ErrorCodes.PAGE_UNRESPONSIVE,
+          `页面 [${pageId}] 当前处于卡死状态 (UNRESPONSIVE: 连续 ${record?.consecutiveTimeouts ?? 0} 次超时)。请先调用 check_browser_health 探测页面状态，或通过浏览器重连恢复。`,
+          {toolName, pageId, healthRecord: record},
+          {retryable: true},
+        );
       }
     }
 
@@ -162,13 +131,7 @@ export class ToolPrerequisiteChecker {
         requirements.debugger === 'running' ||
         requirements.debugger === 'paused'
       ) {
-        const debuggerManager =
-          targetPage?.getExistingDebugger?.() ??
-          (typeof this.context.getExistingDebuggerContext === 'function'
-            ? this.context.getExistingDebuggerContext(
-                effectivePage ?? undefined,
-              )
-            : undefined);
+        const debuggerManager = targetPage?.getExistingDebugger?.();
 
         let isPaused = false;
         if (debuggerManager) {

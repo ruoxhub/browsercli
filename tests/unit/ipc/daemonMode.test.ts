@@ -11,10 +11,20 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import {buildDaemonArgPlan} from '../../../src/ipc/daemonArgs.js';
+import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
+import type {ToolMeta} from '../../../src/tools/tools-meta.js';
+import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {
   seedConfig,
   startDaemonConfigWatcher,
+  subscribeToolInvokeEvents,
 } from '../../../src/worker/daemonMain.js';
+import {SessionContext} from '../../../src/worker/SessionContext.js';
+import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
+import {
+  defineToolFixture,
+  throwingFixture,
+} from '../worker/fixtures/toolAdapterFixtures.js';
 
 describe('buildDaemonArgPlan', () => {
   it('consumes daemon-only tokens and keeps the rest for SessionConfig', () => {
@@ -177,5 +187,79 @@ describe('seedConfig priority & hot-reload', () => {
       watcher.dispose();
       rmSync(tmpDir, {recursive: true, force: true});
     }
+  });
+});
+
+describe('subscribeToolInvokeEvents', () => {
+  it('bridges tool:called and tool:error into ToolInvokeEvent and respects unsubscribe', async () => {
+    const fixtureModulePath = './fixtures/toolAdapterFixtures.js';
+    const staticHandlers = {
+      ...STATIC_TOOL_HANDLERS,
+      [`${fixtureModulePath}:defineToolFixture`]: defineToolFixture,
+      [`${fixtureModulePath}:throwingFixture`]: throwingFixture,
+    };
+    const makeFixtureMeta = (name: string, handlerName: string): ToolMeta =>
+      ({
+        name,
+        description: '',
+        schema: {},
+        argSpecs: {},
+        modulePath: fixtureModulePath,
+        handlerName,
+        callMode: 'defineTool',
+      }) as ToolMeta;
+
+    const session = new SessionContext();
+    session.setPages([{mainFrame: () => ({}), isClosed: () => false} as never]);
+    const executor = new ToolExecutor({session, staticHandlers});
+    const events: Array<{
+      traceId: string;
+      toolName: string;
+      phase: 'end';
+      ts: number;
+      durationMs?: number;
+      success: boolean;
+      error?: {code: string; message: string};
+    }> = [];
+    const unsubscribe = subscribeToolInvokeEvents(session.eventBus, event => {
+      events.push(event);
+    });
+
+    const successMeta = makeFixtureMeta(
+      'define_tool_fixture',
+      'defineToolFixture',
+    );
+    await executor.execute(successMeta, {value: 'ok'});
+
+    const failureMeta = makeFixtureMeta('throwing_fixture', 'throwingFixture');
+    await assert.rejects(
+      executor.execute(failureMeta, {}),
+      (error: unknown) =>
+        error instanceof ToolError && error.code === ErrorCodes.RUNTIME,
+    );
+
+    assert.equal(events.length, 2);
+
+    const success = events[0]!;
+    assert.equal(success.toolName, 'define_tool_fixture');
+    assert.equal(success.phase, 'end');
+    assert.equal(success.success, true);
+    assert.match(success.traceId, /^tr_/);
+    assert.equal(typeof success.durationMs, 'number');
+    assert.equal(success.error, undefined);
+
+    const failure = events[1]!;
+    assert.equal(failure.toolName, 'throwing_fixture');
+    assert.equal(failure.phase, 'end');
+    assert.equal(failure.success, false);
+    assert.match(failure.traceId, /^tr_/);
+    assert.deepEqual(failure.error, {
+      code: ErrorCodes.RUNTIME,
+      message: 'fixture failure',
+    });
+
+    unsubscribe();
+    await executor.execute(successMeta, {value: 'after-unsub'});
+    assert.equal(events.length, 2);
   });
 });

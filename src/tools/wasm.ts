@@ -78,29 +78,12 @@ export const collectWasm = definePageTool({
           {toolName: 'collect_wasm'},
         );
       }
-      const selectedPage = context.getSelectedPage();
-      if (!selectedPage) {
-        throw createToolError(
-          ErrorCodes.PAGE_REQUIRED,
-          '收集 WASM 失败：没有选中的页面',
-          {toolName: 'collect_wasm'},
-          {
-            recovery: {
-              tool: 'select_page',
-              command: 'browsercli select_page',
-              reason: 'A page must be selected before collecting WASM',
-            },
-          },
-        );
-      }
+      const selectedPage = request.page.rawPage;
       const wasmCollector = context.getWasmCollector?.();
       if (!wasmCollector) {
         throw createToolError(ErrorCodes.RUNTIME, 'WasmCollector 服务不可用', {
           toolName: 'collect_wasm',
         });
-      }
-      if (!request.params.pageId) {
-        context.syncPageContext(selectedPage);
       }
       const timeout = request.params.timeout ?? 30000;
       const result = await withOperationTimeout(
@@ -255,7 +238,7 @@ export const wasmVmpTrace = definePageTool({
         });
       }
       if (refresh && typeof wasmCollector.refreshFromPage === 'function') {
-        const selectedPage = context.getSelectedPage?.();
+        const selectedPage = request.page.rawPage;
         if (selectedPage) {
           await wasmCollector.refreshFromPage(selectedPage);
         }

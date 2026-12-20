@@ -8,7 +8,6 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {globalPageSnapshotManager} from '../modules/snapshot/PageSnapshotManager.js';
 import {
   type CDPSession,
   type Frame,
@@ -25,7 +24,12 @@ import {
   browserTimeoutSchema,
   withDebuggerTrapBypass,
 } from './shared/browserRuntime.js';
-import {type Context, definePageTool, type Response} from './ToolDefinition.js';
+import {
+  type Context,
+  type ContextPage,
+  definePageTool,
+  type Response,
+} from './ToolDefinition.js';
 
 // ─── preload-presets.ts ──────────────────────────────────
 
@@ -360,7 +364,7 @@ interface ScriptStructuredResult {
 
 type DesiredContext = 'page' | 'content-script';
 
-type ContextProvider = Context;
+type ContextProvider = ContextPage;
 
 function withTimeout<T>(
   promise: Promise<T>,
@@ -388,10 +392,6 @@ function buildContextEvaluationExpression(
     return `(async () => { const value = (0, eval)(${JSON.stringify(functionCode)}); return JSON.stringify(value instanceof Promise ? await value : value); })()`;
   }
   return `(async () => { const value = await (${functionCode}); return JSON.stringify(typeof value === 'function' ? await value() : value); })()`;
-}
-
-function hasDebuggerContextCapability(ctx: ContextProvider): boolean {
-  return typeof ctx?.getDebuggerContext === 'function';
 }
 
 function getUnknownErrorMessage(error: unknown): string {
@@ -706,16 +706,16 @@ async function runOnDebuggerContext(
   response: Response,
   toolContext?: Context,
 ): Promise<'handled' | 'unavailable'> {
-  if (!hasDebuggerContextCapability(ctx)) {
+  if (typeof ctx.ensureDebugger !== 'function') {
     return 'unavailable';
   }
-
   try {
-    const debuggerContext = await ctx.getDebuggerContext!();
+    const debuggerContext = await ctx.ensureDebugger();
     const executionContexts = debuggerContext.getExecutionContexts();
-    const selectedFrameId = await resolveSelectedFrameId(
-      ctx.getSelectedFrame(),
-    );
+    const selectedFrame = ctx.getSelectedFrameOrNull();
+    const selectedFrameId = selectedFrame
+      ? await resolveSelectedFrameId(selectedFrame)
+      : undefined;
     const effectiveFrameId = request.explicitFrameId ?? selectedFrameId;
     const executionContext = selectExecutionContext(executionContexts, {
       context: request.desiredContext,
@@ -805,7 +805,7 @@ async function runOnFrame(
     );
   }
 
-  const frame = ctx.getSelectedFrame();
+  const frame = ctx.getSelectedFrameOrNull();
   if (!frame) {
     throw createToolError(ErrorCodes.FRAME_REQUIRED, '当前没有可用的 Frame', {
       toolName: 'evaluate_script',
@@ -816,9 +816,8 @@ async function runOnFrame(
   const handles: Array<JSHandle<any>> = [];
   try {
     if (request.uidArgs?.length) {
-      const page = ctx.getSelectedPage?.() ?? frame.page();
       for (const uid of request.uidArgs) {
-        const locator = globalPageSnapshotManager.getLocatorByUid(page, uid);
+        const locator = ctx.getLocatorByUid(uid);
         const handle = await locator.elementHandle();
         if (!handle) {
           throw createToolError(
@@ -1031,14 +1030,7 @@ export const evaluateScript = definePageTool({
       );
     }
 
-    const ctx = toolContext;
-    if (!ctx) {
-      throw createToolError(
-        ErrorCodes.RUNTIME,
-        '脚本执行失败：运行时上下文不可用',
-        {toolName: 'evaluate_script'},
-      );
-    }
+    const ctx = request.page;
 
     const evalRequest = {
       functionCode,
@@ -1052,7 +1044,7 @@ export const evaluateScript = definePageTool({
     };
 
     const executeEval = () =>
-      withDebuggerTrapBypass(toolContext, async () => {
+      withDebuggerTrapBypass(ctx, async () => {
         if (!uidArgs?.length) {
           const outcome = await runOnDebuggerContext(
             ctx,
@@ -1067,11 +1059,8 @@ export const evaluateScript = definePageTool({
         await runOnFrame(ctx, evalRequest, response, toolContext);
       });
 
-    if (
-      (dialogAction !== undefined || waitForStableDom === true) &&
-      typeof toolContext.waitForEventsAfterAction === 'function'
-    ) {
-      const waitResult = await toolContext.waitForEventsAfterAction(
+    if (dialogAction !== undefined || waitForStableDom === true) {
+      const waitResult = await request.page.waitForEventsAfterAction(
         executeEval,
         {
           timeout: timeoutMs,

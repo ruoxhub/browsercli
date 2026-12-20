@@ -159,7 +159,7 @@ export const createHook = definePageTool({
       if (inject) {
         if (!persistent) {
           await evaluateInPageRuntime(
-            context.getSelectedFrame(),
+            request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame(),
             result.script,
           );
           injected = true;
@@ -256,7 +256,7 @@ export const getHookData = definePageTool({
   handler: async (request, response, context) => {
     const {hookId, view, maxRecords, type, event, phase} = request.params;
     const hookManager = context.getHookManager?.();
-    const pageHookStore = context.getPageHookStore?.();
+    const pageHookStore = request.page.getHookStore();
 
     if (view && !['raw', 'summary', 'detail'].includes(view)) {
       throw createToolError(
@@ -269,7 +269,7 @@ export const getHookData = definePageTool({
     try {
       let storeSnapshot: Record<string, unknown[]> = {};
       try {
-        const frame = (context as Context).getSelectedFrame();
+        const frame = request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
         const browserData = await readHookStore(frame, hookId);
 
         // 同步到单页 PageHookStore 与 HookManager
@@ -477,7 +477,7 @@ export const injectHook = definePageTool({
       if (!persistent) {
         // 必须走页面默认 world：frame.evaluate 落在 Playwright 隔离 world，
         // 注入的 Hook 读不到也改不了页面自己的 window。
-        await evaluateInPageRuntime(context.getSelectedFrame(), script);
+        await evaluateInPageRuntime(request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame(), script);
         const data = {...base, ranOnCurrentFrame: true};
         response.setStructuredContent({
           success: true,
@@ -627,7 +627,7 @@ export const listCreatedHooks = definePageTool({
       let browserRegistry: Array<{id: string; target: string}> = [];
       if (syncFromBrowser) {
         try {
-          const frame = (context as Context).getSelectedFrame();
+          const frame = request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
           browserStore = await readHookStore(frame, hookId);
           browserRegistry = await readMcpHookRegistry(frame);
         } catch {
@@ -823,13 +823,13 @@ export const removeHook = definePageTool({
     }
 
     const removed = hookManager?.remove(hookId) ?? false;
-    context.getPageHookStore?.()?.clear(hookId);
+    request.page.getHookStore()?.clear?.(hookId);
 
     let restored = false;
     let browserCleaned = false;
     if (cleanBrowser) {
       try {
-        const frame = (context as Context).getSelectedFrame();
+        const frame = request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
         const serializedHookId = JSON.stringify(hookId);
         // 必须走页面默认 world：frame.evaluate 落在 Playwright 隔离 world，
         // 既触不到页面自己的 window.__mcp_hooks__ 还原句柄，也删不到 window.__hookStore。

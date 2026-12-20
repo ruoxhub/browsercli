@@ -210,7 +210,7 @@ export const emulate = definePageTool({
       ),
   },
   handler: async (request, response, context) => {
-    const page = context.getSelectedPage();
+    const page = request.page.rawPage;
     if (!page) {
       throw createToolError(
         ErrorCodes.PAGE_REQUIRED,
@@ -273,14 +273,7 @@ export const emulate = definePageTool({
     };
 
     try {
-      if (context.emulate) {
-        await context.emulate(options);
-      } else {
-        await applyPageEmulation(page, options, {
-          setNetworkConditions: c => context.setNetworkConditions(c),
-          setCpuThrottlingRate: r => context.setCpuThrottlingRate(r),
-        });
-      }
+      await request.page.emulate(options);
 
       response.appendResponseLine('Emulation configured successfully');
       response.setStructuredContent({
@@ -325,8 +318,7 @@ export const resizePage = definePageTool({
   handler: async (request, response, context) => {
     const {width, height} = request.params;
     const tooltype = 'resize_page';
-    const frame = context.getSelectedFrame();
-    const page = frame.page();
+    const page = request.page.rawPage;
 
     try {
       await page.setViewportSize({width, height});

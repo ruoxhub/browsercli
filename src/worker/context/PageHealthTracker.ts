@@ -87,5 +87,3 @@ export class PageHealthTracker {
     return result;
   }
 }
-
-export const globalPageHealthTracker = new PageHealthTracker();

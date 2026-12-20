@@ -9,7 +9,7 @@ import type {HTTPRequest} from '../../third_party/index.js';
 import {SIGNATURE_HEADER_PATTERN} from './constants.js';
 import type {
   NetworkEvidenceCorrelation,
-  NetworkServices,
+  NetworkPageServices,
 } from './NetworkTypes.js';
 
 function getRequestHeaders(request: HTTPRequest): Record<string, string> {
@@ -28,11 +28,11 @@ function getRequestHeaders(request: HTTPRequest): Record<string, string> {
  */
 export function buildEvidenceCorrelations(
   requests: HTTPRequest[],
-  services: NetworkServices,
+  page: NetworkPageServices,
 ): NetworkEvidenceCorrelation[] {
   return requests
     .map((request): NetworkEvidenceCorrelation | null => {
-      const reqid = services.getNetworkRequestStableId(request);
+      const reqid = page.getNetworkRequestStableId(request);
       const headers = getRequestHeaders(request);
       const signatureIndicators = Object.keys(headers).filter(key =>
         SIGNATURE_HEADER_PATTERN.test(key),
@@ -44,7 +44,7 @@ export function buildEvidenceCorrelations(
       return {
         reqid,
         signatureIndicators,
-        initiator: services.getRequestInitiator(request),
+        initiator: page.getRequestInitiator(request),
         nextSteps: [
           '调用 get_request_initiator 查看完整调用栈',
           '调用 break_on_xhr 在请求发送前暂停',

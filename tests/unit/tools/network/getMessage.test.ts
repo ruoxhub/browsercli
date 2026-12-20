@@ -9,7 +9,7 @@ import {Buffer} from 'node:buffer';
 import {describe, it} from 'node:test';
 
 import {NetworkModule} from '../../../../src/modules/network/NetworkModule.js';
-import type {NetworkServices} from '../../../../src/modules/network/NetworkTypes.js';
+import type {NetworkPageServices} from '../../../../src/modules/network/NetworkTypes.js';
 
 function binaryFrame(payload: string) {
   return {
@@ -23,13 +23,13 @@ function binaryFrame(payload: string) {
 describe('getWebSocketMessage decoding', () => {
   const networkModule = new NetworkModule();
 
-  function servicesWith(frame: unknown): NetworkServices {
+  function servicesWith(frame: unknown): NetworkPageServices {
     return {
       getWebSocketConnectionById: () => ({
         connection: {url: 'wss://x', status: 'open'},
         frames: [frame],
       }),
-    } as unknown as NetworkServices;
+    } as unknown as NetworkPageServices;
   }
 
   it('includes decodeType and decodedJson when decode is auto', () => {

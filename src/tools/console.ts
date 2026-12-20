@@ -152,11 +152,8 @@ export const getConsoleMessage = definePageTool({
     let data;
     let message;
     try {
-      await context.ensureConsoleEnabled?.();
-      if (!context.getConsoleMessageById) {
-        throw new Error('Console 消息查询能力不可用');
-      }
-      const consoleMessage = context.getConsoleMessageById(
+      await request.page.ensureConsoleEnabled();
+      const consoleMessage = request.page.getConsoleMessageById(
         request.params.msgid,
       );
       const consoleMessageStableId = request.params.msgid;
@@ -271,10 +268,10 @@ export const listConsoleMessages = definePageTool({
   handler: async (request, response, context) => {
     let result: ListConsoleMessagesResult;
     try {
-      await context.ensureConsoleEnabled?.();
+      await request.page.ensureConsoleEnabled();
       const includePreserved = request.params.includePreservedMessages ?? false;
       const includeStackTraces = request.params.includeStackTraces ?? false;
-      let messages = context.getConsoleData?.(includePreserved) ?? [];
+      let messages = request.page.getConsoleData(includePreserved);
 
       // 按类型过滤
       if (request.params.types?.length) {
@@ -300,7 +297,7 @@ export const listConsoleMessages = definePageTool({
         await Promise.all(
           messages.map(async (item): Promise<ConsoleMessageData | null> => {
             const consoleMessageStableId =
-              context.getConsoleMessageStableId?.(item) ?? -1;
+              request.page.getConsoleMessageStableId(item);
             const sourceMapHints = undefined; // getConsoleSourceMapHints not available in ToolContextProvider
 
             if ('args' in item) {

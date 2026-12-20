@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {uploadFile} from '../../../../src/tools/input.js';
-import {NO_ACTIVE_PAGE_MESSAGE} from '../../../../src/tools/shared/activePageResolver.js';
 import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
 
 interface HarnessOptions {
@@ -106,6 +105,7 @@ function makeHarness(options: HarnessOptions = {}) {
 
   return {
     context: {
+      getSelectedPage: () => mockPage,
       getSelectedFrame: () => mockFrame,
     },
     response,
@@ -146,7 +146,7 @@ describe('upload_file', () => {
       (error: unknown) => {
         assert.ok(error instanceof ToolError);
         assert.equal(error.code, ErrorCodes.FRAME_REQUIRED);
-        assert.equal(error.message, NO_ACTIVE_PAGE_MESSAGE);
+        assert.equal(error.message, '当前没有活动的页面');
         return true;
       },
     );

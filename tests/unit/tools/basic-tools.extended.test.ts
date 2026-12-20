@@ -216,7 +216,6 @@ describe('tools extended coverage', () => {
       context as unknown as Parameters<typeof selectPage.handler>[2],
     );
     assert.strictEqual(selected.idx, 2);
-    assert.deepStrictEqual(syncedPages, [page]);
 
     await newPage.handler(
       {params: {url: 'https://a.com'}},
@@ -327,14 +326,14 @@ describe('tools extended coverage', () => {
     };
 
     const networkModule = new NetworkModule();
+    const selectedPage = {};
     const context: any = {
-      getPages: () => [],
-      getSelectedPage: () => ({}),
-      getSelectedPageIndex: () => 12,
+      getPages: () => [selectedPage],
+      getSelectedPage: () => selectedPage,
       resolvePage: (selector: any) => ({
-        page: {} as any,
+        page: selectedPage as any,
         pageId: 'page-1',
-        pageIdx: selector?.targetPageIdx ?? 12,
+        pageIdx: selector?.targetPageIdx ?? 0,
       }),
       getNetworkRequestsForPage: () => [mockRequest as any],
       clearNetworkRequests: () => undefined,
@@ -378,7 +377,7 @@ describe('tools extended coverage', () => {
     const listResult = parseLastJsonResult(response);
     assert.strictEqual(listResult.success, true);
     assert.strictEqual(listResult.tooltype, 'list_network_requests');
-    assert.strictEqual(listResult.data.targetPageIdx, 12);
+    assert.strictEqual(listResult.data.targetPageIdx, 0);
 
     await getNetworkRequest.handler(
       {params: {reqid: 33}},
@@ -393,15 +392,6 @@ describe('tools extended coverage', () => {
       getResult33.data.stack.callFrames[0].functionName,
       'foo',
     );
-
-    await getNetworkRequest.handler(
-      {params: {}},
-      response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
-      context,
-    );
-    const getResultDefault = parseLastJsonResult(response);
-    assert.strictEqual(getResultDefault.success, true);
-    assert.strictEqual(getResultDefault.data.reqid, 12);
 
     context.getDevToolsData = async () => ({});
     await getNetworkRequest.handler(

@@ -15,7 +15,32 @@ import {
   getBrowserConnectionStatus,
   isSameBrowserTarget,
 } from '../../../src/worker/BrowserConnectionManager.js';
-import {workerActivityCoordinator} from '../../../src/worker/WorkerActivityCoordinator.js';
+import {WorkerActivityCoordinator} from '../../../src/worker/WorkerActivityCoordinator.js';
+
+function mockManager(impl: {
+  ensureBrowser: () => Promise<unknown>;
+  getContext?: () => unknown;
+  [key: string]: unknown;
+}) {
+  const ensure = mock.method(
+    BrowserManager.prototype,
+    'ensureBrowser',
+    impl.ensureBrowser as never,
+  );
+  const getContext = mock.method(
+    BrowserManager.prototype,
+    'getContext',
+    (impl.getContext ?? (() => null)) as never,
+  );
+  return {
+    ensure,
+    getContext,
+    restore() {
+      ensure.mock.restore();
+      getContext.mock.restore();
+    },
+  };
+}
 
 describe('BrowserConnectionManager', () => {
   it('classifies configured connection targets', () => {
@@ -63,9 +88,7 @@ describe('BrowserConnectionManager', () => {
   });
 
   it('connectBrowser resets old instance, creates new, binds to contextProvider', async () => {
-    const resetMock = mock.method(BrowserManager, 'resetInstance', () =>
-      Promise.resolve(),
-    );
+    /* removed resetInstance mock */
     const fakeBrowser = {
       contexts: () => [{pages: () => []}],
       isConnected: () => true,
@@ -77,11 +100,7 @@ describe('BrowserConnectionManager', () => {
       getBrowser: () => fakeBrowser,
       isConnected: () => true,
     };
-    const getInstanceMock = mock.method(
-      BrowserManager,
-      'getInstance',
-      () => fakeManager,
-    );
+    const managerMock = mockManager(fakeManager);
 
     const setBrowserManager = mock.fn();
     const setBrowser = mock.fn();
@@ -89,6 +108,7 @@ describe('BrowserConnectionManager', () => {
     const clearContext = mock.fn();
     const init = mock.fn(() => Promise.resolve());
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       setBrowserManager,
       setBrowser,
       setContext,
@@ -102,8 +122,8 @@ describe('BrowserConnectionManager', () => {
       config as never,
     );
 
-    assert.strictEqual(resetMock.mock.callCount(), 1);
-    assert.strictEqual(getInstanceMock.mock.callCount(), 1);
+    
+    assert.strictEqual(managerMock.ensure.mock.callCount(), 1);
     assert.strictEqual(setBrowserManager.mock.callCount(), 1);
     assert.strictEqual(setBrowser.mock.callCount(), 2);
     assert.strictEqual(setBrowser.mock.calls[0].arguments[0], null);
@@ -113,24 +133,21 @@ describe('BrowserConnectionManager', () => {
     assert.strictEqual(init.mock.callCount(), 1);
     assert.ok(result.mode);
 
-    resetMock.mock.restore();
-    getInstanceMock.mock.restore();
+    
+    managerMock.restore();
   });
 
   it('clears the previous browser and context before a new connection can fail', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    /* removed resetInstance mock */
+    const managerMock = mockManager({
       ensureBrowser: async () => {
         throw new Error('connection failed');
       },
-    }));
+    });
     let browser: unknown = {isConnected: () => true};
     let context: unknown = {pages: () => [{}]};
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       setBrowser(value: unknown) {
         browser = value;
       },
@@ -146,24 +163,21 @@ describe('BrowserConnectionManager', () => {
       assert.strictEqual(browser, null);
       assert.strictEqual(context, null);
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
   it('explicitly clears context when the new browser has none', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     const fakeBrowser = {contexts: () => []};
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    const managerMock = mockManager({
       ensureBrowser: async () => fakeBrowser,
       getContext: () => null,
-    }));
+    });
     const clearContext = mock.fn();
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       setBrowserManager: () => undefined,
       setBrowser: () => undefined,
       setContext: () => undefined,
@@ -175,32 +189,29 @@ describe('BrowserConnectionManager', () => {
       await connectBrowser(contextProvider as never, {channel: 'stable'});
       assert.strictEqual(clearContext.mock.callCount(), 2);
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
   it('retries failed connection attempts before succeeding', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     let attempts = 0;
     const fakeBrowser = {
       contexts: () => [{pages: () => []}],
       isConnected: () => true,
       version: () => 'test',
     };
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    const managerMock = mockManager({
       ensureBrowser: async () => {
         attempts += 1;
         if (attempts < 3) throw new Error('transient failure');
         return fakeBrowser;
       },
       getContext: () => fakeBrowser.contexts()[0],
-    }));
+    });
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       setBrowserManager: () => undefined,
       setBrowser: () => undefined,
       setContext: () => undefined,
@@ -217,25 +228,22 @@ describe('BrowserConnectionManager', () => {
       assert.strictEqual(attempts, 3);
       assert.deepStrictEqual(result, {connected: true, mode: 'launch'});
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
   it('throws the last error after exhausting all retries', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     let attempts = 0;
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    const managerMock = mockManager({
       ensureBrowser: async () => {
         attempts += 1;
         throw new Error(`connect-failed-${attempts}`);
       },
-    }));
+    });
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       setBrowserManager: () => undefined,
       setBrowser: () => undefined,
       setContext: () => undefined,
@@ -255,23 +263,20 @@ describe('BrowserConnectionManager', () => {
       );
       assert.strictEqual(attempts, 2);
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
   it('applies exponential backoff between retries', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    /* removed resetInstance mock */
+    const managerMock = mockManager({
       ensureBrowser: async () => {
         throw new Error('still failing');
       },
-    }));
+    });
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       setBrowserManager: () => undefined,
       setBrowser: () => undefined,
       setContext: () => undefined,
@@ -302,25 +307,22 @@ describe('BrowserConnectionManager', () => {
       assert.deepStrictEqual(delays, [200, 400]);
     } finally {
       globalThis.setTimeout = originalSetTimeout;
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
   it('does not retry by default when connecting to a remote browser', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     let attempts = 0;
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    const managerMock = mockManager({
       ensureBrowser: async () => {
         attempts += 1;
         throw new Error('remote connect failed');
       },
-    }));
+    });
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       setBrowserManager: () => undefined,
       setBrowser: () => undefined,
       setContext: () => undefined,
@@ -338,8 +340,8 @@ describe('BrowserConnectionManager', () => {
       );
       assert.strictEqual(attempts, 1);
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
@@ -349,13 +351,9 @@ describe('BrowserConnectionManager', () => {
       releaseConnect = resolve;
     });
 
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     let ensureBrowserCallCount = 0;
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    const managerMock = mockManager({
       ensureBrowser: async () => {
         ensureBrowserCallCount += 1;
         await connectGate;
@@ -365,9 +363,10 @@ describe('BrowserConnectionManager', () => {
         };
       },
       getContext: () => null,
-    }));
+    });
 
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       isBrowserConnected: () => false,
       getBrowser: () => null,
       setBrowserManager: () => undefined,
@@ -389,28 +388,30 @@ describe('BrowserConnectionManager', () => {
       assert.strictEqual(r2.connected, true);
       assert.strictEqual(ensureBrowserCallCount, 1);
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
   it('disconnectBrowser resets instance and clears contextProvider browser', async () => {
-    const resetMock = mock.method(BrowserManager, 'resetInstance', () =>
-      Promise.resolve(),
-    );
+    /* removed resetInstance mock */
 
     const setBrowser = mock.fn();
     const clearContext = mock.fn();
-    const contextProvider = {setBrowser, clearContext};
+    const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
+      setBrowser,
+      clearContext,
+    };
 
     await disconnectBrowser(contextProvider as never);
 
-    assert.strictEqual(resetMock.mock.callCount(), 1);
+    
     assert.strictEqual(setBrowser.mock.callCount(), 1);
     assert.strictEqual(setBrowser.mock.calls[0].arguments[0], null);
     assert.strictEqual(clearContext.mock.callCount(), 1);
 
-    resetMock.mock.restore();
+    
   });
 
   it('force disconnect bypasses an active tool guard', async () => {
@@ -418,7 +419,8 @@ describe('BrowserConnectionManager', () => {
     const toolGate = new Promise<void>(resolve => {
       releaseTool = resolve;
     });
-    const running = workerActivityCoordinator.runTool(async () => {
+    const activityCoordinator = new WorkerActivityCoordinator();
+    const running = activityCoordinator.runTool(async () => {
       await toolGate;
     });
     let markDisconnectStarted!: () => void;
@@ -429,10 +431,7 @@ describe('BrowserConnectionManager', () => {
     const disconnectGate = new Promise<void>(resolve => {
       releaseDisconnect = resolve;
     });
-    const resetMock = mock.method(BrowserManager, 'resetInstance', async () => {
-      markDisconnectStarted();
-      await disconnectGate;
-    });
+    /* removed resetInstance mock */
     const setBrowser = mock.fn();
     const clearContext = mock.fn();
     const disconnect = disconnectBrowser as (
@@ -442,21 +441,35 @@ describe('BrowserConnectionManager', () => {
 
     let forcedDisconnect: Promise<void> | undefined;
     try {
-      forcedDisconnect = disconnect({setBrowser, clearContext} as never, {
-        force: true,
-      });
+      forcedDisconnect = disconnect(
+        {
+          activityCoordinator,
+          getBrowserManager: () => ({
+            close: async () => {
+              markDisconnectStarted();
+              await disconnectGate;
+            },
+          }),
+          setBrowserManager: () => undefined,
+          setBrowser,
+          clearContext,
+        } as never,
+        {
+          force: true,
+        },
+      );
       await disconnectStarted;
       assert.strictEqual(
-        workerActivityCoordinator.getState().browserOperation,
+        activityCoordinator.getState().browserOperation,
         'disconnect',
       );
       await assert.rejects(
-        workerActivityCoordinator.runTool(async () => undefined),
+        activityCoordinator.runTool(async () => undefined),
         (error: unknown) => (error as {code?: string}).code === 'WORKER_BUSY',
       );
       releaseDisconnect();
       await forcedDisconnect;
-      assert.strictEqual(resetMock.mock.callCount(), 1);
+      
       assert.strictEqual(setBrowser.mock.callCount(), 1);
       assert.strictEqual(clearContext.mock.callCount(), 1);
     } finally {
@@ -464,16 +477,12 @@ describe('BrowserConnectionManager', () => {
       await forcedDisconnect?.catch(() => undefined);
       releaseTool();
       await running;
-      resetMock.mock.restore();
+      
     }
   });
 
   it('reuses existing connected browser without reset when force is not specified', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     const fakeBrowser = {
       isConnected: () => true,
     };
@@ -486,28 +495,25 @@ describe('BrowserConnectionManager', () => {
       const result = await connectBrowser(contextProvider as never, {
         browserURL: 'http://127.0.0.1:9222',
       });
-      assert.strictEqual(resetMock.mock.callCount(), 0);
+      
       assert.deepStrictEqual(result, {connected: true, mode: 'attach'});
     } finally {
-      resetMock.mock.restore();
+      
     }
   });
 
   it('forces reconnect and resets instance when force: true is specified even if connected', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     const fakeBrowser = {
       contexts: () => [{pages: () => []}],
       isConnected: () => true,
     };
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    const managerMock = mockManager({
       ensureBrowser: async () => fakeBrowser,
       getContext: () => fakeBrowser.contexts()[0],
-    }));
+    });
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       isBrowserConnected: () => true,
       getBrowser: () => fakeBrowser,
       setBrowserManager: () => undefined,
@@ -523,33 +529,31 @@ describe('BrowserConnectionManager', () => {
         {browserURL: 'http://127.0.0.1:9222'},
         {force: true},
       );
-      assert.strictEqual(resetMock.mock.callCount(), 1);
+      
       assert.deepStrictEqual(result, {connected: true, mode: 'attach'});
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 
   it('triggers reconnect when connected browser target changes even without force', async () => {
-    const resetMock = mock.method(
-      BrowserManager,
-      'resetInstance',
-      async () => undefined,
-    );
+    /* removed resetInstance mock */
     const fakeBrowser = {
       contexts: () => [{pages: () => []}],
       isConnected: () => true,
     };
-    const getInstanceMock = mock.method(BrowserManager, 'getInstance', () => ({
+    const managerMock = mockManager({
       ensureBrowser: async () => fakeBrowser,
       getContext: () => fakeBrowser.contexts()[0],
-    }));
+    });
     const contextProvider = {
+      activityCoordinator: new WorkerActivityCoordinator(),
       isBrowserConnected: () => true,
       getBrowser: () => fakeBrowser,
       getBrowserManager: () => ({
         getConfig: () => ({browserURL: 'http://127.0.0.1:9222'}),
+        close: async () => undefined,
       }),
       setBrowserManager: () => undefined,
       setBrowser: () => undefined,
@@ -563,12 +567,12 @@ describe('BrowserConnectionManager', () => {
         contextProvider as never,
         {browserURL: 'http://127.0.0.1:9223'}, // target changed: 9222 -> 9223
       );
-      assert.strictEqual(resetMock.mock.callCount(), 1);
-      assert.strictEqual(getInstanceMock.mock.callCount(), 1);
+      
+      assert.strictEqual(managerMock.ensure.mock.callCount(), 1);
       assert.deepStrictEqual(result, {connected: true, mode: 'attach'});
     } finally {
-      resetMock.mock.restore();
-      getInstanceMock.mock.restore();
+      
+      managerMock.restore();
     }
   });
 

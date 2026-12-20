@@ -54,48 +54,16 @@ export const FILTERABLE_RESOURCE_TYPES: [ResourceType, ...ResourceType[]] = [
  * 对齐 `ToolContextProvider` 的网络方法子集（注意：不是 `DefineToolContextFactory.Context`，
  * 后者方法名不同且只暴露部分 API）。
  */
-export interface NetworkServices {
-  resolvePage(selector: PageSelector): ResolvedPage;
-  /** 获取所有已打开的页面 */
-  getPages(): Page[];
-  /** 获取当前选中的页面（无选中时返回 null） */
-  getSelectedPage(): Page | null;
-  /** 获取当前选中的页面索引（可选，解析器在缺失时回退到 getPages 查找） */
-  getSelectedPageIndex?(): number | null;
-  /** 获取指定页面的所有网络请求 */
-  getNetworkRequests(
-    includePreservedRequests?: boolean,
-    pageIdx?: number,
-  ): HTTPRequest[];
-  getNetworkRequestsForPage(
-    page: Page,
-    includePreservedRequests?: boolean,
-  ): HTTPRequest[];
-  /** 通过稳定 ID 获取单条网络请求 */
+export interface NetworkPageServices {
+  readonly id: string;
+  getNetworkRequests(includePreserved?: boolean): HTTPRequest[];
   getNetworkRequestById(reqid: number): HTTPRequest;
-  /** 获取请求的稳定 ID */
-  getNetworkRequestStableId(request: HTTPRequest): number;
-  /** 获取请求发起者信息 */
+  getNetworkRequestStableId(request: unknown): number;
+  clearNetworkRequests(): void;
   getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined;
-  /** 清空指定页面的网络请求缓存 */
-  clearNetworkRequests(pageIdx?: number): void;
-  clearNetworkRequestsForPage(page: Page): void;
-  /** 获取所有 WebSocket 连接 */
-  getWebSocketConnections(includePreservedData?: boolean): WebSocketData[];
-  /** 通过稳定 ID 获取 WebSocket 连接 */
+  getWebSocketConnections(includePreserved?: boolean): WebSocketData[];
   getWebSocketConnectionById(wsid: number): WebSocketData;
-  /** 获取 WebSocket 连接的稳定 ID */
   getWebSocketStableId(ws: unknown): number;
-  /** 获取 DevTools UI 中当前选中的请求数据 */
-  getDevToolsData(): Promise<DevToolsData | undefined>;
-  /** 将 CDP request ID 解析为稳定 ID */
-  resolveCdpRequestId(cdpRequestId: string): number | undefined;
-}
-
-/** DevTools 数据 */
-export interface DevToolsData {
-  cdpRequestId?: string;
-  cdpBackendNodeId?: number;
 }
 
 /** 请求发起者信息 */
@@ -171,9 +139,6 @@ export interface ListNetworkRequestsParams {
   pageSize?: number;
   /** 结果分页页码，从 0 开始 */
   pageIdx?: number;
-  /** 浏览器页面索引，省略时使用当前活跃页 */
-  targetPageIdx?: number;
-  targetPageId?: string;
   /** 按资源类型过滤 */
   resourceTypes?: ResourceType[];
   /** 是否包含最近 3 次导航的保留请求 */
@@ -211,11 +176,7 @@ export interface GetNetworkRequestParams {
 }
 
 /** clearNetworkRequests 参数 */
-export interface ClearNetworkRequestsParams {
-  targetPageId?: string;
-  /** 浏览器页面索引，省略时使用当前活跃页 */
-  targetPageIdx?: number;
-}
+export interface ClearNetworkRequestsParams {}
 
 // ─── 数据类型 ──────────────────────────────────────────
 

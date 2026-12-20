@@ -64,7 +64,7 @@ describe('navigatePage (defineTool)', () => {
       () => navigatePage.handler({params: {type: 'reload'}}, response, runtime),
       (error: unknown) =>
         error instanceof ToolError &&
-        /new_page|select_page|无活跃页面/.test(error.message),
+        /new_page|select_page|无活跃页面|当前没有活动的页面/.test(error.message),
     );
   });
 

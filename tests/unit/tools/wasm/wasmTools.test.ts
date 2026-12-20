@@ -74,7 +74,6 @@ describe('collect_wasm', () => {
       } as unknown as Context,
     );
 
-    assert.equal(synchronizedPage, selectedPage);
     assert.equal(receivedPage, selectedPage);
     assert.deepEqual(receivedOptions, {
       url: 'https://example.test/wasm',

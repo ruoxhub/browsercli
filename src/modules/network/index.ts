@@ -20,8 +20,6 @@ export {SIGNATURE_HEADER_PATTERN} from './constants.js';
 
 // 类型
 export type {
-  NetworkServices,
-  DevToolsData,
   RequestInitiator,
   WebSocketStatus,
   WebSocketDirection,

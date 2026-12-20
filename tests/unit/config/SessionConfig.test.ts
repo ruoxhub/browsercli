@@ -409,5 +409,93 @@ describe('SessionConfig (deep module interface)', () => {
       assert.equal(envParsed.outputFormat, 'md');
       assert.equal(envParsed.isolate_workspace, true);
     });
+
+    it('normalizeBrowserConnectPatch clears stale selectors, forwards proxy/args, and rejects invalid/conflicting patches', () => {
+      const wsPatch = normalizeBrowserConnectPatch({
+        wsEndpoint: 'ws://new/devtools',
+        headless: false,
+      });
+      assert.equal(wsPatch.wsEndpoint, 'ws://new/devtools');
+      assert.equal(wsPatch.headless, false);
+      assert.equal(wsPatch.browserURL, undefined);
+      assert.equal(wsPatch.channel, undefined);
+      assert.equal(wsPatch.executablePath, undefined);
+      assert.equal(wsPatch.remoteDebuggingUrl, undefined);
+
+      const http = normalizeBrowserConnectPatch({
+        browserURL: 'https://new:9222',
+      });
+      assert.equal(http.browserURL, 'https://new:9222');
+      assert.equal(http.wsEndpoint, undefined);
+      assert.equal(http.remoteDebuggingUrl, undefined);
+
+      const unadorned = normalizeBrowserConnectPatch({
+        browserURL: '127.0.0.1:53687',
+      });
+      assert.equal(unadorned.browserURL, 'http://127.0.0.1:53687');
+
+      const channel = normalizeBrowserConnectPatch({channel: 'stable'});
+      assert.equal(channel.channel, 'stable');
+      assert.equal(channel.browserURL, undefined);
+      assert.equal(channel.executablePath, undefined);
+      assert.equal(channel.remoteDebuggingUrl, undefined);
+
+      const exe = normalizeBrowserConnectPatch({
+        executablePath: 'new-browser.exe',
+      });
+      assert.equal(exe.executablePath, 'new-browser.exe');
+      assert.equal(exe.browserURL, undefined);
+      assert.equal(exe.channel, undefined);
+      assert.equal(exe.wsEndpoint, undefined);
+
+      const forwarded = normalizeBrowserConnectPatch({
+        proxyServer: 'http://127.0.0.1:8080',
+        chromeArg: ['--no-sandbox'],
+        ignoreDefaultChromeArg: ['--enable-automation'],
+      });
+      assert.equal(forwarded.proxyServer, 'http://127.0.0.1:8080');
+      assert.deepEqual(forwarded.chromeArg, ['--no-sandbox']);
+      assert.deepEqual(forwarded.ignoreDefaultChromeArg, [
+        '--enable-automation',
+      ]);
+
+      assert.deepEqual(normalizeBrowserConnectPatch({}), {});
+
+      const cases: Array<[unknown, 'VALIDATION' | 'BROWSER_CONFIG_CONFLICT']> =
+        [
+          [null, 'VALIDATION'],
+          [[], 'VALIDATION'],
+          [
+            {
+              browserURL: 'http://host:9222',
+              wsEndpoint: 'ws://host/devtools',
+            },
+            'BROWSER_CONFIG_CONFLICT',
+          ],
+          [
+            {channel: 'stable', executablePath: 'a.exe'},
+            'BROWSER_CONFIG_CONFLICT',
+          ],
+          [
+            {channel: 'stable', browserURL: 'http://host:9222'},
+            'BROWSER_CONFIG_CONFLICT',
+          ],
+          [{browserURL: 'ftp://host'}, 'VALIDATION'],
+          [{wsEndpoint: 'http://host'}, 'VALIDATION'],
+          [{executablePath: ''}, 'VALIDATION'],
+          [{viewport: {width: 0, height: 720}}, 'VALIDATION'],
+          [{wsHeaders: {Authorization: 123}}, 'VALIDATION'],
+          [{unknownField: true}, 'VALIDATION'],
+        ];
+
+      for (const [body, expectedCode] of cases) {
+        assert.throws(
+          () => normalizeBrowserConnectPatch(body),
+          (error: unknown) =>
+            error instanceof SessionConfigError && error.code === expectedCode,
+          `expected ${expectedCode} for ${JSON.stringify(body)}`,
+        );
+      }
+    });
   });
 });

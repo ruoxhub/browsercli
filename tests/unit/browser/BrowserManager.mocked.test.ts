@@ -42,7 +42,7 @@ describe('BrowserManager mocked', () => {
   let originalInjectAll: typeof StealthScripts2025.injectAll;
 
   beforeEach(async () => {
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
     originalInjectAll = StealthScripts2025.injectAll;
   });
 
@@ -50,7 +50,7 @@ describe('BrowserManager mocked', () => {
     (StealthScripts2025 as unknown as ResettableStealthScripts).injectAll =
       originalInjectAll;
     try {
-      const manager = BrowserManager.getInstance({
+      const manager = new BrowserManager({
         headless: true,
         isolated: true,
       });
@@ -58,11 +58,11 @@ describe('BrowserManager mocked', () => {
     } catch {
       // no-op
     }
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
   });
 
   it('uses connected browser directly in ensureBrowser', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     });
@@ -81,9 +81,9 @@ describe('BrowserManager mocked', () => {
 
   it('selects remote connect or launch path', async () => {
     // Reset singleton between tests
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
 
-    const remote = BrowserManager.getInstance({
+    const remote = new BrowserManager({
       remoteDebuggingUrl: 'http://127.0.0.1:9222',
       headless: true,
       isolated: true,
@@ -101,9 +101,9 @@ describe('BrowserManager mocked', () => {
     await remote.ensureBrowser();
     assert.strictEqual(remoteCalled, 1);
 
-    await BrowserManager.resetInstance();
+    await Promise.resolve();
 
-    const local = BrowserManager.getInstance({
+    const local = new BrowserManager({
       headless: true,
       isolated: true,
     });
@@ -121,7 +121,7 @@ describe('BrowserManager mocked', () => {
   });
 
   it('injects stealth scripts once and handles new page targets', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     });
@@ -178,7 +178,7 @@ describe('BrowserManager mocked', () => {
   });
 
   it('handles injectStealth failures and connection helpers', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     });
@@ -220,7 +220,7 @@ describe('BrowserManager mocked', () => {
   });
 
   it('restarts and closes browser with cleanup', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     });
@@ -303,7 +303,7 @@ describe('BrowserManager mocked', () => {
   });
 
   it('installs and removes the detached frame guard with browser cleanup', async () => {
-    const manager = BrowserManager.getInstance({
+    const manager = new BrowserManager({
       headless: true,
       isolated: true,
     }) as unknown as BrowserManagerLike;

@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {globalPageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+const globalPageSnapshotManager = new PageSnapshotManager();
 import {click} from '../../../../src/tools/input.js';
 import {fill} from '../../../../src/tools/input.js';
 import {hover} from '../../../../src/tools/input.js';
@@ -58,6 +59,8 @@ function createMockPageAndFrame() {
   const mockContext = {
     getSelectedPage: () => mockPage,
     getSelectedFrame: () => mockFrame,
+    getLocatorByUid: (uid: string) =>
+      globalPageSnapshotManager.getLocatorByUid(mockPage as any, uid),
   };
 
   return {mockPage, mockFrame, mockContext, actions};

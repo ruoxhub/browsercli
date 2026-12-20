@@ -11,7 +11,6 @@ import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import {getPreloadPreset, type PreloadPreset} from './script.js';
-import {resolveActivePage} from './shared/activePageResolver.js';
 import {
   normalizeBrowserRuntimeError,
   withDebuggerTrapBypass,
@@ -274,23 +273,21 @@ export const navigatePage = definePageTool({
       );
     }
 
-    const resolvedPage = resolveActivePage(context);
-    if (!resolvedPage.ok) {
+    const page = request.page.rawPage;
+    if (!page) {
       throw createToolError(
         ErrorCodes.PAGE_REQUIRED,
-        (resolvedPage as {message: string}).message,
+        '当前没有活动的页面',
         {toolName: 'navigate_page'},
       );
     }
-
-    const page = resolvedPage.page;
 
     try {
       const performNavigate = async () => {
         if (initScript) {
           await page.addInitScript(initScript);
         }
-        await withDebuggerTrapBypass(context, async () => {
+        await withDebuggerTrapBypass(request.page, async () => {
           switch (navType) {
             case 'url':
               await page.goto(request.params.url!, options);
@@ -314,11 +311,8 @@ export const navigatePage = definePageTool({
         });
       };
 
-      if (
-        handleBeforeUnload !== undefined &&
-        typeof context.waitForEventsAfterAction === 'function'
-      ) {
-        const waitResult = await context.waitForEventsAfterAction(
+      if (handleBeforeUnload !== undefined) {
+        const waitResult = await request.page.waitForEventsAfterAction(
           performNavigate,
           {
             timeout,
@@ -339,7 +333,7 @@ export const navigatePage = definePageTool({
         tooltype: 'navigate_page',
         data: {
           type: navType,
-          url: page.url(),
+          url: page?.url() ?? '',
           navigated: true,
         },
       });
@@ -347,7 +341,7 @@ export const navigatePage = definePageTool({
       throw createToolError(
         ErrorCodes.RUNTIME,
         explainPageError(error, '导航'),
-        {toolName: 'navigate_page', type: navType, url: page.url()},
+        {toolName: 'navigate_page', type: navType, url: page?.url() ?? ''},
       );
     }
   },
@@ -418,7 +412,6 @@ export const newPage = defineBrowserTool({
         : await context.newPage();
       if (!background) {
         context.selectPage(page);
-        context.syncPageContext(page);
       }
 
       // 注入预加载 hook（在 goto 之前）
@@ -506,7 +499,6 @@ export const selectPage = defineBrowserTool({
       const resolved = context.resolvePage({pageId, pageIdx});
       const page = resolved.page;
       context.selectPage(page);
-      context.syncPageContext(page);
       if (bringToFront) {
         await context.bringPageToFront(page);
       }

@@ -13,30 +13,26 @@
 import fs from 'node:fs';
 import net from 'node:net';
 
-import {SessionConfig} from '../config/SessionConfig.js';
+import {
+  normalizeBrowserConnectPatch,
+  SessionConfig,
+  SessionConfigError,
+} from '../config/SessionConfig.js';
 import type {ToolMeta} from '../tools/tools-meta.js';
 import type {ToolRecovery} from '../utils/errors.js';
 import {
   connectBrowser,
   disconnectBrowser,
   getBrowserConnectionStatus,
-  getInFlightBrowserConnectTarget,
   isSameBrowserTarget,
 } from '../worker/BrowserConnectionManager.js';
-import {
-  BrowserConfigRequestError,
-  candidateBrowserConfig,
-  effectiveBrowserConfig,
-  parseBrowserConnectBody,
-  parseBrowserDisconnectBody,
-} from '../worker/browserRequests.js';
 import type {JobStore} from '../worker/JobStore.js';
 import type {SessionContext} from '../worker/SessionContext.js';
-import type {ToolAdapter} from '../worker/ToolAdapter.js';
+import type {ToolExecutor} from '../worker/ToolExecutor.js';
 import {
   raceWithAbort,
+  type WorkerActivityCoordinator,
   WorkerBusyError,
-  workerActivityCoordinator,
 } from '../worker/WorkerActivityCoordinator.js';
 
 import type {Channel, MinimalWebSocket, WsHub} from './eventHub.js';
@@ -48,7 +44,7 @@ export interface DaemonDeps {
   startedAt: number;
   contextProvider: SessionContext;
   sessionConfig?: SessionConfig;
-  toolAdapter: Pick<ToolAdapter, 'executeTool'>;
+  toolExecutor: Pick<ToolExecutor, 'execute'>;
   jobStore: JobStore;
   wsHub: WsHub;
   listToolsMeta: () => ToolMeta[];
@@ -125,12 +121,28 @@ function busyError(
   });
 }
 
+/** 校验 browser.disconnect 请求体，仅允许可选布尔字段 force。 */
+function parseBrowserDisconnectBody(body: Record<string, unknown>): boolean {
+  const keys = Object.keys(body);
+  if (keys.some(key => key !== 'force')) {
+    throw new SessionConfigError(
+      'VALIDATION',
+      'request body only supports force',
+    );
+  }
+  if (body.force !== undefined && typeof body.force !== 'boolean') {
+    throw new SessionConfigError('VALIDATION', 'force must be a boolean');
+  }
+  return body.force === true;
+}
+
 /** 忙判定语义与原 HTTP apiV1 rejectIfBusy 一致（409 → 抛错带 WORKER_BUSY）。 */
 function rejectIfBusy(
+  activityCoordinator: WorkerActivityCoordinator,
   operation: 'tool' | 'browser',
   activeJob?: ActiveJob,
 ): void {
-  const activity = workerActivityCoordinator.getState();
+  const activity = activityCoordinator.getState();
   const busyWithBrowser = activity.browserOperation !== undefined;
   const busyWithTool = activeJob !== undefined || activity.activeTools > 0;
   const busy =
@@ -265,7 +277,7 @@ export async function startDaemonServer(
       case 'browser.status':
         return getBrowserConnectionStatus(
           deps.contextProvider,
-          effectiveBrowserConfig(sessionConfig),
+          sessionConfig.toBrowserManagerConfig(),
         );
       case 'browser.connect':
         return await handleBrowserConnect(params);
@@ -306,7 +318,11 @@ export async function startDaemonServer(
         code: 'TOOL_NOT_FOUND',
       });
     }
-    rejectIfBusy('tool', getActiveJob());
+    rejectIfBusy(
+      deps.contextProvider.activityCoordinator,
+      'tool',
+      getActiveJob(),
+    );
     const toolParams = (params.params as Record<string, unknown>) ?? {};
     let job;
     try {
@@ -348,20 +364,24 @@ export async function startDaemonServer(
     let patch;
     try {
       const {force: _ignoredForce, ...cleanBody} = rawBody;
-      patch = parseBrowserConnectBody(cleanBody);
+      patch = normalizeBrowserConnectPatch(cleanBody);
     } catch (error) {
-      if (error instanceof BrowserConfigRequestError) throw error;
+      if (error instanceof SessionConfigError) throw error;
       throw error;
     }
-    const {commit, config} = candidateBrowserConfig(sessionConfig, patch);
-    const inFlightTarget = getInFlightBrowserConnectTarget();
+    const {commit, config} = sessionConfig.previewBrowserPatch(patch);
+    const inFlightTarget = deps.contextProvider.inFlightBrowserConnectTarget;
     const isConnectingSameTarget =
       !force &&
-      inFlightTarget !== null &&
+      inFlightTarget != null &&
       isSameBrowserTarget(inFlightTarget, config);
 
     if (!isConnectingSameTarget) {
-      rejectIfBusy('browser', getActiveJob());
+      rejectIfBusy(
+        deps.contextProvider.activityCoordinator,
+        'browser',
+        getActiveJob(),
+      );
     }
     try {
       commit();
@@ -392,7 +412,13 @@ export async function startDaemonServer(
     const force = parseBrowserDisconnectBody(
       (params.body as Record<string, unknown>) ?? {},
     );
-    if (!force) rejectIfBusy('browser', getActiveJob());
+    if (!force) {
+      rejectIfBusy(
+        deps.contextProvider.activityCoordinator,
+        'browser',
+        getActiveJob(),
+      );
+    }
     try {
       await abortActiveJob(
         getActiveJob,
@@ -404,7 +430,7 @@ export async function startDaemonServer(
       await disconnectBrowser(deps.contextProvider, {force});
       const status = getBrowserConnectionStatus(
         deps.contextProvider,
-        effectiveBrowserConfig(sessionConfig),
+        sessionConfig.toBrowserManagerConfig(),
       );
       deps.wsHub.broadcast('worker.status', {browser: status});
       return status;
@@ -454,12 +480,7 @@ async function runJob(
   deps.jobStore.markRunning(jobId);
   try {
     const result = await raceWithAbort(
-      deps.toolAdapter.executeTool(
-        meta,
-        params,
-        deps.sessionName,
-        controller.signal,
-      ),
+      deps.toolExecutor.execute(meta, params, controller.signal),
       controller.signal,
     );
     deps.jobStore.complete(jobId, result);

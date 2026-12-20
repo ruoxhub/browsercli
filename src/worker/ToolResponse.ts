@@ -31,6 +31,7 @@ import type {
   Response,
   SnapshotParams,
 } from '../tools/ToolDefinition.js';
+import type {PaginationOptions} from '../types/index.js';
 import {
   ArtifactStorage,
   type ArtifactStorageConfig,
@@ -39,8 +40,6 @@ import type {ToolError} from '../utils/errors.js';
 import {validateOutputPath} from '../utils/fsSafe.js';
 import {logger} from '../utils/logger.js';
 import {safeStringify} from '../utils/safeJson.js';
-import {TokenBudgetManager} from '../utils/TokenBudgetManager.js';
-import type {PaginationOptions} from '../types/index.js';
 
 import type {BrowserPage} from './BrowserPage.js';
 import type {SessionContext} from './SessionContext.js';
@@ -301,12 +300,10 @@ export class ToolResponseAccumulator implements Response {
     if (this.includeNetwork) {
       const requests = bp
         ? bp.getNetworkRequests(this.networkOptions?.includePreservedRequests)
-        : session.getNetworkRequests(
-            this.networkOptions?.includePreservedRequests,
-          );
+        : [];
       const formatted = formatNetworkRequests(
         requests,
-        req => session.getNetworkRequestStableId(req, bp?.rawPage),
+        req => bp?.getNetworkRequestStableId(req) ?? 0,
         this.networkOptions,
       );
       this.materializedNetwork = formatted.items;
@@ -319,11 +316,8 @@ export class ToolResponseAccumulator implements Response {
       this.lines.push(...formatted.lines);
     }
 
-    if (this.attachedNetworkRequestId !== undefined) {
-      const req = session.getNetworkRequestById(
-        this.attachedNetworkRequestId,
-        bp?.rawPage,
-      );
+    if (this.attachedNetworkRequestId !== undefined && bp) {
+      const req = bp.getNetworkRequestById(this.attachedNetworkRequestId);
       const formatted = formatNetworkRequestDetail(
         this.attachedNetworkRequestId,
         req,
@@ -335,15 +329,13 @@ export class ToolResponseAccumulator implements Response {
     if (this.includeConsole) {
       if (bp) {
         await bp.ensureConsoleEnabled();
-      } else {
-        await session.ensureConsoleEnabled();
       }
       const messages = bp
         ? bp.getConsoleData(this.consoleOptions?.includePreservedMessages)
-        : session.getConsoleData(this.consoleOptions?.includePreservedMessages);
+        : [];
       const formatted = formatConsoleMessages(
         messages,
-        msg => session.getConsoleMessageStableId(msg, bp?.rawPage),
+        msg => bp?.getConsoleMessageStableId(msg) ?? 0,
         this.consoleOptions,
       );
       base.console = {
@@ -355,11 +347,8 @@ export class ToolResponseAccumulator implements Response {
       this.lines.push(...formatted.lines);
     }
 
-    if (this.attachedConsoleMessageId !== undefined) {
-      const msg = session.getConsoleMessageById(
-        this.attachedConsoleMessageId,
-        bp?.rawPage,
-      );
+    if (this.attachedConsoleMessageId !== undefined && bp) {
+      const msg = bp.getConsoleMessageById(this.attachedConsoleMessageId);
       const formatted = formatConsoleMessageDetail(
         this.attachedConsoleMessageId,
         msg,
@@ -373,26 +362,21 @@ export class ToolResponseAccumulator implements Response {
         ? bp.getWebSocketConnections(
             this.webSocketOptions?.includePreservedConnections,
           )
-        : session.getWebSocketConnections(
-            this.webSocketOptions?.includePreservedConnections,
-          );
+        : [];
       const filtered = this.webSocketOptions?.urlFilter
         ? connections.filter(c =>
             c.connection.url.includes(this.webSocketOptions!.urlFilter!),
           )
         : connections;
       base.websockets = filtered.map(c => ({
-        wsid: session.getWebSocketStableId(c, bp?.rawPage),
+        wsid: bp?.getWebSocketStableId(c) ?? 0,
         url: c.connection.url,
         framesCount: c.frames?.length ?? 0,
       }));
     }
 
-    if (this.attachedWebSocketId !== undefined) {
-      const ws = session.getWebSocketConnectionById(
-        this.attachedWebSocketId,
-        bp?.rawPage,
-      );
+    if (this.attachedWebSocketId !== undefined && bp) {
+      const ws = bp.getWebSocketConnectionById(this.attachedWebSocketId);
       base.websocket = {
         wsid: this.attachedWebSocketId,
         url: ws.connection.url,
@@ -572,7 +556,7 @@ export class ToolTelemetry {
     durationMs: number,
     traceId: string,
   ): void {
-    (this.budgetManager ?? TokenBudgetManager.getInstance()).recordToolCall(
+    (this.budgetManager ?? this.contextProvider.getTokenBudgetManager()).recordToolCall(
       toolName,
       request,
       response,

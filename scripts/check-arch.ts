@@ -297,16 +297,9 @@ function main() {
       name: 'BrowserManager.getInstance',
       regex: /\bBrowserManager\.getInstance\b/,
     },
-    {name: 'workerActivityCoordinator', regex: /\bworkerActivityCoordinator\b/},
   ];
   // Legacy ADR-0008 debt ratchet: remove entries as each migration finishes; new bypasses fail immediately.
-  const LEGACY_SINGLETON_ALLOWLIST = new Set<string>([
-    'src/tools/dom.ts::globalPageSnapshotManager',
-    'src/tools/script.ts::globalPageSnapshotManager',
-    'src/tools/shared/elementLocator.ts::globalPageSnapshotManager',
-    'src/tools/prerequisites/ToolPrerequisiteChecker.ts::globalPageHealthTracker',
-    'src/worker/daemonMain.ts::BrowserManager.getInstance',
-  ]);
+  const LEGACY_SINGLETON_ALLOWLIST = new Set<string>();
 
   const singletonViolations: Array<{file: string; symbol: string}> = [];
   const hitSingletonAllowlist = new Set<string>();
@@ -324,6 +317,18 @@ function main() {
       } else {
         singletonViolations.push({file: norm, symbol: pat.name});
       }
+    }
+  }
+  const activitySingletonRegex = /\bworkerActivityCoordinator\b/;
+  for (const file of files) {
+    const norm = file.replace(/\\/g, '/');
+    if (!norm.startsWith('src/')) continue;
+    const content = readFileSync(file, 'utf8');
+    if (activitySingletonRegex.test(content)) {
+      singletonViolations.push({
+        file: norm,
+        symbol: 'workerActivityCoordinator',
+      });
     }
   }
   const staleSingletonAllowlist = [...LEGACY_SINGLETON_ALLOWLIST].filter(

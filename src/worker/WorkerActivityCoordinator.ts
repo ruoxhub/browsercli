@@ -114,5 +114,3 @@ export class WorkerActivityCoordinator {
     }
   }
 }
-
-export const workerActivityCoordinator = new WorkerActivityCoordinator();

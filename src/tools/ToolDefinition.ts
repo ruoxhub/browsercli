@@ -39,7 +39,6 @@ import type {
   NetworkOverride,
 } from '../modules/network/NetworkMockManager.js';
 import type {
-  NetworkServices,
   RequestInitiator,
   WebSocketData,
 } from '../modules/network/NetworkTypes.js';
@@ -52,6 +51,7 @@ import type {
   Dialog,
   Frame,
   HTTPRequest,
+  Locator,
   Page,
 } from '../third_party/index.js';
 import type {PaginationOptions} from '../types/index.js';
@@ -102,7 +102,9 @@ export interface ContextPage {
   readonly id: string;
   readonly rawPage: Page;
   isClosed(): boolean;
-  getSelectedFrame(): Frame;
+  getSelectedFrameOrNull(): Frame | null;
+  getLocatorByUid(uid: string): Locator;
+  recordHealthy(): void;
   selectFrame(frame: Frame | null): void;
   selectFrameByIdx(idx: number): Frame | null;
   getDialog(): Dialog | undefined;
@@ -135,10 +137,17 @@ export interface ContextPage {
     options?: ExtendedSnapshotOptions,
   ): Promise<TextSnapshotResult>;
   getNetworkRequests(includePreserved?: boolean): HTTPRequest[];
+  getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined;
+  getNetworkRequestById(reqid: number): HTTPRequest;
+  getNetworkRequestStableId(request: unknown): number;
   clearNetworkRequests(): void;
   ensureConsoleEnabled(): Promise<void>;
   getConsoleData(includePreserved?: boolean): Array<ConsoleMessage | Error>;
+  getConsoleMessageById(id: number): ConsoleMessage | Error;
+  getConsoleMessageStableId(message: unknown): number;
   getWebSocketConnections(includePreserved?: boolean): WebSocketData[];
+  getWebSocketConnectionById(wsid: number): WebSocketData;
+  getWebSocketStableId(ws: unknown): number;
   getScreenRecorder(): ScreenRecorderData | null;
   setScreenRecorder(data: ScreenRecorderData | null): void;
   startScreenRecording(
@@ -318,8 +327,6 @@ export type Context = Readonly<{
   getSelectedPage(): Page | null;
   getBrowserContext(): BrowserContext | null;
   getPersistentHookRegistry(): PersistentHookRegistry;
-  getDialog(): Dialog | undefined;
-  clearDialog(): void;
   getPageId(page: Page): string;
   resolvePage(selector: PageSelector): ResolvedPage;
   newPage(options?: NewPageOptions): Promise<Page>;
@@ -327,15 +334,8 @@ export type Context = Readonly<{
   closePageBySelector?(selector: PageSelector): Promise<void>;
   selectPage(page: Page): void;
   bringPageToFront(page: Page): Promise<void>;
-  syncPageContext(page: Page): void;
   getPages(): Page[];
   isBrowserConnected?(): boolean;
-  getSelectedFrame(): Frame;
-  selectFrame(frame: Frame): void;
-  resetSelectedFrame(): void;
-  setNetworkConditions(conditions: string | null): void;
-  setCpuThrottlingRate(rate: number): void;
-  emulate?(options: EmulateOptions): Promise<void>;
   saveTemporaryFile(
     data: Uint8Array<ArrayBufferLike>,
     mimeType: 'image/png' | 'image/jpeg' | 'image/webp',
@@ -349,52 +349,9 @@ export type Context = Readonly<{
     extension: Extension,
   ): Promise<`${string}${Extension}`>;
   getScreencastFps?(): number | undefined;
-  waitForEventsAfterAction(
-    action: (signal: AbortSignal) => Promise<unknown>,
-    options?: WaitForEventsOptions,
-  ): Promise<WaitForEventsResult | void>;
-  waitForTextOnPage(params: {
-    text: string | string[];
-    timeout?: number | undefined;
-    visible?: boolean | undefined;
-  }): Promise<Element | void>;
-  /**
-   * Get the debugger context for script/breakpoint management.
-   * Returns a promise because the underlying CDP session must be attached
-   * lazily on first use.
-   */
-  getDebuggerContext(): Promise<DebuggerManager>;
-  /**
-   * Peek the debugger context without activating CDP.
-   */
-  getExistingDebuggerContext?(): DebuggerManager | undefined;
   /**
    * Get the initiator (call stack) for a network request.
    */
-  getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined;
-  /**
-   * Get network request by ID.
-   */
-  getNetworkRequestById(reqid: number): HTTPRequest;
-  /**
-   * Console data accessors (for DeclarativeResponse & console tools)
-   */
-  ensureConsoleEnabled?(): Promise<void>;
-  getConsoleData?(
-    includePreservedMessages?: boolean,
-  ): Array<ConsoleMessage | Error>;
-  getConsoleMessageById?(id: number): ConsoleMessage | Error;
-  getConsoleMessageStableId?(message: unknown): number;
-  /**
-   * Network mock methods
-   */
-  mockNetwork?(input: NetworkMockInput): Promise<NetworkOverride>;
-  listNetworkMocks?(filter?: NetworkMockFilter): NetworkOverride[];
-  removeNetworkMocks?(filter: NetworkMockFilter): Promise<number>;
-  /**
-   * Logpoint methods
-   */
-  setLogpoints?(desired: LogpointOptions[]): Promise<Logpoint[]>;
   /**
    * Extension management methods
    */
@@ -409,11 +366,8 @@ export type Context = Readonly<{
   getBrowserManager?(): BrowserManager | null;
   getCodeCollector?(): CodeCollector;
   getHookManager?(): HookManager;
-  getPageHookStore?(): HookStore<HookDataRecord> | null;
   getNetworkModule?(): NetworkModule;
-  getNetworkServices?(): NetworkServices;
   isCollectorRunning?(): Promise<boolean>;
-  recordPageHealthy?(pageId?: string): void;
   getWasmCollector?(): WasmCollector;
 }>;
 
@@ -458,12 +412,53 @@ export function definePageTool<Schema extends zod.ZodRawShape>(
       : {...definition.schema, pageId: PAGE_ID_FIELD}
   ) as PageToolSchema<Schema>;
 
+  const handler = definition.handler as PageToolDefinition<Schema>['handler'];
+  const wrappedHandler = (async (request: any, response: any, context: any) => {
+    if (
+      request?.page ||
+      !context ||
+      typeof context.getBrowserTargetInspector === 'function'
+    ) {
+      return handler(request, response, context);
+    }
+    const page = new Proxy(
+      {},
+      {
+        get(_target, prop) {
+          if (prop === 'rawPage') {
+            return context.getSelectedPage?.();
+          }
+          if (prop === 'ensureDebugger') {
+            return (
+              context.ensureDebugger ??
+              context.getDebuggerContext ??
+              context.getDebuggerRuntime
+            );
+          }
+          if (prop === 'getSelectedFrameOrNull') {
+            return (
+              context.getSelectedFrameOrNull ??
+              context.getSelectedFrame ??
+              (() => null)
+            );
+          }
+          if (prop === 'getHookStore') {
+            return context.getHookStore ?? (() => context.hookStore);
+          }
+          const value = context[prop];
+          return typeof value === 'function' ? value.bind(context) : value;
+        },
+      },
+    );
+    return handler({...request, page}, response, context);
+  }) as PageToolDefinition<Schema>['handler'];
+
   return {
     ...definition,
     scope: 'page',
     concurrency: definition.concurrency ?? 'page',
     schema: schemaWithPageId,
-    handler: definition.handler as PageToolDefinition<Schema>['handler'],
+    handler: wrappedHandler,
   };
 }
 

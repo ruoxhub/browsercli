@@ -14,6 +14,7 @@ import {WebSocketServer} from 'ws';
 import {chromium, type Browser, type Page} from 'patchright';
 
 import {ToolPrerequisiteChecker} from '../../src/tools/prerequisites/ToolPrerequisiteChecker.js';
+import {PageHealthTracker} from '../../src/worker/context/PageHealthTracker.js';
 import {ErrorCodes, ToolError} from '../../src/utils/errors.js';
 import {SessionContext} from '../../src/worker/SessionContext.js';
 
@@ -177,16 +178,17 @@ describe(
 
       const checker = new ToolPrerequisiteChecker({
         getSelectedPage: () => page,
-        getExistingDebuggerContext: () => manager,
-      });
+      }, new PageHealthTracker());
 
       const startedAt = performance.now();
       assert.throws(
         () =>
-          checker.check('heartbeat', {
-            debugger: 'running',
-            page: 'selected',
-          }),
+          checker.check(
+            'heartbeat',
+            {debugger: 'running', page: 'selected'},
+            undefined,
+            {id: 'page-1', rawPage: page, getExistingDebugger: () => manager},
+          ),
         (error: unknown) =>
           error instanceof ToolError &&
           error.code === ErrorCodes.DEBUGGER_PAUSED,

@@ -6,14 +6,15 @@
 
 import type {Locator} from 'patchright';
 
-import {globalPageSnapshotManager} from '../../modules/snapshot/PageSnapshotManager.js';
 import {
   createToolError,
   ErrorCodes,
   ToolError,
   type ToolErrorCode,
 } from '../../utils/errors.js';
-import type {Context} from '../ToolDefinition.js';
+import type {ContextPage} from '../ToolDefinition.js';
+
+export const NO_ACTIVE_PAGE_MESSAGE = '当前没有活动的页面';
 
 export type ElementFailureKind = 'transient' | 'permanent';
 
@@ -149,26 +150,20 @@ export interface ResolveTargetOptions {
  * 解析交互目标定位器（支持 uid 与 selector 双模）。
  */
 export function resolveTargetLocator(
-  context: Context,
+  context: ContextPage,
   options: ResolveTargetOptions,
 ): {locator: Locator; targetDescription: string} {
   const {uid, selector, toolName = 'element_action'} = options;
 
   if (uid) {
-    const page = context.getSelectedPage?.();
-    if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '当前没有活动的页面，无法解析元素 uid。',
-        {toolName, uid},
-      );
-    }
-    const locator = globalPageSnapshotManager.getLocatorByUid(page, uid);
-    return {locator, targetDescription: `uid=${uid}`};
+    return {
+      locator: context.getLocatorByUid(uid),
+      targetDescription: `uid=${uid}`,
+    };
   }
 
   if (selector) {
-    const frame = context.getSelectedFrame?.();
+    const frame = context.getSelectedFrameOrNull();
     if (!frame) {
       throw createToolError(
         ErrorCodes.FRAME_REQUIRED,

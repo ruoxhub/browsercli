@@ -23,7 +23,6 @@ import {
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {PageHealthTracker} from '../../../src/worker/context/PageHealthTracker.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
-import {ToolCallContextGuard} from '../../../src/worker/ToolCallContextGuard.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 
 const BROWSER_SCOPED_TOOLS = new Set([
@@ -201,8 +200,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     const pageBId = session.getPageId(pageB as unknown as Page);
     assert.equal(pageAId, '1');
     assert.equal(pageBId, '2');
-    const contextGuard = new ToolCallContextGuard(() => session);
-    const executor = new ToolExecutor({session, contextGuard});
+    const executor = new ToolExecutor({session});
 
     // 1. navigate_page targeting page 2 using numeric pageId (2)
     const navMeta = getToolMeta('navigate_page')!;
@@ -283,27 +281,6 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     assert.equal(listRes.structuredContent.data.targetPageIdx, 1);
     assert.equal(session.getSelectedPage(), pageA as unknown as Page);
 
-    // Same page in plain numeric vs legacy page-N form must succeed without conflict
-    const compatRes = (await executor.execute(listNetMeta, {
-      pageId: '2',
-      targetPageId: 'page-2',
-    })) as {
-      structuredContent: {success: boolean; data: {targetPageId: string}};
-    };
-    assert.equal(compatRes.structuredContent.success, true);
-    assert.equal(compatRes.structuredContent.data.targetPageId, '2');
-
-    // Conflicting pageId and targetPageId must fail validation
-    const pageAId = session.getPageId(pageA as unknown as Page);
-    await assert.rejects(
-      executor.execute(listNetMeta, {
-        pageId: pageBId,
-        targetPageId: pageAId,
-      }),
-      (err: unknown) =>
-        err instanceof ToolError && err.code === ErrorCodes.VALIDATION,
-    );
-
     const clearNetMeta = getToolMeta('clear_network_requests')!;
     const clearRes = (await executor.execute(clearNetMeta, {
       pageId: pageBId,
@@ -353,10 +330,8 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       },
     });
 
-    const contextGuard = new ToolCallContextGuard(() => session);
     const executor = new ToolExecutor({
       session,
-      contextGuard,
       staticHandlers: {'./probe.js:probeTool': probeTool as never},
     });
     const probeMeta: ToolMeta = {

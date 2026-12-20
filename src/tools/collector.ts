@@ -164,15 +164,9 @@ export const collectCode = definePageTool({
       });
     }
 
-    // Bind collector page resolver to the routed page without mutating global
-    // selectedPage (so --pageId never switches the session's active tab).
-    const selectedPage = context.getSelectedPage?.();
+    const selectedPage = request.page?.rawPage;
     if (selectedPage) {
-      if (typeof collector.setPageResolver === 'function') {
-        collector.setPageResolver(() => selectedPage);
-      } else if (!request.params.pageId) {
-        context.syncPageContext(selectedPage);
-      }
+      collector.setPageResolver(() => selectedPage);
     }
 
     const shouldCollect =

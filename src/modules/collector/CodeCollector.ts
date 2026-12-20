@@ -11,7 +11,8 @@ import type {Browser, CDPSession, Page} from '../../third_party/index.js';
 import type {CollectCodeOptions, CollectCodeResult, CodeFile, DependencyGraph} from '../../types/index.js';
 import {logger} from '../../utils/logger.js';
 import {withTimeout} from '../../utils/withTimeout.js';
-import {BrowserManager, type BrowserManagerConfig} from '../browser/index.js';
+import type {BrowserManager} from '../browser/index.js';
+import { type BrowserManagerConfig} from '../browser/index.js';
 
 import {CodeCache} from './CodeCache.js';
 import {CollectedFileRegistry} from './CollectedFileRegistry.js';
@@ -33,7 +34,7 @@ export class CodeCollector {
   private pageResolver?: () => Page | null | undefined;
 
   private get browserManager(): BrowserManager {
-    try { return BrowserManager.getInstance(); } catch { return this.injectedBrowserManager; }
+    return this.injectedBrowserManager;
   }
 
   constructor(config: BrowserManagerConfig, browserManager: BrowserManager) {

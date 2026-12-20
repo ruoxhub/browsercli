@@ -9,14 +9,13 @@ import {
   readSnapshot,
   type SnapshotNode,
 } from '../modules/dom/SnapshotReader.js';
-import {globalPageSnapshotManager} from '../modules/snapshot/PageSnapshotManager.js';
 import {type Frame, zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {logger} from '../utils/logger.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {NO_ACTIVE_PAGE_MESSAGE} from './shared/activePageResolver.js';
+import {NO_ACTIVE_PAGE_MESSAGE} from './shared/elementLocator.js';
 import {toElementError} from './shared/elementLocator.js';
 import {type Context, definePageTool} from './ToolDefinition.js';
 
@@ -79,7 +78,7 @@ export const findClickableElements = definePageTool({
   },
   handler: async (request, response, context) => {
     const {filterText} = request.params;
-    const frame = (context as Context).getSelectedFrame();
+    const frame = request.page.getSelectedFrameOrNull();
 
     if (!frame) {
       throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
@@ -254,7 +253,7 @@ export const getDomStructure = definePageTool({
   },
   handler: async (request, response, context) => {
     const {maxDepth = 3, includeText = true} = request.params;
-    const frame = (context as Context).getSelectedFrame();
+    const frame = request.page.getSelectedFrameOrNull();
 
     if (!frame) {
       throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
@@ -361,7 +360,7 @@ export const queryDom = definePageTool({
   },
   handler: async (request, response, context) => {
     const {selector, all = false, limit = 50} = request.params;
-    const frame = (context as Context).getSelectedFrame();
+    const frame = request.page.getSelectedFrameOrNull();
 
     if (!frame) {
       throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
@@ -523,7 +522,7 @@ export const revealInDevtools = definePageTool({
   },
   handler: async (request, response, context) => {
     const {selector, durationMs = 3000} = request.params;
-    const frame = (context as Context).getSelectedFrame();
+    const frame = request.page.getSelectedFrameOrNull();
     if (!frame) {
       throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
         toolName: 'reveal_in_devtools',
@@ -655,19 +654,14 @@ export const takeSnapshot = definePageTool({
       interestingOnly = true,
       filePath,
     } = request.params;
-    const ctx = context as Context;
-    const page = ctx.getSelectedPage();
-
-    if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '当前没有活动的页面，请先调用 new_page 或 select_page。',
-        {toolName: 'take_snapshot'},
-      );
+    if (!request.page.rawPage) {
+      throw createToolError(ErrorCodes.PAGE_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
+        toolName: 'take_snapshot',
+      });
     }
-
+    const ctx = context;
     try {
-      const snapshot = await globalPageSnapshotManager.capture(page, {
+      const snapshot = await request.page.captureSnapshot({
         mode,
         verbose,
         interestingOnly,
