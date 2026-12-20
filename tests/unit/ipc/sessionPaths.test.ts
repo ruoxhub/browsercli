@@ -13,7 +13,6 @@ import test from 'node:test';
 
 import {
   assertValidSessionName,
-  cliConfigPath,
   computeClientInfo,
   computeWorkspaceDir,
   deleteSession,
@@ -21,14 +20,15 @@ import {
   loadSession,
   makePipePath,
   resolveSessionName,
-  type SessionConfig,
-} from '../../../src/cli/sessionPaths.js';
+  type SessionRegistryEntry,
+} from '../../../src/ipc/registry.js';
+import {cliConfigPath} from '../../../src/config/SessionConfig.js';
 
 function makeTempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'browsercli-test-'));
 }
 
-function fakeSession(name: string): SessionConfig {
+function fakeSession(name: string): SessionRegistryEntry {
   return {
     name,
     version: '1.0.0',

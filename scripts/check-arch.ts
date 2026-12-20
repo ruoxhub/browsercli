@@ -360,9 +360,7 @@ function main() {
   }
 
   // 1c. Check Rule D3: one-way cli -> ipc (src/ipc/ must not import src/cli/)
-  const LEGACY_IPC_TO_CLI_ALLOWLIST = new Set<string>([
-    'src/ipc/registry.ts -> src/cli/sessionPaths.ts',
-  ]);
+  const LEGACY_IPC_TO_CLI_ALLOWLIST = new Set<string>([]);
   const ipcToCliViolations: ImportEdge[] = [];
   const hitIpcAllowlist = new Set<string>();
   for (const edge of allEdges) {

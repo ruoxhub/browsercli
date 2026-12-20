@@ -16,8 +16,8 @@ import {preprocessArgv, runCli} from '../../../src/cli/cli.js';
 import {CLI_VERSION, type DaemonLike} from '../../../src/cli/daemonClient.js';
 import {
   makePipePath,
-  type SessionConfig,
-} from '../../../src/cli/sessionPaths.js';
+  type SessionRegistryEntry,
+} from '../../../src/ipc/registry.js';
 
 function createCapture() {
   const out: string[] = [];
@@ -371,7 +371,7 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
           timestamp: Date.now(),
           socketPath,
           pid: 999_999,
-        } satisfies SessionConfig),
+        } satisfies SessionRegistryEntry),
       );
     });
 

@@ -7,7 +7,7 @@
 /**
  * Daemon socket 客户端：连接/发现/自动拉起/停止 detached worker daemon。
  * 直接复用 src/ipc/socketConnection.ts 的 SocketConnection 与 PROTOCOL_VERSION，
- * 与 src/cli/sessionPaths.ts 共享路径、PID 与版本号单源实现。
+ * 与 src/ipc/registry.ts 共享路径、PID 与版本号单源实现。
  */
 
 import {execFileSync, spawn} from 'node:child_process';
@@ -22,18 +22,16 @@ import {
 } from '../ipc/socketConnection.js';
 
 import {
-  cliConfigPath,
   computeClientInfo,
   deleteSession,
   isPidAlive,
   killPidForce,
   listSessions,
-  loadCliConfig,
   loadSession,
   readPackageVersion,
-  type CliConfig,
-  type SessionConfig,
-} from './sessionPaths.js';
+  type SessionRegistryEntry,
+} from '../ipc/registry.js';
+import {loadCliConfig} from '../config/SessionConfig.js';
 
 export {PROTOCOL_VERSION, readPackageVersion};
 
@@ -185,9 +183,6 @@ export class DaemonConnection {
   }
 }
 
-/** CLI 配置文件路径与读取函数，已收敛至 sessionPaths.ts 统一管理 */
-export {cliConfigPath, loadCliConfig, type CliConfig};
-
 export interface EnsureDaemonOptions {
   session: string;
   spawnFlags: string[];
@@ -253,7 +248,7 @@ async function resolveLiveSession(
   daemonDir: string,
   session: string,
   cleanupStale: boolean,
-): Promise<SessionConfig | undefined> {
+): Promise<SessionRegistryEntry | undefined> {
   const cfg = await loadSession(daemonDir, session);
   if (!cfg) return undefined;
   if (await probeSocket(cfg.socketPath, 3000)) {
@@ -274,7 +269,7 @@ async function resolveLiveSession(
  */
 export async function spawnDaemon(
   opts: EnsureDaemonOptions,
-): Promise<SessionConfig> {
+): Promise<SessionRegistryEntry> {
   const entry = resolveEntryPath();
   const cwd = opts.cwd ?? process.cwd();
   const info = computeClientInfo(cwd);
@@ -309,7 +304,7 @@ export async function spawnDaemon(
   });
 
   const deadline = Date.now() + 30_000;
-  let cfg: SessionConfig | undefined;
+  let cfg: SessionRegistryEntry | undefined;
   try {
     while (Date.now() < deadline) {
       if (exited && !stdoutReady) {
@@ -352,7 +347,7 @@ export {isPidAlive, killPidForce};
 /** 发现 → 探活 → 陈旧则清理并自动拉起（带跨进程并发互斥锁防重）。 */
 export async function ensureDaemon(
   opts: EnsureDaemonOptions,
-): Promise<SessionConfig> {
+): Promise<SessionRegistryEntry> {
   const info = computeClientInfo(opts.cwd);
   const daemonDir = opts.daemonDir ?? info.daemonDir;
 
@@ -412,7 +407,7 @@ export async function ensureDaemon(
 
 /** 请求 stop；连不上视为已死；轮询 pid 探活，超时强杀并清理 session 文件。 */
 export async function stopSession(
-  cfg: SessionConfig,
+  cfg: SessionRegistryEntry,
   daemonDir?: string,
 ): Promise<void> {
   try {
@@ -504,7 +499,7 @@ export async function waitForDaemonReady(
   session: string,
   daemonDir?: string,
   timeoutMs = 15_000,
-): Promise<SessionConfig> {
+): Promise<SessionRegistryEntry> {
   const dir = daemonDir ?? computeClientInfo().daemonDir;
   const deadline = Date.now() + timeoutMs;
   let lastError: unknown;
@@ -584,7 +579,7 @@ export interface ProbeResult extends DaemonLike {
 
 /** 对单个会话探活（connect + status/hello）：成功返回连接对象，附带 statusResult。 */
 export async function probeSession(
-  cfg: SessionConfig,
+  cfg: SessionRegistryEntry,
 ): Promise<ProbeResult | undefined> {
   try {
     const conn = await DaemonConnection.connect(cfg.socketPath, 500);

@@ -42,10 +42,10 @@ import {
   computeClientInfo,
   deleteSession,
   listSessions,
-  loadCliConfig,
   loadSession,
   resolveSessionName,
-} from './sessionPaths.js';
+} from '../ipc/registry.js';
+import {loadCliConfig} from '../config/SessionConfig.js';
 import {
   buildBrowserConnectOptions,
   hasExplicitBrowserFlags,

@@ -21,7 +21,7 @@ import {
   makePipePath,
   resolveSessionName,
   saveSessionFile,
-  type SessionConfig,
+  type SessionRegistryEntry,
 } from '../../../src/ipc/registry.js';
 
 function tempDir(): string {
@@ -42,7 +42,7 @@ function deepChain(root: string, depth: number): string {
   return dir;
 }
 
-function testConfig(name: string): SessionConfig {
+function testConfig(name: string): SessionRegistryEntry {
   return {
     name,
     version: '1.0.0',
@@ -203,14 +203,14 @@ describe('session file round-trip', () => {
       assert.ok(saved.file.endsWith('s1.session'));
 
       const loaded = await loadSessionFile(info, 's1');
-      assert.deepEqual(loaded?.config, config);
+      assert.deepEqual(loaded?.entry, config);
 
       assert.equal(await loadSessionFile(info, 'missing'), undefined);
 
       fs.writeFileSync(path.join(info.daemonDir, '1.err'), 'noise');
       const list = await listSessionFiles(info);
       assert.equal(list.length, 1);
-      assert.equal(list[0].config.name, 's1');
+      assert.equal(list[0].entry.name, 's1');
 
       await deleteSessionFile(saved);
       assert.equal(await loadSessionFile(info, 's1'), undefined);

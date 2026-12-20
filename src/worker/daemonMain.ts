@@ -167,18 +167,18 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
 
   // 1. 同一会话排他性防重：已有响应中 daemon 则退出，僵尸进程则清理接管
   const existing = await loadSessionFile(info, plan.session);
-  if (existing && existing.config.pid !== process.pid) {
-    if (isPidAlive(existing.config.pid)) {
-      if (await isSocketResponsive(existing.config.socketPath)) {
+  if (existing && existing.entry.pid !== process.pid) {
+    if (isPidAlive(existing.entry.pid)) {
+      if (await isSocketResponsive(existing.entry.socketPath)) {
         console.warn(
-          `[Daemon] 会话 ${plan.session} 已有活跃 daemon 进程 (pid=${existing.config.pid}) 在运行，当前重复实例 (pid=${process.pid}) 退出`,
+          `[Daemon] 会话 ${plan.session} 已有活跃 daemon 进程 (pid=${existing.entry.pid}) 在运行，当前重复实例 (pid=${process.pid}) 退出`,
         );
         process.exit(0);
       }
       console.warn(
-        `[Daemon] 会话 ${plan.session} 的旧 daemon 进程 (pid=${existing.config.pid}) 无响应，清理并接管`,
+        `[Daemon] 会话 ${plan.session} 的旧 daemon 进程 (pid=${existing.entry.pid}) 无响应，清理并接管`,
       );
-      killPidForce(existing.config.pid);
+      killPidForce(existing.entry.pid);
     }
     await deleteSessionFile(existing).catch(() => undefined);
   }

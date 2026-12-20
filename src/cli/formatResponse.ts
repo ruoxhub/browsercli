@@ -13,8 +13,9 @@
 
 import {getToonEncode, type ToonEncode} from '../third_party/toon.js';
 
-export const OUTPUT_FORMATS = ['md', 'json', 'toon'] as const;
-export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
+import {OUTPUT_FORMATS, type OutputFormat} from '../config/schema.js';
+
+export {OUTPUT_FORMATS, type OutputFormat};
 
 export function isOutputFormat(value: unknown): value is OutputFormat {
   return (

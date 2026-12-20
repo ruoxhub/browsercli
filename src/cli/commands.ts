@@ -12,13 +12,16 @@ import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 
 import {
+  cliConfigPath,
   getSettableConfigKeys,
   isSettableConfigKey,
+  loadCliConfig,
+  type CliConfig,
   parseConfigSetEntry,
   SessionConfigError,
 } from '../config/SessionConfig.js';
 
-import {cliConfigPath, loadCliConfig, type CliConfig} from './sessionPaths.js';
+
 import {CliError} from './toolInvoke.js';
 
 function validateConfigKey(key: string): void {

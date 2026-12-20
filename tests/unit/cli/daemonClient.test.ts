@@ -26,7 +26,7 @@ import {
   verifyDaemonVersion,
   waitForDaemonReady,
 } from '../../../src/cli/daemonClient.js';
-import {makePipePath} from '../../../src/cli/sessionPaths.js';
+import {makePipePath} from '../../../src/ipc/registry.js';
 
 /** 起一个假 daemon：逐行解析请求，按 handler 回包。 */
 async function startFakeDaemon(

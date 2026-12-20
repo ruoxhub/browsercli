@@ -1393,3 +1393,181 @@ export class SessionConfig implements ReadonlySessionConfig {
     }
   }
 }
+
+export function cliConfigPath(): string {
+  return (
+    defaultConfigLocator.locate() ?? defaultConfigLocator.getPrimaryConfigPath()
+  );
+}
+
+export type CliConfig = SessionConfigData;
+
+export function loadCliConfig(): CliConfig {
+  const located = defaultConfigLocator.locate();
+  if (!located) return {};
+  return loadUserConfigFile(located);
+}
+
+export function isWorkspaceIsolationEnabled(): boolean {
+  if (process.env.BROWSERCLI_WORKSPACE || process.env.PROXYCLI_WORKSPACE) {
+    return true;
+  }
+  const envOverride =
+    process.env.BROWSERCLI_ISOLATE_WORKSPACE ??
+    process.env.PROXYCLI_ISOLATE_WORKSPACE;
+  if (envOverride !== undefined) {
+    return envOverride === 'true' || envOverride === '1';
+  }
+  const cfg = loadCliConfig();
+  return cfg.isolate_workspace === true;
+}
+
+function parseBool(val: unknown): boolean | undefined {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') return parseEnvBoolean(val);
+  return undefined;
+}
+
+function parseStringArray(val: unknown): string[] | undefined {
+  if (val === undefined) return undefined;
+  const items = Array.isArray(val) ? val.map(String) : [String(val)];
+  return items
+    .flatMap(item => item.split(','))
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function parseCliBrowserTier(
+  argv: Record<string, unknown>,
+): Partial<SessionConfigData> {
+  const cli: Partial<SessionConfigData> = {};
+
+  if (typeof argv.browserUrl === 'string') {
+    cli.browserUrl = normalizeBrowserUrl(
+      argv.browserUrl,
+      ['http:', 'https:'],
+      '--browserUrl',
+    );
+  }
+  if (typeof argv.wsEndpoint === 'string') {
+    cli.wsEndpoint = normalizeBrowserUrl(
+      argv.wsEndpoint,
+      ['ws:', 'wss:'],
+      '--wsEndpoint',
+    );
+  }
+  const autoConnect = parseBool(argv.autoConnect);
+  if (autoConnect !== undefined) cli.autoConnect = autoConnect;
+  if (typeof argv.channel === 'string') cli.channel = argv.channel;
+  if (typeof argv.executablePath === 'string') {
+    cli.executablePath = argv.executablePath;
+  }
+
+  if (typeof argv.wsHeaders === 'string') {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(argv.wsHeaders);
+    } catch {
+      throw new Error('--ws-headers 必须是合法 JSON');
+    }
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      Object.values(parsed).some(v => typeof v !== 'string')
+    ) {
+      throw new Error('--ws-headers 必须是字符串键值对象');
+    }
+    cli.wsHeaders = parsed as Record<string, string>;
+  }
+
+  if (typeof argv.viewport === 'string') {
+    const m = /^(\d+)x(\d+)$/.exec(argv.viewport);
+    if (!m) throw new Error('--viewport 格式必须为 宽x高');
+    const width = Number(m[1]);
+    const height = Number(m[2]);
+    if (width < 1 || height < 1) throw new Error('--viewport 宽高必须大于 0');
+    cli.viewport = {width, height};
+  }
+
+  if (typeof argv.userDataDir === 'string') cli.userDataDir = argv.userDataDir;
+  if (typeof argv.proxyServer === 'string') cli.proxyServer = argv.proxyServer;
+
+  const chromeArg = parseStringArray(argv.chromeArg);
+  if (chromeArg !== undefined) cli.chromeArg = chromeArg;
+  const ignoreDefaultChromeArg = parseStringArray(argv.ignoreDefaultChromeArg);
+  if (ignoreDefaultChromeArg !== undefined) {
+    cli.ignoreDefaultChromeArg = ignoreDefaultChromeArg;
+  }
+
+  const boolKeys = [
+    'acceptInsecureCerts',
+    'cloak',
+    'fullStealthArgs',
+    'headless',
+    'isolated',
+    'jsStealth',
+    'minimalStealth',
+  ] as const;
+  for (const prop of boolKeys) {
+    const val = parseBool(argv[prop]);
+    if (val !== undefined) {
+      (cli as Record<string, unknown>)[prop] = val;
+    }
+  }
+
+  return cli;
+}
+
+export interface ResolveBrowserConnectPatchOptions {
+  argv?: Record<string, unknown>;
+  fileArgs?: Partial<SessionConfigData>;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** 按 ADR-0004（CLI > env > config.json）解析并规范化 `browser.connect` 补丁。 */
+export function resolveBrowserConnectPatch(
+  options: ResolveBrowserConnectPatchOptions = {},
+): BrowserConfig {
+  const cliTier = options.argv ? parseCliBrowserTier(options.argv) : {};
+  const envTier = parseEnvConfig(options.env ?? process.env);
+  const merged = mergeConfigTiers(options.fileArgs ?? {}, envTier, cliTier);
+
+  const candidate: Record<string, unknown> = {};
+  if (merged.browserUrl !== undefined) candidate.browserURL = merged.browserUrl;
+  if (merged.wsEndpoint !== undefined) candidate.wsEndpoint = merged.wsEndpoint;
+  if (merged.autoConnect !== undefined) {
+    candidate.autoConnect = merged.autoConnect;
+  }
+  if (merged.channel !== undefined) candidate.channel = merged.channel;
+  if (merged.executablePath !== undefined) {
+    candidate.executablePath = merged.executablePath;
+  }
+  if (merged.wsHeaders !== undefined) candidate.wsHeaders = merged.wsHeaders;
+  if (merged.viewport !== undefined) candidate.viewport = merged.viewport;
+  if (merged.userDataDir !== undefined) {
+    candidate.userDataDir = merged.userDataDir;
+  }
+  if (merged.proxyServer !== undefined) {
+    candidate.proxyServer = merged.proxyServer;
+  }
+  if (merged.chromeArg !== undefined) candidate.chromeArg = merged.chromeArg;
+  if (merged.ignoreDefaultChromeArg !== undefined) {
+    candidate.ignoreDefaultChromeArg = merged.ignoreDefaultChromeArg;
+  }
+  for (const prop of [
+    'acceptInsecureCerts',
+    'cloak',
+    'fullStealthArgs',
+    'headless',
+    'isolated',
+    'jsStealth',
+    'minimalStealth',
+  ] as const) {
+    if (merged[prop] !== undefined) {
+      candidate[prop] = merged[prop];
+    }
+  }
+
+  return normalizeBrowserConnectPatch(candidate);
+}
