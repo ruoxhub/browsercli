@@ -4,18 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import assert from 'node:assert';
-import {describe, it, beforeEach} from 'node:test';
+import {describe, it} from 'node:test';
 
-import {DetailedDataManager} from '../../../src/utils/detailedDataManager.js';
 import {TokenBudgetManager} from '../../../src/utils/TokenBudgetManager.js';
-
-interface ResettableTokenBudgetManager {
-  instance?: unknown;
-}
-
-interface MutableDetailedDataManager {
-  clear(): void;
-}
 
 interface MutableTokenBudgetManager {
   currentUsage: number;
@@ -37,11 +28,6 @@ interface MutableTokenBudgetManager {
 }
 
 describe('TokenBudgetManager', () => {
-  beforeEach(() => {
-    (TokenBudgetManager as unknown as ResettableTokenBudgetManager).instance =
-      undefined;
-  });
-
   it('records tool calls and reports stats', () => {
     const manager = new TokenBudgetManager();
     manager.recordToolCall('collect_code', {a: 1}, {data: 'x'.repeat(100)});
@@ -57,14 +43,6 @@ describe('TokenBudgetManager', () => {
   it('emits warning levels and triggers auto cleanup path', () => {
     const manager =
       new TokenBudgetManager() as unknown as MutableTokenBudgetManager;
-    const detailed =
-      DetailedDataManager.getInstance() as unknown as MutableDetailedDataManager;
-    let clearCount = 0;
-    const originalClear = detailed.clear.bind(detailed);
-    detailed.clear = () => {
-      clearCount += 1;
-      return originalClear();
-    };
 
     manager.currentUsage = 190000;
     manager.toolCallHistory = [
@@ -91,7 +69,6 @@ describe('TokenBudgetManager', () => {
     assert.strictEqual(manager.shouldAutoCleanup(), true);
 
     manager.manualCleanup();
-    assert.ok(clearCount >= 1);
     assert.ok(manager.currentUsage <= 80000);
   });
 

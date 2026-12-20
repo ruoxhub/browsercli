@@ -20,10 +20,7 @@ import {
   removeHook,
 } from '../../../src/tools/hook.js';
 import {click} from '../../../src/tools/input.js';
-import {
-  checkBrowserHealth,
-  waitForElement,
-} from '../../../src/tools/page.js';
+import {checkBrowserHealth, waitForElement} from '../../../src/tools/page.js';
 import {ToolError} from '../../../src/utils/errors.js';
 
 type RuntimeMethod = (...args: unknown[]) => unknown;
@@ -71,6 +68,8 @@ interface RuntimeHarness {
     exportData: RuntimeMethod;
     getStats: RuntimeMethod;
     remove: RuntimeMethod;
+    listHooks: RuntimeMethod;
+    removeHook: RuntimeMethod;
   };
   browserManager: {
     getBrowser: RuntimeMethod;
@@ -191,6 +190,22 @@ const createMockRuntime = (): RuntimeHarness => ({
     exportData: () => ({}),
     getStats: () => ({}),
     remove: () => false,
+    listHooks: async () => ({
+      message: '共 0 个 Hook',
+      data: {
+        syncedHookIds: [],
+        totalHooks: 0,
+        totalEnabled: 0,
+        totalDisabled: 0,
+        totalRecords: 0,
+        hooks: [],
+      },
+    }),
+    removeHook: async () => ({
+      removed: false,
+      restored: false,
+      browserCleaned: false,
+    }),
   },
   browserManager: {
     getBrowser: () => ({isConnected: () => true}),
@@ -389,6 +404,11 @@ describe('jshook tools handlers', () => {
       ],
     });
     runtime.hookManager.remove = ((id: string) => id === 'h1') as RuntimeMethod;
+    runtime.hookManager.removeHook = (async (id: string) => ({
+      removed: id === 'h1',
+      restored: false,
+      browserCleaned: false,
+    })) as RuntimeMethod;
 
     const activePage = {
       setUserAgent: async () => undefined,
@@ -411,225 +431,223 @@ describe('jshook tools handlers', () => {
       totalFiles: 1,
     });
 
-      runtime.collector.collect = async () => ({files: [{url: 'a.js'}]});
-      await invokeTool(
-        collectCode as unknown as ToolDefinitionHarness,
-        {url: 'https://example.com'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        collectCode as unknown as ToolDefinitionHarness,
-        {url: 'https://example.com', returnMode: 'summary'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        collectCode as unknown as ToolDefinitionHarness,
-        {url: 'https://example.com', returnMode: 'pattern', pattern: 'b'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        collectCode as unknown as ToolDefinitionHarness,
-        {url: 'https://example.com', returnMode: 'pattern'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        collectCode as unknown as ToolDefinitionHarness,
-        {url: 'https://example.com', returnMode: 'top-priority'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        collectionDiff as unknown as ToolDefinitionHarness,
-        {
-          previous: [{url: 'old.js', size: 1, type: 'external'}],
-          includeUnchanged: true,
-        },
-        res,
-        runtime,
-      );
-      await invokeTool(
-        collectionDiff as unknown as ToolDefinitionHarness,
-        {
-          previous: [
-            {url: 'a.js', size: 1, type: 'external'},
-            {url: 'same.js', size: 2, type: 'external'},
-          ],
-          current: [
-            {url: 'a.js', size: 3, type: 'external'},
-            {url: 'same.js', size: 2, type: 'external'},
-          ],
-          includeUnchanged: true,
-        },
-        res,
-        runtime,
-      );
-      await invokeTool(
-        collectionDiff as unknown as ToolDefinitionHarness,
-        {
-          previous: [{url: 'same.js', size: 2, type: 'external'}],
-          current: [{url: 'same.js', size: 2, type: 'external'}],
-          includeUnchanged: false,
-        },
-        res,
-        runtime,
-      );
+    runtime.collector.collect = async () => ({files: [{url: 'a.js'}]});
+    await invokeTool(
+      collectCode as unknown as ToolDefinitionHarness,
+      {url: 'https://example.com'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      collectCode as unknown as ToolDefinitionHarness,
+      {url: 'https://example.com', returnMode: 'summary'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      collectCode as unknown as ToolDefinitionHarness,
+      {url: 'https://example.com', returnMode: 'pattern', pattern: 'b'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      collectCode as unknown as ToolDefinitionHarness,
+      {url: 'https://example.com', returnMode: 'pattern'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      collectCode as unknown as ToolDefinitionHarness,
+      {url: 'https://example.com', returnMode: 'top-priority'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      collectionDiff as unknown as ToolDefinitionHarness,
+      {
+        previous: [{url: 'old.js', size: 1, type: 'external'}],
+        includeUnchanged: true,
+      },
+      res,
+      runtime,
+    );
+    await invokeTool(
+      collectionDiff as unknown as ToolDefinitionHarness,
+      {
+        previous: [
+          {url: 'a.js', size: 1, type: 'external'},
+          {url: 'same.js', size: 2, type: 'external'},
+        ],
+        current: [
+          {url: 'a.js', size: 3, type: 'external'},
+          {url: 'same.js', size: 2, type: 'external'},
+        ],
+        includeUnchanged: true,
+      },
+      res,
+      runtime,
+    );
+    await invokeTool(
+      collectionDiff as unknown as ToolDefinitionHarness,
+      {
+        previous: [{url: 'same.js', size: 2, type: 'external'}],
+        current: [{url: 'same.js', size: 2, type: 'external'}],
+        includeUnchanged: false,
+      },
+      res,
+      runtime,
+    );
 
-      await invokeTool(
-        queryDom as unknown as ToolDefinitionHarness,
-        {selector: '#x', all: false},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        queryDom as unknown as ToolDefinitionHarness,
-        {selector: '.x', all: true, limit: 2},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        getDomStructure as unknown as ToolDefinitionHarness,
-        {maxDepth: 2, includeText: true},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        findClickableElements as unknown as ToolDefinitionHarness,
-        {filterText: 'x'},
-        res,
-        runtime,
-      );
+    await invokeTool(
+      queryDom as unknown as ToolDefinitionHarness,
+      {selector: '#x', all: false},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      queryDom as unknown as ToolDefinitionHarness,
+      {selector: '.x', all: true, limit: 2},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      getDomStructure as unknown as ToolDefinitionHarness,
+      {maxDepth: 2, includeText: true},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      findClickableElements as unknown as ToolDefinitionHarness,
+      {filterText: 'x'},
+      res,
+      runtime,
+    );
 
-      await invokeTool(
-        createHook as unknown as ToolDefinitionHarness,
-        {type: 'fetch'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        injectHook as unknown as ToolDefinitionHarness,
-        {hookId: 'h1'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        getHookData as unknown as ToolDefinitionHarness,
-        {hookId: 'h1', view: 'detail'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        getHookData as unknown as ToolDefinitionHarness,
-        {},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        getHookData as unknown as ToolDefinitionHarness,
-        {hookId: 'h1', view: 'summary', maxRecords: 2},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        getHookData as unknown as ToolDefinitionHarness,
-        {view: 'summary', maxRecords: 1},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        removeHook as unknown as ToolDefinitionHarness,
-        {hookId: 'h1'},
-        res,
-        runtime,
-      );
-      await assert.rejects(
-        () =>
-          invokeTool(
-            removeHook as unknown as ToolDefinitionHarness,
-            {hookId: 'missing'},
-            res,
-            runtime,
-          ),
-        (err: unknown) => err instanceof ToolError && err.code === 'NOT_FOUND',
-      );
-
-      await invokeTool(
-        click as unknown as ToolDefinitionHarness,
-        {selector: '#x'},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        waitForElement as unknown as ToolDefinitionHarness,
-        {selector: '#x', timeout: 100},
-        res,
-        runtime,
-      );
-      await invokeTool(
-        checkBrowserHealth as unknown as ToolDefinitionHarness,
-        {},
-        res,
-        runtime,
-      );
-      runtime.browserManager.getBrowser = () => ({isConnected: () => false});
-      runtime.collector.getStatus = async () => ({
-        running: true,
-        pagesCount: 1,
-        version: 'Chrome/145',
-      });
-      const falseNegativeHealthStart = res.lines.length;
-      await invokeTool(
-        checkBrowserHealth as unknown as ToolDefinitionHarness,
-        {},
-        res,
-        runtime,
-      );
-      const falseNegativeHealth = res.lines
-        .slice(falseNegativeHealthStart)
-        .join('\n');
-      assert.ok(
-        falseNegativeHealth.includes('"pageReady": true') ||
-          falseNegativeHealth.includes('"pageReady":true'),
-      );
-      assert.ok(!falseNegativeHealth.includes('BROWSER_DISCONNECTED'));
-      runtime.browserManager.getBrowser = () => ({isConnected: () => false});
-      runtime.collector.getStatus = async () => ({
-        running: false,
-        pagesCount: 0,
-      });
-      selectedPageOverride = undefined;
-      await invokeTool(
-        checkBrowserHealth as unknown as ToolDefinitionHarness,
-        {},
-        res,
-        runtime,
-      );
-      selectedPageOverride = defaultMockPage;
-
-      await assert.rejects(
-        () =>
-          invokeTool(
-            injectHook as unknown as ToolDefinitionHarness,
-            {hookId: 'missing'},
-            res,
-            runtime,
-          ),
-        (err: unknown) => err instanceof ToolError,
-      );
-
-      assert.ok(res.lines.some(line => line.includes('Hook injected: h1')));
-      assert.ok(
-        res.lines.some(line =>
-          line.includes('Successfully clicked on element'),
+    await invokeTool(
+      createHook as unknown as ToolDefinitionHarness,
+      {type: 'fetch'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      injectHook as unknown as ToolDefinitionHarness,
+      {hookId: 'h1'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      getHookData as unknown as ToolDefinitionHarness,
+      {hookId: 'h1', view: 'detail'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      getHookData as unknown as ToolDefinitionHarness,
+      {},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      getHookData as unknown as ToolDefinitionHarness,
+      {hookId: 'h1', view: 'summary', maxRecords: 2},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      getHookData as unknown as ToolDefinitionHarness,
+      {view: 'summary', maxRecords: 1},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      removeHook as unknown as ToolDefinitionHarness,
+      {hookId: 'h1'},
+      res,
+      runtime,
+    );
+    await assert.rejects(
+      () =>
+        invokeTool(
+          removeHook as unknown as ToolDefinitionHarness,
+          {hookId: 'missing'},
+          res,
+          runtime,
         ),
-      );
-      assert.ok(res.lines.some(line => line.includes('"healthy"')));
-      assert.ok(res.lines.some(line => line.includes('BROWSER_DISCONNECTED')));
-      assert.ok(res.lines.some(line => line.includes('"unique"')));
-      assert.ok(res.lines.some(line => line.includes('"bodySnippet"')));
-      assert.ok(res.lines.some(line => line.includes('"unique"')));
+      (err: unknown) => err instanceof ToolError && err.code === 'NOT_FOUND',
+    );
+
+    await invokeTool(
+      click as unknown as ToolDefinitionHarness,
+      {selector: '#x'},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      waitForElement as unknown as ToolDefinitionHarness,
+      {selector: '#x', timeout: 100},
+      res,
+      runtime,
+    );
+    await invokeTool(
+      checkBrowserHealth as unknown as ToolDefinitionHarness,
+      {},
+      res,
+      runtime,
+    );
+    runtime.browserManager.getBrowser = () => ({isConnected: () => false});
+    runtime.collector.getStatus = async () => ({
+      running: true,
+      pagesCount: 1,
+      version: 'Chrome/145',
+    });
+    const falseNegativeHealthStart = res.lines.length;
+    await invokeTool(
+      checkBrowserHealth as unknown as ToolDefinitionHarness,
+      {},
+      res,
+      runtime,
+    );
+    const falseNegativeHealth = res.lines
+      .slice(falseNegativeHealthStart)
+      .join('\n');
+    assert.ok(
+      falseNegativeHealth.includes('"pageReady": true') ||
+        falseNegativeHealth.includes('"pageReady":true'),
+    );
+    assert.ok(!falseNegativeHealth.includes('BROWSER_DISCONNECTED'));
+    runtime.browserManager.getBrowser = () => ({isConnected: () => false});
+    runtime.collector.getStatus = async () => ({
+      running: false,
+      pagesCount: 0,
+    });
+    selectedPageOverride = undefined;
+    await invokeTool(
+      checkBrowserHealth as unknown as ToolDefinitionHarness,
+      {},
+      res,
+      runtime,
+    );
+    selectedPageOverride = defaultMockPage;
+
+    await assert.rejects(
+      () =>
+        invokeTool(
+          injectHook as unknown as ToolDefinitionHarness,
+          {hookId: 'missing'},
+          res,
+          runtime,
+        ),
+      (err: unknown) => err instanceof ToolError,
+    );
+
+    assert.ok(res.lines.some(line => line.includes('Hook injected: h1')));
+    assert.ok(
+      res.lines.some(line => line.includes('Successfully clicked on element')),
+    );
+    assert.ok(res.lines.some(line => line.includes('"healthy"')));
+    assert.ok(res.lines.some(line => line.includes('BROWSER_DISCONNECTED')));
+    assert.ok(res.lines.some(line => line.includes('"unique"')));
+    assert.ok(res.lines.some(line => line.includes('"bodySnippet"')));
+    assert.ok(res.lines.some(line => line.includes('"unique"')));
   });
 });

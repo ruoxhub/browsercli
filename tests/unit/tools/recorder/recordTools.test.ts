@@ -4,46 +4,29 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  createFakeBrowserPage,
+  createFakeResponse,
+  createFakeToolContext,
+} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {globalInteractionRecorder} from '../../../../src/modules/recorder/InteractionRecorder.js';
-import {
-  recordStart,
-  recordStop,
-} from '../../../../src/tools/recorder.js';
+import {recordStart, recordStop} from '../../../../src/tools/recorder.js';
 
 function createMockContext(mockPage: unknown) {
-  return {
-    getSelectedPage: () => mockPage,
-  };
+  return createFakeToolContext({page: mockPage});
 }
 
 function captureResponse() {
-  const lines: string[] = [];
-  let structuredContent: Record<string, unknown> | null = null;
-  return {
-    response: {
-      appendResponseLine(line: string) {
-        lines.push(line);
-      },
-      setStructuredContent(content: Record<string, unknown>) {
-        structuredContent = content;
-      },
-    },
-    get lines() {
-      return lines;
-    },
-    get structuredContent() {
-      return structuredContent;
-    },
-  };
+  return createFakeResponse();
 }
 
 test('recordStart and recordStop cycle captures evidence correctly', async () => {
   let exposedFn: ((payload: unknown) => Promise<void>) | null = null;
 
-  const mockPage = {
+  const mockPage = createFakeBrowserPage({
     exposeFunction: async (
       _name: string,
       fn: (payload: unknown) => Promise<void>,
@@ -53,7 +36,7 @@ test('recordStart and recordStop cycle captures evidence correctly', async () =>
     evaluate: async (_fn: unknown) => {
       // noop
     },
-  };
+  });
 
   const context = createMockContext(mockPage);
 

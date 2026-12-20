@@ -30,7 +30,16 @@ export type {
   HookMeta,
   HookDataRecord,
   HookManagerStats,
+  ListHooksOptions,
+  ListHooksResult,
+  RemoveHookOptions,
+  RemoveHookResult,
 } from './HookManager.js';
+
+export {
+  createPageHookStorageAdapter,
+  type PageHookStorageAdapter,
+} from './PageHookStorageAdapter.js';
 
 export {HookStore, DEFAULT_HOOK_STORE_KEY} from './HookStore.js';
 export type {HookStoreSnapshot} from './HookStore.js';

@@ -5,11 +5,10 @@
  */
 
 import {type Frame, zod} from '../third_party/index.js';
-import {createToolError, ErrorCodes} from '../utils/errors.js';
+import {createToolError, ErrorCodes, getErrorMessage} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {getErrorMessage} from './shared/pageResponse.js';
 import type {MessagesResult} from './shared/types.js';
 import {type Context, definePageTool, type Response} from './ToolDefinition.js';
 
@@ -322,7 +321,8 @@ export const antiAntiDebug = definePageTool({
 
     await runHook(response, ANTI_ANTI_DEBUG_TOOLTYPE, async () => {
       const frame =
-        request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
+        request.page.getSelectedFrameOrNull() ??
+        request.page.rawPage.mainFrame();
       await frame.evaluate(buildAntiAntiDebugScript(features));
       return `Anti-Anti-Debug 已安装，启用功能：${features.join(', ')}（共 ${features.length} 项）`;
     });
@@ -357,7 +357,8 @@ export const bypassDebugger = definePageTool({
 
     await runHook(response, BYPASS_DEBUGGER_TOOLTYPE, async () => {
       const frame =
-        request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
+        request.page.getSelectedFrameOrNull() ??
+        request.page.rawPage.mainFrame();
       await frame.evaluate(buildBypassDebuggerScript(targets));
       return `Bypass Debugger 已安装，Hook 目标：${targets.join(', ')}`;
     });

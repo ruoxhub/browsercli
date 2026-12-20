@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  createFakeBrowserPage,
+  createFakeFrame,
+} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import os from 'node:os';
@@ -106,18 +110,14 @@ function createMockCdpPage() {
     detach: async () => undefined,
   };
 
-  const page = {
-    url: () => 'https://executor.example/',
-    isClosed: () => false,
-    mainFrame: () => ({}),
-    frames: () => [{}],
+  const page = createFakeBrowserPage({
+    url: 'https://executor.example/',
+    mainFrame: {},
+    frames: [{}],
     context: () => ({
       newCDPSession: async () => cdpClient,
     }),
-    on: () => undefined,
-    off: () => undefined,
-    once: () => undefined,
-  } as unknown as Page;
+  }) as Page;
 
   return {
     page,
@@ -347,18 +347,15 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
       toolStarted = resolve;
     });
     const session = new SessionContext();
-    const fakePage = {
-      isClosed: () => false,
-      on: () => undefined,
-      once: () => undefined,
-      mainFrame: () => ({
-      async evaluate() {
-        toolStarted();
-        await toolGate;
-        return 'done';
-      },
+    const fakePage = createFakeBrowserPage({
+      mainFrame: createFakeFrame({
+        evaluate: async () => {
+          toolStarted();
+          await toolGate;
+          return 'done';
+        },
       }),
-    } as never;
+    }) as never;
     session.setPages([fakePage]);
     session.setSelectedPage(fakePage);
     const executor = new ToolExecutor({
@@ -393,18 +390,15 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
       toolStarted = resolve;
     });
     const session = new SessionContext();
-    const fakePage = {
-      isClosed: () => false,
-      on: () => undefined,
-      once: () => undefined,
-      mainFrame: () => ({
-      async evaluate() {
-        toolStarted();
-        await toolGate;
-        return 'late result';
-      },
+    const fakePage = createFakeBrowserPage({
+      mainFrame: createFakeFrame({
+        evaluate: async () => {
+          toolStarted();
+          await toolGate;
+          return 'late result';
+        },
       }),
-    } as never;
+    }) as never;
     session.setPages([fakePage]);
     session.setSelectedPage(fakePage);
     const executor = new ToolExecutor({

@@ -11,6 +11,7 @@ import vm from 'node:vm';
 import type {Frame} from 'patchright';
 
 import {injectHook} from '../../../../src/tools/hook.js';
+import {HookManager} from '../../../../src/modules/hook/HookManager.js';
 import {removeHook} from '../../../../src/tools/hook.js';
 import {HOOK_STORE_KEY} from '../../../../src/modules/hook/HookRecordAnalyzer.js';
 import type {Context} from '../../../../src/tools/ToolDefinition.js';
@@ -81,7 +82,7 @@ function contextHarness(frame: Frame) {
     getSelectedFrame: () => frame,
     getBrowserContext: () => null,
     getPersistentHookRegistry: () => ({register: async () => undefined}),
-    getHookManager: () => ({remove: () => false}),
+    getHookManager: () => new HookManager(),
   } as unknown as Context;
 }
 

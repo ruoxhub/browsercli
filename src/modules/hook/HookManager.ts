@@ -19,8 +19,10 @@
  */
 
 import {HookCodeBuilder, type BuilderConfig} from './HookCodeBuilder.js';
+import {summarizeHookStore} from './HookRecordAnalyzer.js';
 import {DEFAULT_HOOK_STORE_KEY, HookStore} from './HookStore.js';
 import {HookTypeRegistry, type HookTypePlugin} from './HookTypeRegistry.js';
+import {type PageHookStorageAdapter} from './PageHookStorageAdapter.js';
 import {PersistentHookRegistry} from './PersistentHookRegistry.js';
 
 // ==================== 公共类型 ====================
@@ -102,6 +104,33 @@ export interface HookManagerStats {
     enabled: boolean;
     callCount: number;
   }>;
+}
+
+export interface ListHooksOptions {
+  hookId?: string;
+  verbose?: boolean;
+  syncFromBrowser?: boolean;
+  type?: string;
+  event?: string;
+  phase?: string;
+  adapter?: PageHookStorageAdapter;
+}
+
+export interface ListHooksResult {
+  message: string;
+  data: Record<string, unknown>;
+}
+
+export interface RemoveHookOptions {
+  cleanBrowser?: boolean;
+  adapter?: PageHookStorageAdapter;
+  pageHookStore?: {clear?(hookId?: string): void};
+}
+
+export interface RemoveHookResult {
+  removed: boolean;
+  restored: boolean;
+  browserCleaned: boolean;
 }
 
 // ==================== HookManager ====================
@@ -579,5 +608,195 @@ export class HookManager {
     }
 
     return lines.join('\n');
+  }
+
+  /**
+   * 合并三处存储（HookManager / __mcp_hooks__ / __hookStore）并列出 Hook。
+   * 浏览器不可用时忽略页面同步错误，仅返回进程内数据。
+   */
+  async listHooks(options: ListHooksOptions = {}): Promise<ListHooksResult> {
+    const {
+      hookId,
+      verbose = false,
+      syncFromBrowser = true,
+      type,
+      event,
+      phase,
+      adapter,
+    } = options;
+
+    let browserStore: Record<string, unknown[]> | null = null;
+    let browserRegistry: Array<{id: string; target: string}> = [];
+    if (syncFromBrowser && adapter) {
+      try {
+        browserStore = await adapter.readStore(hookId);
+        browserRegistry = await adapter.readRegistry();
+      } catch {
+        // 浏览器不可用，跳过同步，仅返回进程内 HookManager 数据
+      }
+    }
+
+    // 统一合并三个来源，按 hookId 去重：
+    //   1) 进程内 HookManager（create_hook / inject_hook / auto_hook 等注册）
+    //   2) 浏览器 window.__mcp_hooks__（hook_function 的活跃注册表，含 0 记录 Hook）
+    //   3) 浏览器 window.__hookStore（各类 Hook 的调用记录）
+    const merged = new Map<string, Record<string, unknown>>();
+
+    // 1) HookManager
+    const managerIds = hookId ? [hookId] : this.getAllKnownHookIds();
+    for (const id of managerIds) {
+      const meta = this.getHook(id);
+      const records = this.getRecords(id);
+      if (!meta && records.length === 0 && !hookId) {
+        continue;
+      }
+      const entry: Record<string, unknown> = {
+        hookId: id,
+        source: 'manager',
+        type: meta?.type ?? 'unknown',
+        description: meta?.description ?? '',
+        enabled: meta?.enabled ?? true,
+        callCount: meta?.callCount ?? records.length,
+        recordCount: records.length,
+      };
+      if (verbose && records.length > 0) {
+        entry.recentRecords = records.slice(-10);
+      }
+      if (meta?.script) {
+        entry.scriptLength = meta.script.length;
+      }
+      merged.set(id, entry);
+    }
+
+    // 2) window.__mcp_hooks__（活跃注册表）
+    for (const reg of browserRegistry) {
+      if (hookId && reg.id !== hookId) {
+        continue;
+      }
+      const existing = merged.get(reg.id);
+      if (existing) {
+        existing.browserActive = true;
+        if (!existing.target) {
+          existing.target = reg.target;
+        }
+      } else {
+        merged.set(reg.id, {
+          hookId: reg.id,
+          source: 'browser',
+          type: 'function',
+          target: reg.target,
+          enabled: true,
+          browserActive: true,
+          recordCount: 0,
+        });
+      }
+    }
+
+    // 3) window.__hookStore（调用记录）
+    if (browserStore && typeof browserStore === 'object') {
+      const summary = summarizeHookStore(browserStore, {
+        preserveEmpty: Boolean(hookId) || (!type && !event && !phase),
+        type,
+        event,
+        phase,
+      });
+      for (const h of summary.hooks) {
+        if (hookId && h.hookId !== hookId) {
+          continue;
+        }
+        const existing = merged.get(h.hookId);
+        if (existing) {
+          existing.browserRecordCount = h.total;
+          if (!existing.type || existing.type === 'unknown') {
+            existing.type = h.type;
+          }
+          if (verbose && h.recentRecords.length > 0) {
+            existing.browserRecentRecords = h.recentRecords.slice(-10);
+          }
+        } else {
+          const entry: Record<string, unknown> = {
+            hookId: h.hookId,
+            source: 'browser',
+            type: h.type,
+            enabled: true,
+            recordCount: h.total,
+            browserRecordCount: h.total,
+          };
+          if (verbose && h.recentRecords.length > 0) {
+            entry.browserRecentRecords = h.recentRecords.slice(-10);
+          }
+          merged.set(h.hookId, entry);
+        }
+      }
+    }
+
+    const hooks = Array.from(merged.values());
+    const totalRecords = hooks.reduce(
+      (sum, h) => sum + Number(h.browserRecordCount ?? h.recordCount ?? 0),
+      0,
+    );
+
+    if (browserStore && typeof browserStore === 'object') {
+      const summary = summarizeHookStore(browserStore, {
+        preserveEmpty: Boolean(hookId) || (!type && !event && !phase),
+        type,
+        event,
+        phase,
+      });
+      const syncedHooks = verbose
+        ? summary.hooks
+        : summary.hooks.map(h => ({
+            hookId: h.hookId,
+            total: h.total,
+            type: h.type,
+          }));
+      return {
+        message: `同步完成，${summary.totalHooks} 个 Hook，共 ${summary.totalRecords} 条记录`,
+        data: {
+          syncedHookIds: summary.hooks.map(h => h.hookId),
+          totalHooks: summary.totalHooks,
+          totalRecords: summary.totalRecords,
+          hooks: syncedHooks,
+        },
+      };
+    }
+
+    return {
+      message: `共 ${hooks.length} 个 Hook`,
+      data: {
+        syncedHookIds: hooks.map(h => String(h.hookId)),
+        totalHooks: hooks.length,
+        totalEnabled: hooks.filter(h => h.enabled !== false).length,
+        totalDisabled: hooks.filter(h => h.enabled === false).length,
+        totalRecords,
+        hooks,
+      },
+    };
+  }
+
+  /**
+   * 移除 Hook：清理进程内存储、页面进程内 store，并可选还原/清理页面端存储。
+   */
+  async removeHook(
+    hookId: string,
+    options: RemoveHookOptions = {},
+  ): Promise<RemoveHookResult> {
+    const {cleanBrowser = true, adapter, pageHookStore} = options;
+    const removed = this.remove(hookId);
+    pageHookStore?.clear?.(hookId);
+
+    let restored = false;
+    let browserCleaned = false;
+    if (cleanBrowser && adapter) {
+      try {
+        const cleanup = await adapter.restoreHook(hookId);
+        restored = cleanup.restored;
+        browserCleaned = cleanup.browserCleaned;
+      } catch {
+        // 页面可能已关闭、调试器暂停或不可用，忽略浏览器端清理错误
+      }
+    }
+
+    return {removed, restored, browserCleaned};
   }
 }

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeBrowserPage} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
@@ -37,24 +38,16 @@ function createFakePage(
   page: Page;
   setClosed: (closed: boolean) => void;
 } {
-  let closed = false;
-  const page = {
-    url: () => initialUrl,
-    title: async () => initialTitle,
+  const page = createFakeBrowserPage({
+    url: initialUrl,
+    title: initialTitle,
     evaluate: async () => 2,
-    isClosed: () => closed,
-    mainFrame: () => ({}),
+    mainFrame: {},
     context: () => contextRef?.current,
-    on: () => undefined,
-    off: () => undefined,
-    once: () => undefined,
-  } as unknown as Page;
-
+  });
   return {
-    page,
-    setClosed: (next: boolean) => {
-      closed = next;
-    },
+    page: page as Page,
+    setClosed: (next: boolean) => page.setClosed(next),
   };
 }
 
@@ -92,8 +85,15 @@ describe('check_browser_health page reconciliation', () => {
   it('reconciles to a live page when _selectedPage is null', async () => {
     const session = new SessionContext();
     const contextRef: {current?: BrowserContext} = {};
-    const p1 = createFakePage('https://live.example/one', 'Live One', contextRef);
-    const {browser, context} = createConnectedContext(() => [p1.page], contextRef);
+    const p1 = createFakePage(
+      'https://live.example/one',
+      'Live One',
+      contextRef,
+    );
+    const {browser, context} = createConnectedContext(
+      () => [p1.page],
+      contextRef,
+    );
     session.setBrowser(browser);
     session.setContext(context);
     session.setPages([p1.page]);
@@ -124,8 +124,16 @@ describe('check_browser_health page reconciliation', () => {
   it('reconciles from a closed _selectedPage to the next live page in context.pages()', async () => {
     const session = new SessionContext();
     const contextRef: {current?: BrowserContext} = {};
-    const p1 = createFakePage('https://closed.example/1', 'Closed Tab', contextRef);
-    const p2 = createFakePage('https://live.example/2', 'Live Tab 2', contextRef);
+    const p1 = createFakePage(
+      'https://closed.example/1',
+      'Closed Tab',
+      contextRef,
+    );
+    const p2 = createFakePage(
+      'https://live.example/2',
+      'Live Tab 2',
+      contextRef,
+    );
     const {browser, context} = createConnectedContext(
       () => [p1.page, p2.page],
       contextRef,

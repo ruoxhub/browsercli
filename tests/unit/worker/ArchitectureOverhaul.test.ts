@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeBrowserPage} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
@@ -23,47 +24,7 @@ import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 import {ToolResponseAccumulator} from '../../../src/worker/ToolResponse.js';
 
 function createFakePage(url: string) {
-  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
-  let closed = false;
-  const mainFrame = {name: () => `frame:${url}`};
-  const page = {
-    url: () => url,
-    isClosed: () => closed,
-    mainFrame: () => mainFrame,
-    frames: () => [mainFrame],
-    on: (ev: string, fn: (...args: unknown[]) => void) => {
-      const list = listeners.get(ev) ?? [];
-      list.push(fn);
-      listeners.set(ev, list);
-    },
-    off: (ev: string, fn: (...args: unknown[]) => void) => {
-      const list = listeners.get(ev) ?? [];
-      listeners.set(
-        ev,
-        list.filter(item => item !== fn),
-      );
-    },
-    once: (ev: string, fn: (...args: unknown[]) => void) => {
-      const list = listeners.get(ev) ?? [];
-      list.push(fn);
-      listeners.set(ev, list);
-    },
-    setDefaultTimeout: () => undefined,
-    setDefaultNavigationTimeout: () => undefined,
-    bringToFront: async () => undefined,
-    close: async () => {
-      closed = true;
-      for (const fn of listeners.get('close') ?? []) {
-        fn();
-      }
-    },
-    emitDialog: (dialog: unknown) => {
-      for (const fn of listeners.get('dialog') ?? []) {
-        fn(dialog);
-      }
-    },
-  };
-  return page;
+  return createFakeBrowserPage({url});
 }
 
 describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {

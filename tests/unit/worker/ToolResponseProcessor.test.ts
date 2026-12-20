@@ -8,9 +8,8 @@ import assert from 'node:assert';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {afterEach, describe, it} from 'node:test';
+import {describe, it} from 'node:test';
 
-import {DetailedDataManager} from '../../../src/utils/detailedDataManager.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {
   ToolResponseAccumulator,
@@ -21,10 +20,6 @@ import {
 } from '../../../src/worker/ToolResponse.js';
 
 describe('ToolResponseProcessor', () => {
-  afterEach(() => {
-    DetailedDataManager.destroy();
-  });
-
   describe('ToolResponseAccumulator', () => {
     it('emits only structuredContent, never a top-level text field', () => {
       const accumulator = new ToolResponseAccumulator();

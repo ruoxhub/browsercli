@@ -4,6 +4,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  createFakeBrowserPage,
+  createFakeFrame,
+  createFakeResponse,
+  createFakeToolContext,
+} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
@@ -34,7 +40,7 @@ function createMockPageAndFrame() {
     }),
   });
 
-  const mockPage = {
+  const mockPage = createFakeBrowserPage({
     accessibility: {
       snapshot: async () => ({
         role: 'RootWebArea',
@@ -49,40 +55,31 @@ function createMockPageAndFrame() {
       mockLocator(`role=${role},name=${opts?.name}`),
     getByText: (text: string) => mockLocator(`text=${text}`),
     locator: (selector: string) => mockLocator(`selector=${selector}`),
-  };
+  });
 
-  const mockFrame = {
+  const mockFrame = createFakeFrame({
     locator: (selector: string) => mockLocator(`selector=${selector}`),
     page: () => mockPage,
-  };
+  });
 
-  const mockContext = {
-    getSelectedPage: () => mockPage,
-    getSelectedFrame: () => mockFrame,
+  const mockContext = createFakeToolContext({
+    page: mockPage,
+    frame: mockFrame,
     getLocatorByUid: (uid: string) =>
       globalPageSnapshotManager.getLocatorByUid(mockPage as any, uid),
-  };
-
+  });
   return {mockPage, mockFrame, mockContext, actions};
 }
 
 function captureResponse() {
-  let content: any = null;
-  const lines: string[] = [];
+  const fixture = createFakeResponse();
   return {
-    response: {
-      setStructuredContent(val: any) {
-        content = val;
-      },
-      appendResponseLine(line: string) {
-        lines.push(line);
-      },
-    },
+    response: fixture.response,
     get content() {
-      return content;
+      return fixture.content;
     },
     get lines() {
-      return lines;
+      return fixture.lines;
     },
   };
 }

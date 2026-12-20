@@ -6,19 +6,20 @@
 
 import {evaluateInPageRuntime} from '../modules/debugger/evaluateInPageRuntime.js';
 import {
-  HOOK_STORE_KEY,
   readHookStore,
-  readMcpHookRegistry,
-  summarizeHookStore,
   toHookRecordArray,
 } from '../modules/hook/HookRecordAnalyzer.js';
-import type {RegisterPersistentHookResult} from '../modules/hook/index.js';
+import {
+  createPageHookStorageAdapter,
+  HookManager,
+  type PageHookStorageAdapter,
+  type RegisterPersistentHookResult,
+} from '../modules/hook/index.js';
 import {type Frame, zod} from '../third_party/index.js';
-import {createToolError, ErrorCodes} from '../utils/errors.js';
+import {createToolError, ErrorCodes, getErrorMessage} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {getErrorMessage} from './shared/pageResponse.js';
 import {
   type Context,
   defineBrowserTool,
@@ -152,7 +153,8 @@ export const createHook = definePageTool({
       if (inject) {
         if (!persistent) {
           await evaluateInPageRuntime(
-            request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame(),
+            request.page.getSelectedFrameOrNull() ??
+              request.page.rawPage.mainFrame(),
             result.script,
           );
           injected = true;
@@ -263,7 +265,9 @@ export const getHookData = definePageTool({
     try {
       let storeSnapshot: Record<string, unknown[]> = {};
       try {
-        const frame = request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
+        const frame =
+          request.page.getSelectedFrameOrNull() ??
+          request.page.rawPage.mainFrame();
         const browserData = await readHookStore(frame, hookId);
 
         // 同步到单页 PageHookStore 与 HookManager
@@ -387,7 +391,11 @@ export const injectHook = definePageTool({
       if (!persistent) {
         // 必须走页面默认 world：frame.evaluate 落在 Playwright 隔离 world，
         // 注入的 Hook 读不到也改不了页面自己的 window。
-        await evaluateInPageRuntime(request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame(), script);
+        await evaluateInPageRuntime(
+          request.page.getSelectedFrameOrNull() ??
+            request.page.rawPage.mainFrame(),
+          script,
+        );
         const data = {...base, ranOnCurrentFrame: true};
         response.emit({
           kind: 'hook',
@@ -533,165 +541,35 @@ export const listCreatedHooks = definePageTool({
     // 仅存在于页面侧（window.__mcp_hooks__ / window.__hookStore）的 Hook
     // 也能被完整列出（修复：此前浏览器与进程内 Hook 未合并展示）。
     const syncFromBrowser = request.params.syncFromBrowser ?? true;
-    const hookManager = context.getHookManager?.();
+    const hookManager = context.getHookManager?.() ?? new HookManager();
+    let adapter: PageHookStorageAdapter | undefined;
+    if (syncFromBrowser) {
+      try {
+        const frame =
+          request.page.getSelectedFrameOrNull() ??
+          request.page.rawPage.mainFrame();
+        adapter = createPageHookStorageAdapter(frame);
+      } catch {
+        // 浏览器不可用，跳过同步，仅返回进程内 HookManager 数据
+      }
+    }
 
     try {
-      let browserStore: Record<string, unknown[]> | null = null;
-      let browserRegistry: Array<{id: string; target: string}> = [];
-      if (syncFromBrowser) {
-        try {
-          const frame = request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
-          browserStore = await readHookStore(frame, hookId);
-          browserRegistry = await readMcpHookRegistry(frame);
-        } catch {
-          // 浏览器不可用，跳过同步，仅返回进程内 HookManager 数据
-        }
-      }
-
-      // 统一合并三个来源，按 hookId 去重：
-      //   1) 进程内 HookManager（create_hook / inject_hook / auto_hook 等注册）
-      //   2) 浏览器 window.__mcp_hooks__（hook_function 的活跃注册表，含 0 记录 Hook）
-      //   3) 浏览器 window.__hookStore（各类 Hook 的调用记录）
-      const merged = new Map<string, Record<string, unknown>>();
-
-      // 1) HookManager
-      const managerIds = hookId
-        ? [hookId]
-        : (hookManager?.getAllKnownHookIds() ?? []);
-      for (const id of managerIds) {
-        const meta = hookManager?.getHook(id);
-        const records = hookManager?.getRecords(id) ?? [];
-        if (!meta && records.length === 0 && !hookId) {
-          continue;
-        }
-        const entry: Record<string, unknown> = {
-          hookId: id,
-          source: 'manager',
-          type: meta?.type ?? 'unknown',
-          description: meta?.description ?? '',
-          enabled: meta?.enabled ?? true,
-          callCount: meta?.callCount ?? records.length,
-          recordCount: records.length,
-        };
-        if (verbose && records.length > 0) {
-          entry.recentRecords = records.slice(-10);
-        }
-        if (meta?.script) {
-          entry.scriptLength = meta.script.length;
-        }
-        merged.set(id, entry);
-      }
-
-      // 2) window.__mcp_hooks__（活跃注册表）
-      for (const reg of browserRegistry) {
-        if (hookId && reg.id !== hookId) {
-          continue;
-        }
-        const existing = merged.get(reg.id);
-        if (existing) {
-          existing.browserActive = true;
-          if (!existing.target) {
-            existing.target = reg.target;
-          }
-        } else {
-          merged.set(reg.id, {
-            hookId: reg.id,
-            source: 'browser',
-            type: 'function',
-            target: reg.target,
-            enabled: true,
-            browserActive: true,
-            recordCount: 0,
-          });
-        }
-      }
-
-      // 3) window.__hookStore（调用记录）
-      if (browserStore && typeof browserStore === 'object') {
-        const summary = summarizeHookStore(browserStore, {
-          preserveEmpty: Boolean(hookId) || (!type && !event && !phase),
-          type,
-          event,
-          phase,
-        });
-        for (const h of summary.hooks) {
-          if (hookId && h.hookId !== hookId) {
-            continue;
-          }
-          const existing = merged.get(h.hookId);
-          if (existing) {
-            existing.browserRecordCount = h.total;
-            if (!existing.type || existing.type === 'unknown') {
-              existing.type = h.type;
-            }
-            if (verbose && h.recentRecords.length > 0) {
-              existing.browserRecentRecords = h.recentRecords.slice(-10);
-            }
-          } else {
-            const entry: Record<string, unknown> = {
-              hookId: h.hookId,
-              source: 'browser',
-              type: h.type,
-              enabled: true,
-              recordCount: h.total,
-              browserRecordCount: h.total,
-            };
-            if (verbose && h.recentRecords.length > 0) {
-              entry.browserRecentRecords = h.recentRecords.slice(-10);
-            }
-            merged.set(h.hookId, entry);
-          }
-        }
-      }
-
-      const hooks = Array.from(merged.values());
-      const totalRecords = hooks.reduce(
-        (sum, h) => sum + Number(h.browserRecordCount ?? h.recordCount ?? 0),
-        0,
-      );
-
-      if (browserStore && typeof browserStore === 'object') {
-        const summary = summarizeHookStore(browserStore, {
-          preserveEmpty: Boolean(hookId) || (!type && !event && !phase),
-          type,
-          event,
-          phase,
-        });
-        const syncedHooks = verbose
-          ? summary.hooks
-          : summary.hooks.map(h => ({
-              hookId: h.hookId,
-              total: h.total,
-              type: h.type,
-            }));
-        response.emit({
-          kind: 'hook',
-          success: true,
-          message: `同步完成，${summary.totalHooks} 个 Hook，共 ${summary.totalRecords} 条记录`,
-          tooltype: 'list_created_hooks',
-          data: {
-            syncedHookIds: summary.hooks.map(h => h.hookId),
-            totalHooks: summary.totalHooks,
-            totalRecords: summary.totalRecords,
-            hooks: syncedHooks,
-          },
-        });
-        return;
-      }
-
+      const result = await hookManager.listHooks({
+        hookId,
+        verbose,
+        syncFromBrowser,
+        type,
+        event,
+        phase,
+        adapter,
+      });
       response.emit({
         kind: 'hook',
         success: true,
-        message: `共 ${hooks.length} 个 Hook`,
+        message: result.message,
         tooltype: 'list_created_hooks',
-        data: {
-          syncedHookIds: hooks.map(h => String(h.hookId)),
-          totalHooks: hooks.length,
-          totalEnabled: hooks.filter(h => h.enabled !== false).length,
-          totalDisabled: hooks.filter(h => h.enabled === false).length,
-          totalRecords,
-          hooks,
-        },
+        data: result.data,
       });
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error) throw error;
@@ -731,7 +609,7 @@ export const removeHook = definePageTool({
   },
   handler: async (request, response, context) => {
     const {hookId, cleanBrowser = true} = request.params;
-    const hookManager = context.getHookManager?.();
+    const hookManager = context.getHookManager?.() ?? new HookManager();
 
     if (!hookId) {
       throw createToolError(ErrorCodes.VALIDATION, 'hookId 参数不能为空', {
@@ -739,59 +617,26 @@ export const removeHook = definePageTool({
       });
     }
 
-    const removed = hookManager?.remove(hookId) ?? false;
-    request.page.getHookStore()?.clear?.(hookId);
-
-    let restored = false;
-    let browserCleaned = false;
+    let adapter: PageHookStorageAdapter | undefined;
     if (cleanBrowser) {
       try {
-        const frame = request.page.getSelectedFrameOrNull() ?? request.page.rawPage.mainFrame();
-        const serializedHookId = JSON.stringify(hookId);
-        // 必须走页面默认 world：frame.evaluate 落在 Playwright 隔离 world，
-        // 既触不到页面自己的 window.__mcp_hooks__ 还原句柄，也删不到 window.__hookStore。
-        const cleanup = await evaluateInPageRuntime<
-          boolean | {restored?: boolean; storeCleaned?: boolean}
-        >(
-          frame,
-          `
-          (function(){
-            var hookId = ${serializedHookId};
-            var restored = false;
-            var storeCleaned = false;
-            var reg = window.__mcp_hooks__;
-            if (reg && reg[hookId]) {
-              var entry = reg[hookId];
-              try {
-                if (typeof entry.restore === 'function') {
-                  entry.restore();
-                  restored = true;
-                } else if (entry.obj && entry.methodName && 'original' in entry) {
-                  entry.obj[entry.methodName] = entry.original;
-                  restored = true;
-                }
-              } catch (e) {}
-              delete reg[hookId];
-            }
-            var s = window.${HOOK_STORE_KEY};
-            if (s && s[hookId]) {
-              delete s[hookId];
-              storeCleaned = true;
-            }
-            return { restored: restored, storeCleaned: storeCleaned };
-          })()
-        `,
-        );
-        if (typeof cleanup === 'boolean') {
-          browserCleaned = cleanup;
-        } else {
-          restored = cleanup?.restored === true;
-          browserCleaned = restored || cleanup?.storeCleaned === true;
-        }
+        const frame =
+          request.page.getSelectedFrameOrNull() ??
+          request.page.rawPage.mainFrame();
+        adapter = createPageHookStorageAdapter(frame);
       } catch {
         // 页面可能已关闭、调试器暂停或不可用，忽略浏览器端清理错误
       }
     }
+
+    const {removed, restored, browserCleaned} = await hookManager.removeHook(
+      hookId,
+      {
+        cleanBrowser,
+        adapter,
+        pageHookStore: request.page.getHookStore(),
+      },
+    );
 
     if (!removed && !browserCleaned) {
       throw createToolError(ErrorCodes.NOT_FOUND, `Hook 未找到：${hookId}`, {

@@ -35,15 +35,23 @@ import {
 } from '../modules/debugger/TraceAndBreakpointService.js';
 import type {BreakpointInfo} from '../modules/debugger/types.js';
 import {type Frame, zod} from '../third_party/index.js';
-import {createToolError, ErrorCodes, ToolError} from '../utils/errors.js';
+import {
+  createToolError,
+  ErrorCodes,
+  getErrorMessage,
+  ToolError,
+} from '../utils/errors.js';
 import {writeScriptFileAtomic} from '../utils/fsSafe.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import {toElementError} from './shared/elementLocator.js';
-import {getErrorMessage} from './shared/pageResponse.js';
 import {resolveScript} from './shared/scriptResolver.js';
-import {type ContextPage, definePageTool, type Response} from './ToolDefinition.js';
+import {
+  type ContextPage,
+  definePageTool,
+  type Response,
+} from './ToolDefinition.js';
 
 // ─── evaluateAndRespond.ts ───────────────────────────────
 
@@ -189,7 +197,8 @@ export const getStorage = definePageTool({
     try {
       const data = await readBrowserStorage({
         page: request.page.rawPage,
-        getFrame: () => getFrameOrRespond(request.page, response, 'get_storage'),
+        getFrame: () =>
+          getFrameOrRespond(request.page, response, 'get_storage'),
         type: type || 'all',
         filter,
       });
@@ -259,7 +268,11 @@ export const inspectObject = definePageTool({
   handler: async (request, response, _context) => {
     const {expression, depth, showMethods, showPrototype} = request.params;
     try {
-      const frame = getFrameOrRespond(request.page, response, 'evaluate_script');
+      const frame = getFrameOrRespond(
+        request.page,
+        response,
+        'evaluate_script',
+      );
       const result = await inspectRuntimeObject(frame, {
         expression,
         depth,
@@ -757,7 +770,7 @@ export const listBreakpoints = definePageTool({
 
       if (breakpoints.length === 0) {
         response.emit({
-        kind: 'debugger',
+          kind: 'debugger',
           success: true,
           message: '当前无活跃断点。',
           tooltype: 'list_breakpoints',
@@ -892,7 +905,7 @@ export const pause = definePageTool({
         const current = debuggerContext.getPausedState();
         if (!current) {
           response.emit({
-        kind: 'debugger',
+            kind: 'debugger',
             success: true,
             message:
               '暂停请求已下发，但页面 5 秒内未执行 JavaScript（可能处于空闲状态）。' +
@@ -969,7 +982,7 @@ export const listScripts = definePageTool({
 
       if (displayScripts.length === 0) {
         response.emit({
-        kind: 'debugger',
+          kind: 'debugger',
           success: true,
           message: '未找到脚本。',
           tooltype: 'list_scripts',
@@ -1659,7 +1672,7 @@ export const evaluateOnCallframe = definePageTool({
         );
       } else {
         response.emit({
-        kind: 'debugger',
+          kind: 'debugger',
           success: true,
           message: '执行成功',
           tooltype: 'evaluate_on_callframe',
@@ -1826,7 +1839,7 @@ export const debuggerStep = definePageTool({
             ? await buildPausedInfoData(debuggerContext, {includeScopes})
             : null;
         response.emit({
-        kind: 'debugger',
+          kind: 'debugger',
           success: true,
           message: `已执行单步 ${direction}。`,
           tooltype: 'debugger_step',
@@ -1899,7 +1912,7 @@ export const debuggerWaitForPaused = definePageTool({
           includeScopes,
         });
         response.emit({
-        kind: 'debugger',
+          kind: 'debugger',
           success: true,
           message: 'JavaScript 执行已暂停。',
           tooltype: 'debugger_wait_for_paused',
@@ -1941,7 +1954,7 @@ export const debuggerDisable = definePageTool({
         }
         await debuggerContext.disable();
         response.emit({
-        kind: 'debugger',
+          kind: 'debugger',
           success: true,
           message: '调试会话已关闭。',
           tooltype: 'debugger_disable',

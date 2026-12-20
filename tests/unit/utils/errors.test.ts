@@ -10,6 +10,7 @@ import {
   createToolError,
   ErrorCodes,
   formatError,
+  getErrorMessage,
   ToolError,
   type ToolErrorOptions,
   type ToolRecovery,
@@ -202,5 +203,25 @@ describe('error formatting', () => {
 
     assert.strictEqual(result.type, 'UnknownError');
     assert.strictEqual(result.message, 'bad');
+  });
+});
+
+describe('getErrorMessage', () => {
+  it('Error 实例返回 message', () => {
+    assert.equal(getErrorMessage(new Error('boom')), 'boom');
+  });
+
+  it('字符串返回原值', () => {
+    assert.equal(getErrorMessage('oops'), 'oops');
+  });
+
+  it('数字/对象返回 String(v)', () => {
+    assert.equal(getErrorMessage(42), '42');
+    assert.equal(getErrorMessage({a: 1}), '[object Object]');
+  });
+
+  it('null/undefined 返回 "null"/"undefined"', () => {
+    assert.equal(getErrorMessage(null), 'null');
+    assert.equal(getErrorMessage(undefined), 'undefined');
   });
 });

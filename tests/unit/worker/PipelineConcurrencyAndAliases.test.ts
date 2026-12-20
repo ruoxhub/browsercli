@@ -4,13 +4,20 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  createFakeBrowserPage,
+  createSessionWithFakePage,
+} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import type {Page} from 'patchright';
 
 import {ToolCategory} from '../../../src/tools/categories.js';
-import {defineTool, type AnyToolDefinition} from '../../../src/tools/ToolDefinition.js';
+import {
+  defineTool,
+  type AnyToolDefinition,
+} from '../../../src/tools/ToolDefinition.js';
 import {
   ensureToolsMeta,
   getToolMeta,
@@ -40,30 +47,7 @@ function makeMeta(
 }
 
 function createMockSession(withDialog = false): SessionContext {
-  const session = new SessionContext();
-  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
-  const page = {
-    isClosed: () => false,
-    mainFrame: () => ({}),
-    on: (event: string, fn: (...args: unknown[]) => void) => {
-      const list = listeners.get(event) ?? [];
-      list.push(fn);
-      listeners.set(event, list);
-    },
-    off: () => undefined,
-    once: () => undefined,
-  } as unknown as Page;
-
-  session.setPages([page]);
-  session.setSelectedPage(page);
-
-  if (withDialog) {
-    for (const fn of listeners.get('dialog') ?? []) {
-      fn({type: () => 'alert', message: () => 'hi'});
-    }
-  }
-
-  return session;
+  return createSessionWithFakePage(createFakeBrowserPage(), {withDialog});
 }
 
 describe('ToolExecutor concurrency, dialog blocking & tool aliases', () => {

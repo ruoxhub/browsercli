@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  createFakeResponse,
+  createFakeToolContext,
+} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
@@ -12,38 +16,19 @@ const globalPageSnapshotManager = new PageSnapshotManager();
 import {takeSnapshot} from '../../../../src/tools/dom.js';
 
 function createMockContext(mockPage: any) {
-  return {
-    getSelectedPage: () => mockPage,
-    getSelectedFrame: () => ({
-      page: () => mockPage,
-    }),
+  return createFakeToolContext({
+    page: mockPage,
+    frame: {page: () => mockPage},
     captureSnapshot: (options?: {
       mode?: 'ax' | 'vom';
       verbose?: boolean;
       interestingOnly?: boolean;
     }) => globalPageSnapshotManager.capture(mockPage, options),
-  };
+  });
 }
 
 function captureResponse() {
-  const lines: string[] = [];
-  let structuredContent: any = null;
-  return {
-    response: {
-      appendResponseLine(line: string) {
-        lines.push(line);
-      },
-      setStructuredContent(content: any) {
-        structuredContent = content;
-      },
-    },
-    get lines() {
-      return lines;
-    },
-    get structuredContent() {
-      return structuredContent;
-    },
-  };
+  return createFakeResponse();
 }
 
 describe('takeSnapshot tool', () => {
@@ -155,7 +140,10 @@ describe('takeSnapshot tool', () => {
     assert.ok(output.structuredContent);
     assert.strictEqual(output.structuredContent.success, true);
     assert.ok(output.structuredContent.textOutline.includes('Modal Submit'));
-    assert.equal(output.structuredContent.textOutline.includes('Background Button'), false);
+    assert.equal(
+      output.structuredContent.textOutline.includes('Background Button'),
+      false,
+    );
 
     const snapshot = globalPageSnapshotManager.getSnapshot(mockPage as any);
     assert.ok(snapshot);

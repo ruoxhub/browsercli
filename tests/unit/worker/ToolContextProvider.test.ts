@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeBrowserPage} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
@@ -11,15 +12,10 @@ import {SessionContext} from '../../../src/worker/SessionContext.js';
 
 function createFakePage(name: string) {
   const frame = {name: `${name}-frame`};
-  return {
-    isClosed: () => false,
-    mainFrame: () => frame,
-    frames: () => [frame],
-    url: () => `https://example.test/${name}`,
-    on: () => undefined,
-    once: () => undefined,
-    setDefaultTimeout: () => undefined,
-    setDefaultNavigationTimeout: () => undefined,
+  return createFakeBrowserPage({
+    url: `https://example.test/${name}`,
+    mainFrame: frame,
+    frames: [frame],
     context: () => ({
       newCDPSession: async () => ({
         on: () => undefined,
@@ -28,7 +24,7 @@ function createFakePage(name: string) {
         detach: async () => undefined,
       }),
     }),
-  };
+  });
 }
 
 describe('SessionContext browser-level tool context', () => {

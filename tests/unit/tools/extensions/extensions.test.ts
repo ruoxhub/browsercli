@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeResponse} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
@@ -28,29 +29,19 @@ interface MockResponseCapture {
 }
 
 function createMockResponse(): MockResponseCapture {
-  const capture: MockResponseCapture = {
-    lines: [],
-    structuredContent: null,
-    listExtensionsCalled: false,
-    response: {
-      emit() {
-        void 0;
-      },
-      setStructuredContent(content: unknown) {
-        capture.structuredContent = content;
-      },
-      setIncludePages() {
-        void 0;
-      },
-      attachImage() {
-        void 0;
-      },
-      setListExtensions() {
-        capture.listExtensionsCalled = true;
-      },
+  const fixture = createFakeResponse();
+  return {
+    get lines() {
+      return fixture.lines;
     },
+    get structuredContent() {
+      return fixture.structuredContent;
+    },
+    get listExtensionsCalled() {
+      return fixture.calls.setListExtensions > 0;
+    },
+    response: fixture.response,
   };
-  return capture;
 }
 
 describe('extensions tools', () => {

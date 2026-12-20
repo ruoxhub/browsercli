@@ -11,6 +11,7 @@ import {isDeepStrictEqual} from 'node:util';
 
 import {yargs} from '../third_party/index.js';
 import type {BrowserManagerConfig} from '../types/browser.js';
+import {getErrorMessage} from '../utils/errors.js';
 
 import {ConfigLocator, defaultConfigLocator} from './ConfigLocator.js';
 import {CHANNELS} from './constants.js';
@@ -94,9 +95,6 @@ const OUTPUT_FORMAT_SET = new Set<string>(OUTPUT_FORMATS);
 
 const isKnownConfigKey = (key: string): key is keyof ServerOptions =>
   KNOWN_CONFIG_KEYS.has(key);
-
-const getErrorMessage = (err: unknown): string =>
-  err instanceof Error ? err.message : String(err);
 
 function readEnvString(
   env: NodeJS.ProcessEnv,

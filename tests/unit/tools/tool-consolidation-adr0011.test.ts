@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeResponse} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 import {describe, it} from 'node:test';
@@ -28,21 +29,18 @@ interface StructuredResult {
 }
 
 function createMockResponse() {
-  let content: StructuredResult | null = null;
-  const lines: string[] = [];
+  const fixture = createFakeResponse();
+  fixture.response.emit = (
+    intent: Parameters<typeof materializeResponseIntent>[0],
+  ) => {
+    fixture.response.setStructuredContent(
+      materializeResponseIntent(intent) as unknown as StructuredResult,
+    );
+  };
   return {
-    response: {
-      appendResponseLine(line: string) {
-        lines.push(line);
-      },
-      emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
-        content = materializeResponseIntent(intent) as unknown as StructuredResult;
-      },
-      setStructuredContent(payload: StructuredResult) {
-        content = payload;
-      },
-    },
-    getContent: () => content,
+    response: fixture.response,
+    getContent: (): StructuredResult | null =>
+      fixture.structuredContent as StructuredResult | null,
   };
 }
 
@@ -202,10 +200,14 @@ describe('ADR-0011: Unified PageHook lifecycle (create_hook inject + reversible 
 
 describe('ADR-0011: search_in_sources single-script exact lookup', () => {
   it('returns exact 1-based line, 0-based column, charOffset, and contextChars when scriptId is provided', async () => {
-    const source = 'const a = 1;\nfunction sign(x){ return x + token + token; }';
+    const source =
+      'const a = 1;\nfunction sign(x){ return x + token + token; }';
     const fakeDebugger = {
       getScriptSource: async () => source,
-      getScriptById: () => ({scriptId: '42', url: 'https://example.com/min.js'}),
+      getScriptById: () => ({
+        scriptId: '42',
+        url: 'https://example.com/min.js',
+      }),
       getScriptSourcePath: async () => '/tmp/42.js',
     };
     const {response, getContent} = createMockResponse();

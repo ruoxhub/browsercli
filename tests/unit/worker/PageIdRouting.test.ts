@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {
+  createFakeBrowserPage,
+  createFakeFrame,
+} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
@@ -46,74 +50,34 @@ const STATELESS_TOOLS = new Set(['diagnose_environment', 'collection_diff']);
 
 function createFakePage(initialUrl: string) {
   let currentUrl = initialUrl;
-  let viewport: {width: number; height: number} | null = null;
-  let closed = false;
-  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
   const navigatedUrls: string[] = [];
-
-  const mainFrame = {
+  const mainFrame = createFakeFrame({
     url: () => currentUrl,
-    name: () => `main:${initialUrl}`,
+    name: `main:${initialUrl}`,
     parentFrame: () => null,
-    page: () => page,
     evaluate: async () => ({}),
-  };
-  const childFrame = {
-    url: () => `${initialUrl}iframe`,
-    name: () => `child:${initialUrl}`,
+  });
+  const childFrame = createFakeFrame({
+    url: () => `${currentUrl}iframe`,
+    name: `child:${initialUrl}`,
     parentFrame: () => mainFrame,
-    page: () => page,
     evaluate: async () => ({}),
-  };
-
-  const page = {
+  });
+  const page = createFakeBrowserPage({
     url: () => currentUrl,
     title: async () => `Title:${currentUrl}`,
-    isClosed: () => closed,
-    mainFrame: () => mainFrame,
-    frames: () => [mainFrame, childFrame],
+    evaluate: async () => 'scrolled',
     goto: async (url: string) => {
       currentUrl = url;
       navigatedUrls.push(url);
     },
-    setViewportSize: async (size: {width: number; height: number}) => {
-      viewport = size;
-    },
-    getViewport: () => viewport,
+    mainFrame,
+    frames: [mainFrame, childFrame],
+    viewport: null,
     getNavigatedUrls: () => navigatedUrls,
-    evaluate: async () => 'scrolled',
-    on: (ev: string, fn: (...args: unknown[]) => void) => {
-      const list = listeners.get(ev) ?? [];
-      list.push(fn);
-      listeners.set(ev, list);
-    },
-    off: (ev: string, fn: (...args: unknown[]) => void) => {
-      const list = listeners.get(ev) ?? [];
-      listeners.set(
-        ev,
-        list.filter(item => item !== fn),
-      );
-    },
-    once: (ev: string, fn: (...args: unknown[]) => void) => {
-      const list = listeners.get(ev) ?? [];
-      list.push(fn);
-      listeners.set(ev, list);
-    },
-    setDefaultTimeout: () => undefined,
-    setDefaultNavigationTimeout: () => undefined,
-    bringToFront: async () => undefined,
-    close: async () => {
-      closed = true;
-      for (const fn of listeners.get('close') ?? []) {
-        fn();
-      }
-    },
-    emitDialog: (dialog: unknown) => {
-      for (const fn of listeners.get('dialog') ?? []) {
-        fn(dialog);
-      }
-    },
-  };
+  });
+  mainFrame.page = () => page;
+  childFrame.page = () => page;
   return page;
 }
 

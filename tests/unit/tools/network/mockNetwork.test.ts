@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeBrowserPage} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -77,14 +78,14 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
   it('manages add/update/list/remove lifecycle in NetworkMockManager', async () => {
     const routes: Array<{url: unknown; handler: unknown}> = [];
     const unroutes: unknown[] = [];
-    const fakePage = {
+    const fakePage = createFakeBrowserPage({
       route: async (url: unknown, handler: unknown) => {
         routes.push({url, handler});
       },
       unroute: async (url: unknown) => {
         unroutes.push(url);
       },
-    };
+    });
     const manager = new NetworkMockManager(fakePage as never);
 
     const created = await manager.mock({

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeNetworkPageServices} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
@@ -20,20 +21,14 @@ function createRequest(url: string) {
   };
 }
 
-function createPage(request: ReturnType<typeof createRequest>): NetworkPageServices {
-  return {
-    id: 'page-1',
+function createPage(
+  request: ReturnType<typeof createRequest>,
+): NetworkPageServices {
+  return createFakeNetworkPageServices({
     getNetworkRequests: () => [request as never],
     getNetworkRequestById: () => request as never,
     getNetworkRequestStableId: () => 101,
-    clearNetworkRequests: () => undefined,
-    getRequestInitiator: () => undefined,
-    getWebSocketConnections: () => [],
-    getWebSocketConnectionById: () => {
-      throw new Error('unused');
-    },
-    getWebSocketStableId: () => 0,
-  };
+  });
 }
 
 describe('listNetworkRequests single-page contract', () => {

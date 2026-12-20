@@ -21,6 +21,7 @@ import type {
   Page,
 } from '../../third_party/index.js';
 import {createToolError, ErrorCodes} from '../../utils/errors.js';
+import {withTimeout} from '../../utils/withTimeout.js';
 import {
   type ExecutionContextInfo,
   selectExecutionContext,
@@ -63,22 +64,6 @@ interface RuntimeEvaluateResult {
     value?: string;
     description?: string;
   };
-}
-
-function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-  message: string,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(message)), ms);
-    }),
-  ]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
 }
 
 function buildContextEvaluationExpression(
@@ -381,7 +366,10 @@ export async function runOnDebuggerContext(
   ctx: ScriptPageServices,
   request: ScriptEvaluationRequest,
   saveFile?: ScriptSaveFileFn,
-): Promise<{outcome: 'handled'; output: ScriptStructuredResult} | {outcome: 'unavailable'}> {
+): Promise<
+  | {outcome: 'handled'; output: ScriptStructuredResult}
+  | {outcome: 'unavailable'}
+> {
   if (typeof ctx.ensureDebugger !== 'function') {
     return {outcome: 'unavailable'};
   }

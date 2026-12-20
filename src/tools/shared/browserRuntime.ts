@@ -5,6 +5,7 @@
  */
 
 import {zod} from '../../third_party/index.js';
+import {withTimeout} from '../../utils/withTimeout.js';
 
 const DEFAULT_OPERATION_TIMEOUT_MS = 5000;
 
@@ -39,21 +40,7 @@ export async function withOperationTimeout<T>(
   label: string,
   timeoutMs = DEFAULT_OPERATION_TIMEOUT_MS,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      operation,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`${label} 超时 (${timeoutMs}ms)`));
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) {
-      clearTimeout(timer);
-    }
-  }
+  return withTimeout(operation, timeoutMs, `${label} 超时 (${timeoutMs}ms)`);
 }
 
 export function normalizeBrowserRuntimeError(error: unknown): string {

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createFakeNetworkPageServices} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
@@ -11,21 +12,7 @@ import {NetworkModule} from '../../../../src/modules/network/NetworkModule.js';
 import type {NetworkPageServices} from '../../../../src/modules/network/NetworkTypes.js';
 
 function createPage(onClear: () => void): NetworkPageServices {
-  return {
-    id: 'page-1',
-    getNetworkRequests: () => [],
-    getNetworkRequestById: () => {
-      throw new Error('unused');
-    },
-    getNetworkRequestStableId: () => 0,
-    clearNetworkRequests: onClear,
-    getRequestInitiator: () => undefined,
-    getWebSocketConnections: () => [],
-    getWebSocketConnectionById: () => {
-      throw new Error('unused');
-    },
-    getWebSocketStableId: () => 0,
-  };
+  return createFakeNetworkPageServices({clearNetworkRequests: onClear});
 }
 
 describe('clearNetworkRequests single-page contract', () => {

@@ -6,7 +6,7 @@
 
 import {CaptchaDetector} from '../modules/captcha/index.js';
 import {type Page, zod} from '../third_party/index.js';
-import {createToolError, ErrorCodes} from '../utils/errors.js';
+import {createToolError, ErrorCodes, getErrorMessage} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
@@ -15,7 +15,6 @@ import {
   withOperationTimeout,
 } from './shared/browserRuntime.js';
 import {toElementError} from './shared/elementLocator.js';
-import {getErrorMessage, sendJson} from './shared/pageResponse.js';
 import type {MessagesResult} from './shared/types.js';
 import {
   defineBrowserTool,
@@ -147,7 +146,7 @@ export const checkBrowserHealth = defineBrowserTool({
       issues,
     };
 
-    sendJson(response, {
+    response.setStructuredContent({
       success: issues.length === 0,
       message:
         issues.length === 0 ? '浏览器健康' : `发现 ${issues.length} 个问题`,
@@ -207,7 +206,7 @@ export const detectCaptcha = definePageTool({
     try {
       if (action === 'wait_for_clear') {
         const result = await detector.waitForClear(page, timeout);
-        sendJson(response, {
+        response.setStructuredContent({
           success: true,
           message: result.cleared
             ? 'CAPTCHA 已稳定清除。'
@@ -227,7 +226,7 @@ export const detectCaptcha = definePageTool({
       }
 
       const assessment = await detector.assess(page);
-      sendJson(response, {
+      response.setStructuredContent({
         success: true,
         message: 'CAPTCHA 页面评估完成。',
         tooltype: 'detect_captcha',
@@ -294,7 +293,7 @@ export const scrollBy = definePageTool({
       // 等待懒加载触发
       await new Promise(resolve => setTimeout(resolve, 800));
 
-      sendJson(response, {
+      response.setStructuredContent({
         success: true,
         message: `页面已滚动: ${direction}`,
         tooltype: 'scroll_by',
@@ -450,7 +449,7 @@ export const waitForElement = definePageTool({
       })
       .catch(() => null);
 
-    sendJson(response, {
+    response.setStructuredContent({
       success: true,
       message: `元素已出现: ${selector}`,
       tooltype: 'wait_for_element',

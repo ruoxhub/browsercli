@@ -8,7 +8,11 @@ import {createHash} from 'node:crypto';
 
 import type {BrowserContext, Disposable} from 'patchright';
 
-import {createToolError, ErrorCodes} from '../../utils/errors.js';
+import {
+  createToolError,
+  ErrorCodes,
+  getErrorMessage,
+} from '../../utils/errors.js';
 import {evaluateInPageRuntime} from '../debugger/evaluateInPageRuntime.js';
 
 export interface PersistentHookEntry {
@@ -60,10 +64,6 @@ function createScriptPreview(script: string): string {
     characters.push(character);
   }
   return characters.join('');
-}
-
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function contextClosedError(): Error {

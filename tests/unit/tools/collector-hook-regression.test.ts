@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import assert from 'node:assert';
+import {HookManager} from '../../../src/modules/hook/HookManager.js';
 import {describe, it} from 'node:test';
 
 import {collectCode as toolCollectCode} from '../../../src/tools/collector.js';
@@ -478,7 +479,11 @@ describe('collector/hook regressions', () => {
     const removeResult = await removeHook(
       frame as never,
       {hookId: 'hook_from_params'},
-      {remove: () => true},
+      (() => {
+        const manager = new HookManager();
+        manager.create({type: 'fetch', hookId: 'hook_from_params'});
+        return manager;
+      })(),
     );
 
     assert.strictEqual(getResult.success, true);
