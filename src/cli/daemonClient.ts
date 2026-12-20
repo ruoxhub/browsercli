@@ -15,12 +15,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 
-import {
-  PROTOCOL_VERSION,
-  SocketConnection,
-  type DaemonMessage,
-} from '../ipc/socketConnection.js';
-
+import {loadCliConfig} from '../config/SessionConfig.js';
 import {
   computeClientInfo,
   deleteSession,
@@ -31,7 +26,11 @@ import {
   readPackageVersion,
   type SessionRegistryEntry,
 } from '../ipc/registry.js';
-import {loadCliConfig} from '../config/SessionConfig.js';
+import {
+  PROTOCOL_VERSION,
+  SocketConnection,
+  type DaemonMessage,
+} from '../ipc/socketConnection.js';
 
 export {PROTOCOL_VERSION, readPackageVersion};
 
@@ -233,7 +232,10 @@ export function resolveEntryPath(): string {
   throw error;
 }
 
-async function probeSocket(socketPath: string, timeoutMs = 500): Promise<boolean> {
+async function probeSocket(
+  socketPath: string,
+  timeoutMs = 500,
+): Promise<boolean> {
   try {
     const conn = await DaemonConnection.connect(socketPath, timeoutMs);
     conn.close();
@@ -312,7 +314,11 @@ export async function spawnDaemon(
       }
       const loaded = await loadSession(daemonDir, opts.session);
       if (loaded) {
-        if (stdoutReady || (isPidAlive(loaded.pid) && (await probeSocket(loaded.socketPath, 300)))) {
+        if (
+          stdoutReady ||
+          (isPidAlive(loaded.pid) &&
+            (await probeSocket(loaded.socketPath, 300)))
+        ) {
           cfg = loaded;
           break;
         }

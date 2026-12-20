@@ -31,7 +31,7 @@ export async function terminateFrameExecution(frame: Frame): Promise<void> {
         session.send('Page.stopLoading'),
       ]);
     } finally {
-      await session.detach().catch(() => {});
+      await session.detach().catch(() => undefined);
     }
   } catch {
     return;
@@ -65,7 +65,9 @@ export function wrapFrameWithTimeout(
                 void terminateFrameExecution(target);
               }
               if (options.onTimeout) {
-                void Promise.resolve(options.onTimeout(target)).catch(() => {});
+                void Promise.resolve(options.onTimeout(target)).catch(
+                  () => undefined,
+                );
               }
               reject(
                 new Error(

@@ -9,6 +9,7 @@
  */
 
 import type {Frame} from '../../third_party/index.js';
+
 import type {MonitorWindow} from './ExecutionContext.js';
 
 export const DEFAULT_MONITOR_EVENTS = [
@@ -34,7 +35,7 @@ const INSTALL_MONITOR_SCRIPT = `
       return { error: 'Monitor already exists: ' + monitorId };
     }
     const listeners = {};
-    events.forEach(eventType => {
+    Array.from(new Set(events)).forEach(eventType => {
       const handler = event => {
         const info = {
           monitor: monitorId,
@@ -55,7 +56,7 @@ const INSTALL_MONITOR_SCRIPT = `
       listeners[eventType] = handler;
     });
     browserWindow.__mcp_monitors__[monitorId] = {target, listeners};
-    return {success: true, monitorId, eventCount: events.length};
+    return {success: true, monitorId, eventCount: Object.keys(listeners).length};
   }
 `;
 

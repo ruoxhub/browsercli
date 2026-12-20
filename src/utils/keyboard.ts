@@ -45,7 +45,8 @@ export function parseKey(keyInput: string): [KeyInput, ...KeyInput[]] {
     }
   }
   if (key) result.push(throwIfInvalidKey(key));
-  if (result.length === 0) throw new Error(`Key ${keyInput} could not be parsed.`);
+  if (result.length === 0)
+    throw new Error(`Key ${keyInput} could not be parsed.`);
   if (new Set(result).size !== result.length) {
     throw new Error(`Key ${keyInput} contains duplicate keys.`);
   }

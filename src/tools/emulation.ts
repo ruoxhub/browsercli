@@ -5,7 +5,6 @@
  */
 
 import {
-  applyPageEmulation,
   type EmulateOptions,
   type ForcedColors,
   type GeolocationOptions,
@@ -209,7 +208,7 @@ export const emulate = definePageTool({
         'Extra HTTP headers as JSON string object, e.g. {"X-Custom": "value"}. Pass empty string to clear.',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const page = request.page.rawPage;
     if (!page) {
       throw createToolError(
@@ -314,7 +313,7 @@ export const resizePage = definePageTool({
       .max(10000)
       .describe('视口高度（像素），1-10000 的整数。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {width, height} = request.params;
     const tooltype = 'resize_page';
     const page = request.page.rawPage;

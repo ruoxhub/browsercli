@@ -148,7 +148,7 @@ export const getConsoleMessage = definePageTool({
       .number()
       .describe('页面 Console 消息的 msgid，来自已列出的 Console 消息列表。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     let data;
     let message;
     try {
@@ -271,7 +271,7 @@ export const listConsoleMessages = definePageTool({
       .optional()
       .describe('是否附带每条消息的位置或错误堆栈（默认 false）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     let result: ListConsoleMessagesResult;
     try {
       await request.page.ensureConsoleEnabled();

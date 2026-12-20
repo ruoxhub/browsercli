@@ -12,6 +12,12 @@
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
 
+import type {
+  ToolArgSpec,
+  ToolArgSpecMap,
+  ToolMeta,
+} from '../types/tool-manifest.js';
+
 import {applyPositionalArgs} from './cliCommands.js';
 import type {DaemonLike} from './daemonClient.js';
 import {resolveDeprecatedToolHint} from './deprecatedHints.js';
@@ -20,7 +26,6 @@ import {
   isOutputFormat,
   type OutputFormat,
 } from './formatResponse.js';
-import type {ToolArgSpec, ToolArgSpecMap, ToolMeta} from '../types/tool-manifest.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
 
 export class CliError extends Error {

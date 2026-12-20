@@ -8,7 +8,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import {parseEnvBoolean} from './schema.js';
 import {
   LEGACY_CONFIG_DIR_NAME,
   PLUGIN_CONFIG_FILENAME,
@@ -16,6 +15,7 @@ import {
   USER_CONFIG_DIR_NAME,
   USER_CONFIG_FILENAME,
 } from './constants.js';
+import {parseEnvBoolean} from './schema.js';
 
 export const CONFIG_FILE_NAME = PLUGIN_CONFIG_FILENAME;
 export const NO_CONFIG_DISCOVERY_ENV = 'BROWSERCLI_NO_CONFIG_DISCOVERY';

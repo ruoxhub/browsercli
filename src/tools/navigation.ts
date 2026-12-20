@@ -5,15 +5,15 @@
  */
 
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
+import {
+  getPreloadPreset,
+  type PreloadPreset,
+} from '../modules/script/preloadPresets.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {
-  getPreloadPreset,
-  type PreloadPreset,
-} from '../modules/script/preloadPresets.js';
 import {
   normalizeBrowserRuntimeError,
   withDebuggerTrapBypass,
@@ -265,7 +265,7 @@ export const navigatePage = definePageTool({
       .optional()
       .describe('导航超时（毫秒），默认 10000。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const navType: NavType = request.params.type ?? 'url';
     const timeout = request.params.timeout ?? DEFAULT_NAV_TIMEOUT;
     const {handleBeforeUnload, initScript} = request.params;
@@ -281,11 +281,9 @@ export const navigatePage = definePageTool({
 
     const page = request.page.rawPage;
     if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '当前没有活动的页面',
-        {toolName: 'navigate_page'},
-      );
+      throw createToolError(ErrorCodes.PAGE_REQUIRED, '当前没有活动的页面', {
+        toolName: 'navigate_page',
+      });
     }
 
     try {

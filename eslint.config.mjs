@@ -56,6 +56,7 @@ export default defineConfig([
             'scripts/prepare.ts',
             'scripts/post-build.ts',
             'scripts/generate-tools-index.ts',
+            'scripts/generate-tools-manifest.ts',
             'scripts/generate-docs.ts',
             'tests/setup.js',
           ],

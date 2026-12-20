@@ -27,21 +27,36 @@ interface LoggerConsoleState {
 
 const LOGGER_CONSOLE_STATE = Symbol.for('browser.logger.consoleState');
 const LEVELS: LogLevel[] = ['debug', 'info', 'warn', 'error'];
-const LEVEL_COLORS: Record<LogLevel, (text: string) => string> = {debug: chalk.gray, info: chalk.blue, warn: chalk.yellow, error: chalk.red};
+const LEVEL_COLORS: Record<LogLevel, (text: string) => string> = {
+  debug: chalk.gray,
+  info: chalk.blue,
+  warn: chalk.yellow,
+  error: chalk.red,
+};
 
 function getConsoleState(): LoggerConsoleState {
-  const g = globalThis as typeof globalThis & {[LOGGER_CONSOLE_STATE]?: LoggerConsoleState};
+  const g = globalThis as typeof globalThis & {
+    [LOGGER_CONSOLE_STATE]?: LoggerConsoleState;
+  };
   return (g[LOGGER_CONSOLE_STATE] ??= {
-    defaultLogFileName: null, defaultLogHome: null, defaultLoggingEnabled: false,
-    fileStream: null, installed: false, writingFromLogger: false,
+    defaultLogFileName: null,
+    defaultLogHome: null,
+    defaultLoggingEnabled: false,
+    fileStream: null,
+    installed: false,
+    writingFromLogger: false,
     original: {
-      debug: console.debug.bind(console), error: console.error.bind(console),
-      info: console.info.bind(console), log: console.log.bind(console), warn: console.warn.bind(console),
+      debug: console.debug.bind(console),
+      error: console.error.bind(console),
+      info: console.info.bind(console),
+      log: console.log.bind(console),
+      warn: console.warn.bind(console),
     },
   });
 }
 
-export const getLogDir = (): string => path.join(os.homedir(), '.browsercli', 'log');
+export const getLogDir = (): string =>
+  path.join(os.homedir(), '.browsercli', 'log');
 
 function openLogFile(fileName: string): fs.WriteStream {
   fs.mkdirSync(path.dirname(fileName), {recursive: true});
@@ -61,7 +76,10 @@ function ensureDefaultFileStream(): fs.WriteStream | null {
   const home = os.homedir();
   if (!state.defaultLogFileName || state.defaultLogHome !== home) {
     state.defaultLogHome = home;
-    state.defaultLogFileName = path.join(getLogDir(), `${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
+    state.defaultLogFileName = path.join(
+      getLogDir(),
+      `${new Date().toISOString().replace(/[:.]/g, '-')}.log`,
+    );
   }
   return (state.fileStream = openLogFile(state.defaultLogFileName));
 }
@@ -73,8 +91,12 @@ function installConsoleFileBridge(): void {
     console[method] = ((...args: unknown[]) => {
       if (!state.writingFromLogger) {
         const level = method === 'log' ? 'INFO' : method.toUpperCase();
-        const text = args.map(a => (typeof a === 'string' ? a : safeStringify(a))).join(' ');
-        ensureDefaultFileStream()?.write(`[${new Date().toISOString()}] [${level}] ${text}\n`);
+        const text = args
+          .map(a => (typeof a === 'string' ? a : safeStringify(a)))
+          .join(' ');
+        ensureDefaultFileStream()?.write(
+          `[${new Date().toISOString()}] [${level}] ${text}\n`,
+        );
       }
       state.original[method](...args);
     }) as (typeof console)[typeof method];
@@ -85,9 +107,16 @@ function installConsoleFileBridge(): void {
 export class Logger {
   level: LogLevel;
   private fileStream: fs.WriteStream | null = null;
-  constructor(level: LogLevel = 'info') { this.level = level; }
+  constructor(level: LogLevel = 'info') {
+    this.level = level;
+  }
 
-  private emit(level: LogLevel, message: string, args: unknown[], colorFn = LEVEL_COLORS[level]): void {
+  private emit(
+    level: LogLevel,
+    message: string,
+    args: unknown[],
+    colorFn = LEVEL_COLORS[level],
+  ): void {
     if (LEVELS.indexOf(level) < LEVELS.indexOf(this.level)) return;
     const formatted = `[${new Date().toISOString()}] [${level.toUpperCase()}] ${message}${args.length > 0 ? ' ' + safeStringify(args) : ''}`;
     const stream = this.fileStream ?? ensureDefaultFileStream();
@@ -95,15 +124,31 @@ export class Logger {
     if (!this.fileStream && stream) this.fileStream = stream;
     const state = getConsoleState();
     state.writingFromLogger = true;
-    try { console.error(colorFn(formatted)); } finally { state.writingFromLogger = false; }
+    try {
+      console.error(colorFn(formatted));
+    } finally {
+      state.writingFromLogger = false;
+    }
   }
 
-  debug(message: string, ...args: unknown[]): void { this.emit('debug', message, args); }
-  info(message: string, ...args: unknown[]): void { this.emit('info', message, args); }
-  warn(message: string, ...args: unknown[]): void { this.emit('warn', message, args); }
-  error(message: string, ...args: unknown[]): void { this.emit('error', message, args); }
-  success(message: string, ...args: unknown[]): void { this.emit('info', message, args, chalk.green); }
-  useFileStream(stream: fs.WriteStream): void { this.fileStream = stream; }
+  debug(message: string, ...args: unknown[]): void {
+    this.emit('debug', message, args);
+  }
+  info(message: string, ...args: unknown[]): void {
+    this.emit('info', message, args);
+  }
+  warn(message: string, ...args: unknown[]): void {
+    this.emit('warn', message, args);
+  }
+  error(message: string, ...args: unknown[]): void {
+    this.emit('error', message, args);
+  }
+  success(message: string, ...args: unknown[]): void {
+    this.emit('info', message, args, chalk.green);
+  }
+  useFileStream(stream: fs.WriteStream): void {
+    this.fileStream = stream;
+  }
 
   saveLogsToFile(fileName: string): fs.WriteStream {
     this.fileStream?.end();
@@ -124,12 +169,18 @@ export class Logger {
 
   flush(): Promise<void> {
     const stream = this.fileStream ?? getConsoleState().fileStream;
-    return stream ? new Promise((res, rej) => stream.write('', err => (err ? rej(err) : res()))) : Promise.resolve();
+    return stream
+      ? new Promise((res, rej) =>
+          stream.write('', err => (err ? rej(err) : res())),
+        )
+      : Promise.resolve();
   }
 }
 
 const envLevel = process.env.LOG_LEVEL as LogLevel | undefined;
-export const logger = new Logger(envLevel && LEVELS.includes(envLevel) ? envLevel : 'info');
+export const logger = new Logger(
+  envLevel && LEVELS.includes(envLevel) ? envLevel : 'info',
+);
 
 if (process.env.NODE_ENV !== 'test') {
   installConsoleFileBridge();
@@ -138,6 +189,9 @@ if (process.env.NODE_ENV !== 'test') {
   if (state.fileStream) logger.useFileStream(state.fileStream);
 }
 
-export function saveLogsToFile(fileName: string): fs.WriteStream { installConsoleFileBridge(); return logger.saveLogsToFile(fileName); }
+export function saveLogsToFile(fileName: string): fs.WriteStream {
+  installConsoleFileBridge();
+  return logger.saveLogsToFile(fileName);
+}
 export const flushLogs = (): Promise<void> => logger.flush();
 export const closeLogs = (): Promise<void> => logger.close();

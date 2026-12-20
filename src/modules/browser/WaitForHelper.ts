@@ -328,10 +328,7 @@ export class WaitForHelper {
           return;
         }
         if (options?.waitForStableDom !== false) {
-          await Promise.race([
-            this.waitForStableDom(),
-            dialogInterruptPromise,
-          ]);
+          await Promise.race([this.waitForStableDom(), dialogInterruptPromise]);
         }
       } catch (error) {
         logger.debug('WaitForHelper settle error', error);

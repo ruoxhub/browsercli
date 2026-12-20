@@ -481,15 +481,14 @@ function main() {
       }
     }
   }
-  const staleModToFmtAllowlist = [...LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST].filter(
-    k => !hitModToFmtAllowlist.has(k),
-  );
+  const staleModToFmtAllowlist = [
+    ...LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST,
+  ].filter(k => !hitModToFmtAllowlist.has(k));
 
-  console.log('\n[Rule D5: No src/modules/ -> src/formatters/ Reverse Imports]');
-  if (
-    modToFmtViolations.length === 0 &&
-    staleModToFmtAllowlist.length === 0
-  ) {
+  console.log(
+    '\n[Rule D5: No src/modules/ -> src/formatters/ Reverse Imports]',
+  );
+  if (modToFmtViolations.length === 0 && staleModToFmtAllowlist.length === 0) {
     console.log(
       `  PASS: 0 new violations (${hitModToFmtAllowlist.size} tracked legacy entry remaining)`,
     );

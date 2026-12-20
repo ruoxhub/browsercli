@@ -40,7 +40,7 @@ export async function raceWithAbort<T>(
   if (signal.aborted) {
     const reason = getAbortReason(signal);
     if (onAbortCleanup) {
-      void Promise.resolve(onAbortCleanup(reason)).catch(() => {});
+      void Promise.resolve(onAbortCleanup(reason)).catch(() => undefined);
     }
     throw reason;
   }
@@ -50,7 +50,7 @@ export async function raceWithAbort<T>(
     onAbort = () => {
       const reason = getAbortReason(signal);
       if (onAbortCleanup) {
-        void Promise.resolve(onAbortCleanup(reason)).catch(() => {});
+        void Promise.resolve(onAbortCleanup(reason)).catch(() => undefined);
       }
       reject(reason);
     };
@@ -83,7 +83,7 @@ export class WorkerActivityCoordinator {
     if (signal?.aborted) {
       const reason = getAbortReason(signal);
       if (onAbortCleanup) {
-        void Promise.resolve(onAbortCleanup(reason)).catch(() => {});
+        void Promise.resolve(onAbortCleanup(reason)).catch(() => undefined);
       }
       throw reason;
     }

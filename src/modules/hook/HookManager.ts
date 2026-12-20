@@ -743,19 +743,31 @@ export class HookManager {
         event,
         phase,
       });
+      const browserIds = new Set(summary.hooks.map(h => h.hookId));
+      const extraHooks = hooks.filter(h => !browserIds.has(String(h.hookId)));
       const syncedHooks = verbose
-        ? summary.hooks
-        : summary.hooks.map(h => ({
-            hookId: h.hookId,
-            total: h.total,
-            type: h.type,
-          }));
+        ? [...summary.hooks, ...extraHooks]
+        : [
+            ...summary.hooks.map(h => ({
+              hookId: h.hookId,
+              total: h.total,
+              type: h.type,
+            })),
+            ...extraHooks.map(h => ({
+              hookId: String(h.hookId),
+              total: Number(h.browserRecordCount ?? h.recordCount ?? 0),
+              type: h.type,
+            })),
+          ];
+      const combinedRecords =
+        summary.totalRecords +
+        extraHooks.reduce((sum, h) => sum + Number(h.recordCount ?? 0), 0);
       return {
-        message: `同步完成，${summary.totalHooks} 个 Hook，共 ${summary.totalRecords} 条记录`,
+        message: `同步完成，${syncedHooks.length} 个 Hook，共 ${combinedRecords} 条记录`,
         data: {
-          syncedHookIds: summary.hooks.map(h => h.hookId),
-          totalHooks: summary.totalHooks,
-          totalRecords: summary.totalRecords,
+          syncedHookIds: syncedHooks.map(h => String(h.hookId)),
+          totalHooks: syncedHooks.length,
+          totalRecords: combinedRecords,
           hooks: syncedHooks,
         },
       };

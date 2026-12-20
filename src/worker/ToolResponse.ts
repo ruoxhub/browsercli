@@ -64,7 +64,10 @@ export function materializeResponseIntent(
 ): Record<string, unknown> {
   switch (intent.kind) {
     case 'network':
-      return formatNetworkEnvelope(intent) as unknown as Record<string, unknown>;
+      return formatNetworkEnvelope(intent) as unknown as Record<
+        string,
+        unknown
+      >;
     case 'websocket':
       switch (intent.tooltype) {
         case 'list_websocket_connections':
@@ -89,11 +92,17 @@ export function materializeResponseIntent(
       }
       break;
     case 'console':
-      return formatConsoleEnvelope(intent) as unknown as Record<string, unknown>;
+      return formatConsoleEnvelope(intent) as unknown as Record<
+        string,
+        unknown
+      >;
     case 'wasm':
       return formatWasmEnvelope(intent) as unknown as Record<string, unknown>;
     case 'debugger':
-      return formatDebuggerEnvelope(intent) as unknown as Record<string, unknown>;
+      return formatDebuggerEnvelope(intent) as unknown as Record<
+        string,
+        unknown
+      >;
     case 'hook':
       return formatHookEnvelope(intent) as unknown as Record<string, unknown>;
     case 'hook_data':
@@ -461,11 +470,9 @@ export class ToolTelemetry {
     durationMs: number,
     traceId: string,
   ): void {
-    (this.budgetManager ?? this.contextProvider.getTokenBudgetManager()).recordToolCall(
-      toolName,
-      request,
-      response,
-    );
+    (
+      this.budgetManager ?? this.contextProvider.getTokenBudgetManager()
+    ).recordToolCall(toolName, request, response);
     this.contextProvider.eventBus.emit('tool:called', {
       name: toolName,
       durationMs,

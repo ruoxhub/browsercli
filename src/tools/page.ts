@@ -195,7 +195,7 @@ export const detectCaptcha = definePageTool({
       .optional()
       .describe('wait_for_clear 的最长等待时间（毫秒，默认 300000）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {action, timeout} = request.params;
     const page = request.page.rawPage;
     if (!page) {
@@ -257,7 +257,7 @@ export const scrollBy = definePageTool({
       .optional()
       .describe('滚动像素（仅 up/down 生效，默认 1000）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {direction, pixels = 1000} = request.params;
 
     const page = request.page.rawPage;
@@ -343,7 +343,7 @@ export const waitFor = definePageTool({
       .optional()
       .describe('命中后是否在响应中附带页面语义快照，默认 true。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {
       text,
       timeout,
@@ -406,7 +406,7 @@ export const waitForElement = definePageTool({
       .optional()
       .describe('最长等待时间（毫秒，默认 30000）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {selector, timeout} = request.params;
 
     const page = request.page.rawPage;

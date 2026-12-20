@@ -27,22 +27,50 @@ export type {
 } from 'patchright';
 
 export type ResourceType =
-  | 'document' | 'stylesheet' | 'image' | 'media' | 'font' | 'script' | 'text-track'
-  | 'xhr' | 'fetch' | 'event-source' | 'websocket' | 'manifest' | 'signed-exchange'
-  | 'ping' | 'csp-violation-report' | 'preflight' | 'other';
+  | 'document'
+  | 'stylesheet'
+  | 'image'
+  | 'media'
+  | 'font'
+  | 'script'
+  | 'text-track'
+  | 'xhr'
+  | 'fetch'
+  | 'event-source'
+  | 'websocket'
+  | 'manifest'
+  | 'signed-exchange'
+  | 'ping'
+  | 'csp-violation-report'
+  | 'preflight'
+  | 'other';
 
 export type CDPCommand = string;
-export interface CDPError { code: number; message: string; }
+export interface CDPError {
+  code: number;
+  message: string;
+}
 export type CommandParams<_T extends CDPCommand> = Record<string, unknown>;
-export type CommandResult<_T extends CDPCommand = CDPCommand> = Record<string, unknown>;
+export type CommandResult<_T extends CDPCommand = CDPCommand> = Record<
+  string,
+  unknown
+>;
 export interface CDPConnectionObserver {
-  onEvent: (event: {method: CDPCommand; sessionId?: string; params: Record<string, unknown>}) => void;
+  onEvent: (event: {
+    method: CDPCommand;
+    sessionId?: string;
+    params: Record<string, unknown>;
+  }) => void;
   onDisconnect?: () => void;
 }
 export interface CDPConnection {
   observe: (observer: CDPConnectionObserver) => void;
   unobserve: (observer: CDPConnectionObserver) => void;
-  send: <T extends CDPCommand>(method: T, params: CommandParams<T>, sessionId: string | undefined) => Promise<{result: CommandResult<T>} | {error: CDPError}>;
+  send: <T extends CDPCommand>(
+    method: T,
+    params: CommandParams<T>,
+    sessionId: string | undefined,
+  ) => Promise<{result: CommandResult<T>} | {error: CDPError}>;
 }
 
 export interface AggregatedIssue {

@@ -42,7 +42,10 @@ import type {
   RequestInitiator,
   WebSocketData,
 } from '../modules/network/NetworkTypes.js';
-import type {ExtendedSnapshotOptions, TextSnapshotResult} from '../modules/snapshot/PageSnapshotManager.js';
+import type {
+  ExtendedSnapshotOptions,
+  TextSnapshotResult,
+} from '../modules/snapshot/PageSnapshotManager.js';
 import type {WasmCollector} from '../modules/wasm/WasmCollector.js';
 import {zod} from '../third_party/index.js';
 import type {
@@ -54,13 +57,11 @@ import type {
   Locator,
   Page,
 } from '../third_party/index.js';
-import type {PaginationOptions} from '../types/index.js';
-
-import type {ToolCategory} from './categories.js';
 import type {ToolRuntimeRequirements} from '../types/tool-manifest.js';
 
-export type {ToolRuntimeRequirements};
+import type {ToolCategory} from './categories.js';
 
+export type {ToolRuntimeRequirements};
 
 /**
  * 并发队列策略（参考 chrome-devtools-mcp）：

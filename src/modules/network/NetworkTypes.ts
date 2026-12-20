@@ -15,8 +15,7 @@
  * `TrafficSummary` 由 `modules/network/wsAnalyzer.ts` / `modules/network/types.ts` 拥有。
  */
 
-import type {HTTPRequest, Page, ResourceType} from '../../third_party/index.js';
-import type {PageSelector, ResolvedPage} from '../browser/PageIdentity.js';
+import type {HTTPRequest, ResourceType} from '../../third_party/index.js';
 
 import type {TrafficSummary, WsDecodeMode} from './types.js';
 
@@ -176,7 +175,9 @@ export interface GetNetworkRequestParams {
 }
 
 /** clearNetworkRequests 参数 */
-export interface ClearNetworkRequestsParams {}
+export interface ClearNetworkRequestsParams {
+  pageId?: string;
+}
 
 // ─── 数据类型 ──────────────────────────────────────────
 
@@ -344,6 +345,8 @@ export interface GetWebSocketMessagesData {
     totalPages: number;
   };
   availableGroups?: string[];
+  /** 分组模式下筛选后的原始帧索引（用于分组渲染） */
+  filteredIndices?: number[];
 }
 
 /** analyze_websocket_messages 返回数据 */

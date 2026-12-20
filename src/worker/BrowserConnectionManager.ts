@@ -155,10 +155,7 @@ export async function connectBrowser(
     if (
       contextProvider.inFlightBrowserConnectPromise &&
       contextProvider.inFlightBrowserConnectTarget &&
-      isSameBrowserTarget(
-        contextProvider.inFlightBrowserConnectTarget,
-        config,
-      )
+      isSameBrowserTarget(contextProvider.inFlightBrowserConnectTarget, config)
     ) {
       return (await contextProvider.inFlightBrowserConnectPromise) as ConnectResult;
     }
@@ -178,7 +175,8 @@ export async function connectBrowser(
           let lastError: unknown;
           for (let attempt = 0; attempt < maxRetries; attempt++) {
             try {
-              const previousManager = contextProvider.getBrowserManager?.() ?? null;
+              const previousManager =
+                contextProvider.getBrowserManager?.() ?? null;
               if (previousManager) {
                 try {
                   await previousManager.close();
@@ -193,7 +191,12 @@ export async function connectBrowser(
               contextProvider.setBrowser(null);
               contextProvider.clearContext();
               const manager = new BrowserManager(config);
-              const browser = await manager.ensureBrowser();
+              const browser = await manager
+                .ensureBrowser()
+                .catch(async (err: unknown) => {
+                  await manager.close().catch(() => undefined);
+                  throw err;
+                });
               const context =
                 manager.getContext() ?? browser.contexts()[0] ?? null;
 

@@ -19,11 +19,16 @@ export function resolvePackageRoot(moduleUrl: string): string {
   }
 }
 
-export function resolveArtifactsTasksDirForPackageRoot(packageRoot: string): string {
+export function resolveArtifactsTasksDirForPackageRoot(
+  packageRoot: string,
+): string {
   const explicitDir = process.env.BROWSER_ARTIFACTS_DIR?.trim();
   if (explicitDir) return path.resolve(explicitDir);
-  if (existsSync(path.join(packageRoot, '.git'))) return path.join(packageRoot, 'artifacts', 'tasks');
-  const stateHome = process.env.XDG_STATE_HOME?.trim() || path.join(os.homedir(), '.local', 'state');
+  if (existsSync(path.join(packageRoot, '.git')))
+    return path.join(packageRoot, 'artifacts', 'tasks');
+  const stateHome =
+    process.env.XDG_STATE_HOME?.trim() ||
+    path.join(os.homedir(), '.local', 'state');
   return path.join(stateHome, 'Browser-CLI', 'artifacts', 'tasks');
 }
 

@@ -51,9 +51,10 @@ export interface ScriptPageServices {
   getLocatorByUid(uid: string): Locator;
 }
 
-export interface ScriptSaveFileFn {
-  (data: Uint8Array, filePath: string): Promise<{filename: string}>;
-}
+export type ScriptSaveFileFn = (
+  data: Uint8Array,
+  filePath: string,
+) => Promise<{filename: string}>;
 
 interface RuntimeEvaluateResult {
   exceptionDetails?: {

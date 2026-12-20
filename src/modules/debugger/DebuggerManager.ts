@@ -8,13 +8,33 @@ import type {ScopeVariable} from '../../types/index.js';
 import {logger} from '../../utils/logger.js';
 
 import {BreakpointManager} from './BreakpointManager.js';
-import {createExecutionContextInfo, type ExecutionContextInfo, type RawExecutionContextDescription} from './ExecutionContext.js';
+import {
+  createExecutionContextInfo,
+  type ExecutionContextInfo,
+  type RawExecutionContextDescription,
+} from './ExecutionContext.js';
 import {ExecutionController} from './ExecutionController.js';
 import {ScriptManager, type ScriptInfo} from './ScriptManager.js';
-import type {AutoRecoveryEvent, BreakpointInfo, DebuggerPausedEvent, PausedState} from './types.js';
+import type {
+  AutoRecoveryEvent,
+  BreakpointInfo,
+  DebuggerPausedEvent,
+  PausedState,
+} from './types.js';
 
-export interface MinimalDebuggerCollector { getActivePage(): Promise<Page>; }
-export type {AutoRecoveryEvent, BreakpointInfo, CallFrame, DebuggerBreakpointResolvedEvent, DebuggerPausedEvent, Location, PausedState, Scope} from './types.js';
+export interface MinimalDebuggerCollector {
+  getActivePage(): Promise<Page>;
+}
+export type {
+  AutoRecoveryEvent,
+  BreakpointInfo,
+  CallFrame,
+  DebuggerBreakpointResolvedEvent,
+  DebuggerPausedEvent,
+  Location,
+  PausedState,
+  Scope,
+} from './types.js';
 
 export class DebuggerManager {
   private cdpSession: CDPSession | null = null;
@@ -28,7 +48,10 @@ export class DebuggerManager {
   private readonly breakpointManager: BreakpointManager;
   private readonly executionController: ExecutionController;
   private readonly scriptManager: ScriptManager;
-  private breakpointLoopTracker = new Map<string, {breakpointId: string; count: number; firstHitAt: number; lastHitAt: number}>();
+  private breakpointLoopTracker = new Map<
+    string,
+    {breakpointId: string; count: number; firstHitAt: number; lastHitAt: number}
+  >();
   #lastAutoRecoveryEvent: AutoRecoveryEvent | null = null;
 
   constructor(private collector: MinimalDebuggerCollector) {
@@ -39,7 +62,8 @@ export class DebuggerManager {
   }
 
   private requireSession(): CDPSession {
-    if (!this.cdpSession || !this.enabled) throw new Error('Debugger not enabled. Call init() or enable() first.');
+    if (!this.cdpSession || !this.enabled)
+      throw new Error('Debugger not enabled. Call init() or enable() first.');
     return this.cdpSession;
   }
 
@@ -47,9 +71,16 @@ export class DebuggerManager {
     this.cdpSession = session;
     this.pausedListener = p => this.handlePaused(p);
     session.on('Debugger.paused', this.pausedListener);
-    this.ctxCreated = p => { const info = createExecutionContextInfo(p.context); this.contexts.set(info.id, info); };
-    this.ctxDestroyed = p => { this.contexts.delete(p.executionContextId); };
-    this.ctxCleared = () => { this.contexts.clear(); };
+    this.ctxCreated = p => {
+      const info = createExecutionContextInfo(p.context);
+      this.contexts.set(info.id, info);
+    };
+    this.ctxDestroyed = p => {
+      this.contexts.delete(p.executionContextId);
+    };
+    this.ctxCleared = () => {
+      this.contexts.clear();
+    };
     session.on('Runtime.executionContextCreated', this.ctxCreated);
     session.on('Runtime.executionContextDestroyed', this.ctxDestroyed);
     session.on('Runtime.executionContextsCleared', this.ctxCleared);
@@ -76,10 +107,22 @@ export class DebuggerManager {
     if (!this.enabled || !this.cdpSession) return;
     const session = this.cdpSession;
     try {
-      if (this.pausedListener) { session.off('Debugger.paused', this.pausedListener); this.pausedListener = null; }
-      if (this.ctxCreated) { session.off('Runtime.executionContextCreated', this.ctxCreated); this.ctxCreated = undefined; }
-      if (this.ctxDestroyed) { session.off('Runtime.executionContextDestroyed', this.ctxDestroyed); this.ctxDestroyed = undefined; }
-      if (this.ctxCleared) { session.off('Runtime.executionContextsCleared', this.ctxCleared); this.ctxCleared = undefined; }
+      if (this.pausedListener) {
+        session.off('Debugger.paused', this.pausedListener);
+        this.pausedListener = null;
+      }
+      if (this.ctxCreated) {
+        session.off('Runtime.executionContextCreated', this.ctxCreated);
+        this.ctxCreated = undefined;
+      }
+      if (this.ctxDestroyed) {
+        session.off('Runtime.executionContextDestroyed', this.ctxDestroyed);
+        this.ctxDestroyed = undefined;
+      }
+      if (this.ctxCleared) {
+        session.off('Runtime.executionContextsCleared', this.ctxCleared);
+        this.ctxCleared = undefined;
+      }
       this.executionController.detachListeners(session);
       this.breakpointManager.detachListeners(session);
       this.scriptManager.detachListeners(session);
@@ -98,53 +141,155 @@ export class DebuggerManager {
     }
   }
 
-  isEnabled(): boolean { return this.enabled; }
-  getClient(): CDPSession | null { return this.cdpSession; }
-  getBreakpoints(): BreakpointInfo[] { return this.breakpointManager.listBreakpoints(); }
-  listBreakpoints(): BreakpointInfo[] { return this.breakpointManager.listBreakpoints(); }
-  getBreakpoint(id: string): BreakpointInfo | undefined { return this.breakpointManager.getBreakpoint(id); }
-  setBreakpointByUrl(p: {url: string; lineNumber: number; columnNumber?: number; condition?: string}) { return this.breakpointManager.setBreakpointByUrl(p); }
-  setBreakpointByUrlRegex(p: {urlRegex: string; lineNumber: number; columnNumber?: number; condition?: string}) { return this.breakpointManager.setBreakpointByUrlRegex(p); }
-  setBreakpoint(p: {scriptId: string; lineNumber: number; columnNumber?: number; condition?: string}) { return this.breakpointManager.setBreakpoint(p); }
-  removeBreakpoint(id: string) { return this.breakpointManager.removeBreakpoint(id); }
-  pause() { return this.executionController.pause(); }
-  resume() { return this.executionController.resume(); }
-  stepInto() { return this.executionController.stepInto(); }
-  stepOver() { return this.executionController.stepOver(); }
-  stepOut() { return this.executionController.stepOut(); }
-  getPausedState(): PausedState | null { return this.executionController.getPausedState(); }
-  isPaused(): boolean { return this.executionController.isPaused(); }
-  waitForPaused(timeout = 30000): Promise<PausedState> { return this.executionController.waitForPaused(timeout); }
-  evaluateOnCallFrame(p: {callFrameId: string; expression: string; returnByValue?: boolean; generatePreview?: boolean}) { return this.executionController.evaluateOnCallFrame(p); }
-  getScripts(): ScriptInfo[] { return this.scriptManager.getAllScriptsSync(); }
-  getScriptById(id: string): ScriptInfo | undefined { return this.scriptManager.getScriptById(id); }
-  getScriptsByUrlPattern(pattern: string): Promise<ScriptInfo[]> { return this.scriptManager.findScriptsByUrl(pattern); }
-  getScriptSourcePath(id: string, filePath?: string): Promise<string | null> { return this.scriptManager.getScriptSourcePath(id, filePath); }
-  getExecutionContexts(): ExecutionContextInfo[] { return Array.from(this.contexts.values()); }
-  getExecutionContextById(id: number): ExecutionContextInfo | undefined { return this.contexts.get(id); }
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+  getClient(): CDPSession | null {
+    return this.cdpSession;
+  }
+  getBreakpoints(): BreakpointInfo[] {
+    return this.breakpointManager.listBreakpoints();
+  }
+  listBreakpoints(): BreakpointInfo[] {
+    return this.breakpointManager.listBreakpoints();
+  }
+  getBreakpoint(id: string): BreakpointInfo | undefined {
+    return this.breakpointManager.getBreakpoint(id);
+  }
+  setBreakpointByUrl(p: {
+    url: string;
+    lineNumber: number;
+    columnNumber?: number;
+    condition?: string;
+  }) {
+    return this.breakpointManager.setBreakpointByUrl(p);
+  }
+  setBreakpointByUrlRegex(p: {
+    urlRegex: string;
+    lineNumber: number;
+    columnNumber?: number;
+    condition?: string;
+  }) {
+    return this.breakpointManager.setBreakpointByUrlRegex(p);
+  }
+  setBreakpoint(p: {
+    scriptId: string;
+    lineNumber: number;
+    columnNumber?: number;
+    condition?: string;
+  }) {
+    return this.breakpointManager.setBreakpoint(p);
+  }
+  removeBreakpoint(id: string) {
+    return this.breakpointManager.removeBreakpoint(id);
+  }
+  pause() {
+    return this.executionController.pause();
+  }
+  resume() {
+    return this.executionController.resume();
+  }
+  stepInto() {
+    return this.executionController.stepInto();
+  }
+  stepOver() {
+    return this.executionController.stepOver();
+  }
+  stepOut() {
+    return this.executionController.stepOut();
+  }
+  getPausedState(): PausedState | null {
+    return this.executionController.getPausedState();
+  }
+  isPaused(): boolean {
+    return this.executionController.isPaused();
+  }
+  waitForPaused(timeout = 30000): Promise<PausedState> {
+    return this.executionController.waitForPaused(timeout);
+  }
+  evaluateOnCallFrame(p: {
+    callFrameId: string;
+    expression: string;
+    returnByValue?: boolean;
+    generatePreview?: boolean;
+  }) {
+    return this.executionController.evaluateOnCallFrame(p);
+  }
+  getScripts(): ScriptInfo[] {
+    return this.scriptManager.getAllScriptsSync();
+  }
+  getScriptById(id: string): ScriptInfo | undefined {
+    return this.scriptManager.getScriptById(id);
+  }
+  getScriptsByUrlPattern(pattern: string): Promise<ScriptInfo[]> {
+    return this.scriptManager.findScriptsByUrl(pattern);
+  }
+  getScriptSourcePath(id: string, filePath?: string): Promise<string | null> {
+    return this.scriptManager.getScriptSourcePath(id, filePath);
+  }
+  getExecutionContexts(): ExecutionContextInfo[] {
+    return Array.from(this.contexts.values());
+  }
+  getExecutionContextById(id: number): ExecutionContextInfo | undefined {
+    return this.contexts.get(id);
+  }
 
   async getScriptSource(scriptId: string): Promise<string> {
     const script = await this.scriptManager.getScriptSource(scriptId);
     if (!script?.sourcePath) {
       const loadErr = (script as unknown as {loadError?: Error})?.loadError;
-      throw new Error(loadErr ? `Failed to get script source for ${scriptId}: ${loadErr.message || loadErr}` : `Script source not found: ${scriptId}`);
+      throw new Error(
+        loadErr
+          ? `Failed to get script source for ${scriptId}: ${loadErr.message || loadErr}`
+          : `Script source not found: ${scriptId}`,
+      );
     }
     const content = this.scriptManager.getScriptContent(scriptId);
     if (!content) throw new Error(`Script source file missing: ${scriptId}`);
     return content;
   }
 
-  async searchInScripts(query: string, options: {caseSensitive?: boolean; isRegex?: boolean} = {}) {
+  async searchInScripts(
+    query: string,
+    options: {caseSensitive?: boolean; isRegex?: boolean} = {},
+  ) {
     const r = await this.scriptManager.searchInScripts(query, options);
-    return {query: r.keyword, matches: r.matches.map(m => ({scriptId: m.scriptId, url: m.url, lineNumber: m.lineNumber, lineContent: m.lineContent}))};
+    return {
+      query: r.keyword,
+      matches: r.matches.map(m => ({
+        scriptId: m.scriptId,
+        url: m.url,
+        lineNumber: m.lineNumber,
+        lineContent: m.lineContent,
+      })),
+    };
   }
 
-  async getScopeVariablesForObjectId(objectId: string): Promise<ScopeVariable[]> {
-    const props = await this.requireSession().send('Runtime.getProperties', {objectId, ownProperties: true, accessorPropertiesOnly: false, generatePreview: true});
+  async getScopeVariablesForObjectId(
+    objectId: string,
+  ): Promise<ScopeVariable[]> {
+    const props = await this.requireSession().send('Runtime.getProperties', {
+      objectId,
+      ownProperties: true,
+      accessorPropertiesOnly: false,
+      generatePreview: true,
+    });
     const out: ScopeVariable[] = [];
     for (const p of props.result) {
-      if (p.name === '__proto__' || p.name.startsWith('__') || p.name === 'this' || !p.value) continue;
-      out.push({name: p.name, type: p.value.type, value: p.value.value ?? p.value.description ?? `[${p.value.type}]`, objectId: p.value.objectId, scope: 'local'});
+      if (
+        p.name === '__proto__' ||
+        p.name.startsWith('__') ||
+        p.name === 'this' ||
+        !p.value
+      )
+        continue;
+      out.push({
+        name: p.name,
+        type: p.value.type,
+        value: p.value.value ?? p.value.description ?? `[${p.value.type}]`,
+        objectId: p.value.objectId,
+        scope: 'local',
+      });
     }
     return out;
   }
@@ -155,36 +300,69 @@ export class DebuggerManager {
     void this.#handlePotentialBreakpointLoop(params);
   }
 
-  async #handlePotentialBreakpointLoop(event: DebuggerPausedEvent): Promise<void> {
+  async #handlePotentialBreakpointLoop(
+    event: DebuggerPausedEvent,
+  ): Promise<void> {
     const breakpointId = event.hitBreakpoints?.[0];
     if (!breakpointId) return;
     const loc = event.callFrames?.[0]?.location;
     const signature = `${breakpointId}|${loc?.scriptId ?? 'unknown'}:${loc?.lineNumber ?? -1}:${loc?.columnNumber ?? -1}`;
-    const now = Date.now(), tracked = this.breakpointLoopTracker.get(signature);
+    const now = Date.now(),
+      tracked = this.breakpointLoopTracker.get(signature);
     if (!tracked || now - tracked.firstHitAt > 2000) {
-      this.breakpointLoopTracker.set(signature, {breakpointId, count: 1, firstHitAt: now, lastHitAt: now});
+      this.breakpointLoopTracker.set(signature, {
+        breakpointId,
+        count: 1,
+        firstHitAt: now,
+        lastHitAt: now,
+      });
       return;
     }
     tracked.lastHitAt = now;
     if (++tracked.count < 3 || !this.cdpSession) return;
     const actions: string[] = [];
     let error: string | undefined;
-    try { if (this.executionController.isPaused()) { await this.cdpSession.send('Debugger.resume'); actions.push('resume'); } }
-    catch (e) { error = `resume failed: ${e instanceof Error ? e.message : String(e)}`; }
-    try { await this.breakpointManager.removeBreakpoint(breakpointId); actions.push('remove_breakpoint'); }
-    catch (e) { const d = `removeBreakpoint failed: ${e instanceof Error ? e.message : String(e)}`; error = error ? `${error}; ${d}` : d; }
-    this.#lastAutoRecoveryEvent = {breakpointId, signature, hitCount: tracked.count, timestamp: Date.now(), actions, error};
+    try {
+      if (this.executionController.isPaused()) {
+        await this.cdpSession.send('Debugger.resume');
+        actions.push('resume');
+      }
+    } catch (e) {
+      error = `resume failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    try {
+      await this.breakpointManager.removeBreakpoint(breakpointId);
+      actions.push('remove_breakpoint');
+    } catch (e) {
+      const d = `removeBreakpoint failed: ${e instanceof Error ? e.message : String(e)}`;
+      error = error ? `${error}; ${d}` : d;
+    }
+    this.#lastAutoRecoveryEvent = {
+      breakpointId,
+      signature,
+      hitCount: tracked.count,
+      timestamp: Date.now(),
+      actions,
+      error,
+    };
     this.breakpointLoopTracker.delete(signature);
   }
 
   getLastAutoRecoveryEvent(maxAgeMs = 30000): AutoRecoveryEvent | null {
-    return this.#lastAutoRecoveryEvent && Date.now() - this.#lastAutoRecoveryEvent.timestamp <= maxAgeMs ? this.#lastAutoRecoveryEvent : null;
+    return this.#lastAutoRecoveryEvent &&
+      Date.now() - this.#lastAutoRecoveryEvent.timestamp <= maxAgeMs
+      ? this.#lastAutoRecoveryEvent
+      : null;
   }
 
   async close(): Promise<void> {
     if (this.enabled) await this.disable();
     if (this.cdpSession) {
-      try { await this.cdpSession.detach(); } catch (e) { logger.warn('Failed to detach CDP session in close():', e); }
+      try {
+        await this.cdpSession.detach();
+      } catch (e) {
+        logger.warn('Failed to detach CDP session in close():', e);
+      }
       this.cdpSession = null;
     }
   }

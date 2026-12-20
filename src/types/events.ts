@@ -14,26 +14,54 @@ export interface AppEventMap {
   'network:captured': {requestId: string; url: string; method: string};
   'debugger:paused': {reason: string; scriptId: string};
   'debugger:resumed': Record<string, never>;
-  'tool:called': {name: string; durationMs: number; success: boolean; traceId: string};
+  'tool:called': {
+    name: string;
+    durationMs: number;
+    success: boolean;
+    traceId: string;
+  };
   'tool:error': {name: string; code: string; message: string; traceId: string};
 }
 
 export const appEventSchemas = {
   'browser:launched': z.object({url: z.string(), mode: z.string()}),
   'browser:closed': z.object({reason: z.string()}),
-  'hook:injected': z.object({hookId: z.string(), target: z.string(), url: z.string()}),
+  'hook:injected': z.object({
+    hookId: z.string(),
+    target: z.string(),
+    url: z.string(),
+  }),
   'hook:triggered': z.object({hookId: z.string(), data: z.unknown()}),
-  'network:captured': z.object({requestId: z.string(), url: z.string(), method: z.string()}),
+  'network:captured': z.object({
+    requestId: z.string(),
+    url: z.string(),
+    method: z.string(),
+  }),
   'debugger:paused': z.object({reason: z.string(), scriptId: z.string()}),
   'debugger:resumed': z.record(z.never()),
-  'tool:called': z.object({name: z.string(), durationMs: z.number().finite().nonnegative(), success: z.boolean(), traceId: z.string()}),
-  'tool:error': z.object({name: z.string(), code: z.string(), message: z.string(), traceId: z.string()}),
+  'tool:called': z.object({
+    name: z.string(),
+    durationMs: z.number().finite().nonnegative(),
+    success: z.boolean(),
+    traceId: z.string(),
+  }),
+  'tool:error': z.object({
+    name: z.string(),
+    code: z.string(),
+    message: z.string(),
+    traceId: z.string(),
+  }),
 } satisfies Record<keyof AppEventMap, z.ZodTypeAny>;
 
 export const appEventValidators = Object.fromEntries(
-  Object.entries(appEventSchemas).map(([name, schema]) => [name, (payload: unknown) => schema.parse(payload)]),
+  Object.entries(appEventSchemas).map(([name, schema]) => [
+    name,
+    (payload: unknown) => schema.parse(payload),
+  ]),
 ) as {[K in keyof AppEventMap]: (payload: unknown) => AppEventMap[K]};
 
-export function createAppEventBusOptions(): {validators: typeof appEventValidators} {
+export function createAppEventBusOptions(): {
+  validators: typeof appEventValidators;
+} {
   return {validators: appEventValidators};
 }

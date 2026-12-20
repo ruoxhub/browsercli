@@ -179,6 +179,9 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
         `[Daemon] 会话 ${plan.session} 的旧 daemon 进程 (pid=${existing.entry.pid}) 无响应，清理并接管`,
       );
       killPidForce(existing.entry.pid);
+      for (let i = 0; i < 20 && isPidAlive(existing.entry.pid); i++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
     }
     await deleteSessionFile(existing).catch(() => undefined);
   }

@@ -430,7 +430,9 @@ export class HookCodeBuilder {
     lines.push(
       `  try { Object.defineProperty(${target.expression}, 'name', { value: __original.name }); } catch(e) {}`,
     );
-    lines.push(...this.buildRestoreRegistration(target.expression, label, hookId));
+    lines.push(
+      ...this.buildRestoreRegistration(target.expression, label, hookId),
+    );
     lines.push(``);
 
     lines.push(`  console.log('[${hookId}] ✅ Hooked: ${label}');`);

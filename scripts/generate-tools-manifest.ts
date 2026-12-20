@@ -34,7 +34,11 @@ export async function generateToolsManifestJson(): Promise<number> {
     tools,
   };
 
-  await writeFile(MANIFEST_OUTPUT, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  await writeFile(
+    MANIFEST_OUTPUT,
+    JSON.stringify(payload, null, 2) + '\n',
+    'utf8',
+  );
   return tools.length;
 }
 

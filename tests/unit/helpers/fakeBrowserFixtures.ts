@@ -104,7 +104,13 @@ export function createFakeBrowserPage(
         list.filter(item => item !== fn),
       );
     },
-    once: on,
+    once: (event: string, fn: (...args: unknown[]) => void) => {
+      const wrapper = (...args: unknown[]) => {
+        page.off(event, wrapper);
+        fn(...args);
+      };
+      on(event, wrapper);
+    },
     emit,
     emitDialog: (dialog: unknown) => emit('dialog', dialog),
     setDefaultTimeout: () => undefined,

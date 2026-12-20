@@ -20,11 +20,7 @@ import {createToolError, ErrorCodes, getErrorMessage} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {
-  type Context,
-  defineBrowserTool,
-  definePageTool,
-} from './ToolDefinition.js';
+import {defineBrowserTool, definePageTool} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
 
@@ -151,6 +147,21 @@ export const createHook = definePageTool({
       let injected = false;
       let persisted = false;
       if (inject) {
+        if (!request.page) {
+          throw createToolError(
+            ErrorCodes.PAGE_REQUIRED,
+            'inject=true 需要选中页面，请先调用 new_page 或 select_page',
+            {toolName: 'create_hook'},
+            {
+              retryable: false,
+              recovery: {
+                tool: 'list_pages',
+                command: 'browsercli list_pages',
+                reason: 'List or open a page first.',
+              },
+            },
+          );
+        }
         if (!persistent) {
           await evaluateInPageRuntime(
             request.page.getSelectedFrameOrNull() ??
@@ -205,14 +216,6 @@ export const createHook = definePageTool({
 
 // ─── GetHookData.ts ──────────────────────────────────────
 
-interface HookDiagnostic {
-  hookId: string;
-  type: string;
-  issue: 'hook_installed_no_records';
-  likelyCauses: string[];
-  nextSteps: string[];
-}
-
 /**
  * 从浏览器端获取 Hook 采集的数据，先同步到 HookManager 再读取。
  *
@@ -252,7 +255,7 @@ export const getHookData = definePageTool({
   handler: async (request, response, context) => {
     const {hookId, view, maxRecords, type, event, phase} = request.params;
     const hookManager = context.getHookManager?.();
-    const pageHookStore = request.page.getHookStore();
+    const pageHookStore = request.page?.getHookStore();
 
     if (view && !['raw', 'summary', 'detail'].includes(view)) {
       throw createToolError(
@@ -618,7 +621,7 @@ export const removeHook = definePageTool({
     }
 
     let adapter: PageHookStorageAdapter | undefined;
-    if (cleanBrowser) {
+    if (cleanBrowser && request.page) {
       try {
         const frame =
           request.page.getSelectedFrameOrNull() ??
@@ -634,7 +637,7 @@ export const removeHook = definePageTool({
       {
         cleanBrowser,
         adapter,
-        pageHookStore: request.page.getHookStore(),
+        pageHookStore: request.page?.getHookStore(),
       },
     );
 

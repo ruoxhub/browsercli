@@ -291,8 +291,12 @@ export function formatWebSocketAnalysisEnvelope(
   if (d.groups.length === 0) {
     lines.push(`<no messages>`);
   } else {
-    lines.push(`| ID | Dir | Count | Head (4B) | Size Range | Hint | Samples |`);
-    lines.push(`|----|-----|-------|-----------|------------|------|---------|`);
+    lines.push(
+      `| ID | Dir | Count | Head (4B) | Size Range | Hint | Samples |`,
+    );
+    lines.push(
+      `|----|-----|-------|-----------|------------|------|---------|`,
+    );
     for (const g of d.groups) {
       const dir = g.direction === 'sent' ? '↑' : '↓';
       const head = g.head4B ? `\`${g.head4B}\`` : '-';
@@ -326,7 +330,12 @@ export function formatWebSocketMessagesEnvelope(
     : undefined;
   const lines =
     result.data.mode === 'group' && result.data.groupId && filteredIndices
-      ? formatGroupMessages(rawFrames, filteredIndices, result.data.groupId, options)
+      ? formatGroupMessages(
+          rawFrames,
+          filteredIndices,
+          result.data.groupId,
+          options,
+        )
       : formatRecentMessages(rawFrames, options);
   return {
     ...result,

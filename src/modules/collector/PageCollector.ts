@@ -14,7 +14,10 @@ export abstract class PageCollector<T extends {stableId: number}> {
   private contextPageHandler: ((page: Page) => void) | null = null;
   private context: BrowserContext | null = null;
   private cdpSessions = new WeakMap<Page, CDPSession>();
-  private nwdListeners = new WeakMap<Page, (event: {frameId?: string}) => void>();
+  private nwdListeners = new WeakMap<
+    Page,
+    (event: {frameId?: string}) => void
+  >();
   private pendingSameDocNavs = new WeakMap<Page, number>();
 
   constructor(maxNavigationSaved = 3) {
@@ -40,7 +43,10 @@ export abstract class PageCollector<T extends {stableId: number}> {
 
     const onFrameNavigated = (frame: Frame): void => {
       if (frame !== page.mainFrame()) return;
-      this.pendingSameDocNavs.set(page, (this.pendingSameDocNavs.get(page) ?? 0) - 1);
+      this.pendingSameDocNavs.set(
+        page,
+        (this.pendingSameDocNavs.get(page) ?? 0) - 1,
+      );
       setImmediate(() => {
         if ((this.pendingSameDocNavs.get(page) ?? 0) < 0) {
           this.pendingSameDocNavs.set(page, 0);
@@ -51,22 +57,35 @@ export abstract class PageCollector<T extends {stableId: number}> {
     page.on('framenavigated', onFrameNavigated);
     this.frameNavHandlers.set(page, onFrameNavigated);
 
-    void page.context().newCDPSession(page).then(async client => {
-      if (!this.storage.has(page)) { void client.detach().catch(() => undefined); return; }
-      this.cdpSessions.set(page, client);
-      let mainFrameId: string | undefined;
-      try {
-        const {frameTree} = (await client.send('Page.getFrameTree')) as {frameTree?: {frame?: {id?: string}}};
-        mainFrameId = frameTree?.frame?.id;
-      } catch { /* ignore */ }
-      const onNwid = (event: {frameId?: string} = {}): void => {
-        if (mainFrameId && event.frameId && event.frameId !== mainFrameId) return;
-        if ((this.pendingSameDocNavs.get(page) ?? 0) < 0) this.pendingSameDocNavs.set(page, 0);
-      };
-      client.on('Page.navigatedWithinDocument', onNwid as never);
-      this.nwdListeners.set(page, onNwid);
-      void client.send('Page.enable').catch(() => undefined);
-    }).catch(() => undefined);
+    void page
+      .context()
+      .newCDPSession(page)
+      .then(async client => {
+        if (!this.storage.has(page)) {
+          void client.detach().catch(() => undefined);
+          return;
+        }
+        this.cdpSessions.set(page, client);
+        let mainFrameId: string | undefined;
+        try {
+          const {frameTree} = (await client.send('Page.getFrameTree')) as {
+            frameTree?: {frame?: {id?: string}};
+          };
+          mainFrameId = frameTree?.frame?.id;
+        } catch {
+          /* ignore */
+        }
+        const onNwid = (event: {frameId?: string} = {}): void => {
+          if (mainFrameId && event.frameId && event.frameId !== mainFrameId)
+            return;
+          if ((this.pendingSameDocNavs.get(page) ?? 0) < 0)
+            this.pendingSameDocNavs.set(page, 0);
+        };
+        client.on('Page.navigatedWithinDocument', onNwid as never);
+        this.nwdListeners.set(page, onNwid);
+        void client.send('Page.enable').catch(() => undefined);
+      })
+      .catch(() => undefined);
 
     page.once('close', () => this.detachFromPage(page));
   }
@@ -74,9 +93,23 @@ export abstract class PageCollector<T extends {stableId: number}> {
   detachFromPage(page: Page): void {
     this.detachListeners(page);
     const navHandler = this.frameNavHandlers.get(page);
-    if (navHandler) { try { page.off('framenavigated', navHandler); } catch { /* closed */ } this.frameNavHandlers.delete(page); }
-    const nwdListener = this.nwdListeners.get(page), cdpSession = this.cdpSessions.get(page);
-    if (nwdListener && cdpSession) { try { cdpSession.off('Page.navigatedWithinDocument', nwdListener as never); } catch { /* detached */ } }
+    if (navHandler) {
+      try {
+        page.off('framenavigated', navHandler);
+      } catch {
+        /* closed */
+      }
+      this.frameNavHandlers.delete(page);
+    }
+    const nwdListener = this.nwdListeners.get(page),
+      cdpSession = this.cdpSessions.get(page);
+    if (nwdListener && cdpSession) {
+      try {
+        cdpSession.off('Page.navigatedWithinDocument', nwdListener as never);
+      } catch {
+        /* detached */
+      }
+    }
     this.nwdListeners.delete(page);
     this.cdpSessions.delete(page);
     this.pendingSameDocNavs.delete(page);
@@ -94,11 +127,16 @@ export abstract class PageCollector<T extends {stableId: number}> {
   }
 
   dispose(): void {
-    if (this.contextPageHandler && this.context) this.context.off('page', this.contextPageHandler);
+    if (this.contextPageHandler && this.context)
+      this.context.off('page', this.contextPageHandler);
     this.contextPageHandler = null;
     if (this.context) {
       let pages: Page[] = [];
-      try { pages = this.context.pages(); } catch { /* closed */ }
+      try {
+        pages = this.context.pages();
+      } catch {
+        /* closed */
+      }
       for (const page of pages) this.detachFromPage(page);
     }
     this.context = null;
@@ -109,11 +147,14 @@ export abstract class PageCollector<T extends {stableId: number}> {
     if (!navigations) return [];
     if (!includeHistory) return navigations[0] ?? [];
     const data: T[] = [];
-    for (let i = this.maxNavigationSaved - 1; i >= 0; i--) if (navigations[i]) data.push(...navigations[i]!);
+    for (let i = this.maxNavigationSaved - 1; i >= 0; i--)
+      if (navigations[i]) data.push(...navigations[i]!);
     return data;
   }
 
-  getNavigations(page: Page): T[][] | undefined { return this.storage.get(page); }
+  getNavigations(page: Page): T[][] | undefined {
+    return this.storage.get(page);
+  }
 
   getById(id: number, pages: Page[]): T | undefined {
     return this.findBy(pages, item => item.stableId === id);
@@ -139,8 +180,10 @@ export abstract class PageCollector<T extends {stableId: number}> {
 
   seedPageData(page: Page, navigations: T[][]): void {
     const existing = this.storage.get(page);
-    if (existing) { existing.length = 0; existing.push(...navigations); }
-    else this.storage.set(page, navigations);
+    if (existing) {
+      existing.length = 0;
+      existing.push(...navigations);
+    } else this.storage.set(page, navigations);
   }
 
   protected createIdGenerator(): () => number {

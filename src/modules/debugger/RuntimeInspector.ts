@@ -133,11 +133,7 @@ export async function readBrowserStorage(params: {
     cookieDetails = cookies as unknown as Array<Record<string, unknown>>;
   }
 
-  if (
-    type === 'all' ||
-    type === 'localStorage' ||
-    type === 'sessionStorage'
-  ) {
+  if (type === 'all' || type === 'localStorage' || type === 'sessionStorage') {
     if (!getFrame) {
       throw createToolError(ErrorCodes.FRAME_REQUIRED, '当前没有可用的 Frame', {
         toolName: 'get_storage',

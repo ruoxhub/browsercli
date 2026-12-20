@@ -20,17 +20,9 @@ import {mkdir, mkdtemp, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type {
-  Browser,
-  BrowserContext,
-  ConsoleMessage,
-  Dialog,
-  Frame,
-  Page,
-} from 'patchright';
+import type {Browser, BrowserContext, Frame, Page} from 'patchright';
 
 import {SessionConfig} from '../config/SessionConfig.js';
-import type {EmulateOptions} from '../modules/browser/EmulationManager.js';
 import {
   BrowserManager,
   type BrowserManagerConfig,
@@ -41,36 +33,17 @@ import {
   type PageSelector,
   type ResolvedPage,
 } from '../modules/browser/PageIdentity.js';
-import type {
-  WaitForEventsOptions,
-  WaitForEventsResult,
-} from '../modules/browser/WaitForHelper.js';
 import {CodeCollector} from '../modules/collector/CodeCollector.js';
-import type {DebuggerManager} from '../modules/debugger/DebuggerManager.js';
-import type {
-  Logpoint,
-  LogpointOptions,
-} from '../modules/debugger/LogpointManager.js';
 import {ExtensionManager} from '../modules/extension/ExtensionManager.js';
 import {
   HookManager,
   type PersistentHookRegistry,
 } from '../modules/hook/index.js';
 import {NetworkModule} from '../modules/network/index.js';
-import type {
-  NetworkMockFilter,
-  NetworkMockInput,
-  NetworkOverride,
-} from '../modules/network/NetworkMockManager.js';
-import type {
-  RequestInitiator,
-  WebSocketData,
-} from '../modules/network/NetworkTypes.js';
 import {PageSnapshotManager} from '../modules/snapshot/PageSnapshotManager.js';
 import {WasmAnalyzer} from '../modules/wasm/WasmAnalyzer.js';
 import {WasmCollector} from '../modules/wasm/WasmCollector.js';
 import {WasmRuntimeInspector} from '../modules/wasm/WasmRuntimeInspector.js';
-import type {HTTPRequest} from '../third_party/index.js';
 import type {
   Context,
   Extension,
@@ -82,11 +55,6 @@ import {validateOutputPath} from '../utils/fsSafe.js';
 import {TokenBudgetManager} from '../utils/TokenBudgetManager.js';
 
 import {BrowserPage} from './BrowserPage.js';
-import type {
-  ConsoleMessageCollector,
-  NetworkRequestCollector,
-  WsCollector,
-} from './collectors.js';
 import {CollectorContextProvider} from './context/CollectorContextProvider.js';
 import {PageHealthTracker} from './context/PageHealthTracker.js';
 import {WorkerActivityCoordinator} from './WorkerActivityCoordinator.js';
@@ -149,7 +117,8 @@ export class SessionContext {
   public readonly activityCoordinator = new WorkerActivityCoordinator();
 
   constructor(options: SessionContextOptions = {}) {
-    this._snapshotManager = options.snapshotManager ?? new PageSnapshotManager();
+    this._snapshotManager =
+      options.snapshotManager ?? new PageSnapshotManager();
     this._healthTracker = options.healthTracker ?? new PageHealthTracker();
     this._tokenBudgetManager =
       options.tokenBudgetManager ?? new TokenBudgetManager();

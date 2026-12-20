@@ -79,7 +79,7 @@ export async function preparePageForLongScreenshot(page: Page): Promise<{
   } catch {
     // 降级：如果注入失败则返回空还原函数
     return {
-      restore: async () => {},
+      restore: async () => undefined,
     };
   }
 }

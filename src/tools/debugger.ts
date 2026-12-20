@@ -404,7 +404,7 @@ export const setLogpoints = definePageTool({
         `Logpoints formatted as ${LOGPOINT_FORMAT}. Example: "app.js:42 'total:', cart.total". Pass an empty array to remove all logpoints.`,
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     try {
       const parsed = request.params.logpoints.map(parseLogpoint);
       const logpoints = await request.page.setLogpoints(parsed);
@@ -448,7 +448,7 @@ export const stopMonitor = definePageTool({
   schema: {
     monitorId: zod.string().describe('要停止的监控 ID。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {monitorId} = request.params;
 
     await evaluateAndRespond<{error?: string}>({
@@ -542,7 +542,7 @@ function defineXhrBreakpointTool(config: {
     schema: {
       url: zod.string().optional().describe('XHR URL 模式（部分匹配）。'),
     },
-    handler: async (request, response, context) => {
+    handler: async (request, response) => {
       const url = request.params.url ?? '';
 
       await runTool(
@@ -620,7 +620,7 @@ export const setBreakpoint = definePageTool({
       .default(false)
       .describe('是否将 URL 视为正则表达式（仅在使用 url 时生效）.'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const url = request.params.url;
     const scriptId = request.params.scriptId;
     const lineNumber = request.params.lineNumber;
@@ -712,7 +712,7 @@ export const removeBreakpoint = definePageTool({
       .string()
       .describe('要移除的断点 ID（来自 list_breakpoints 或 set_breakpoint）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const breakpointId = request.params.breakpointId;
 
     if (
@@ -763,7 +763,7 @@ export const listBreakpoints = definePageTool({
   blockedByDialog: false,
   concurrency: 'page',
   schema: {},
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
       const breakpoints = debuggerContext.getBreakpoints();
@@ -848,7 +848,7 @@ export const resume = definePageTool({
   blockedByDialog: false,
   concurrency: 'page',
   schema: {},
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
       await debuggerContext.resume();
@@ -885,7 +885,7 @@ export const pause = definePageTool({
   blockedByDialog: false,
   concurrency: 'page',
   schema: {},
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
       const client = debuggerContext.getClient();
@@ -958,7 +958,7 @@ export const listScripts = definePageTool({
       .optional()
       .describe('可选的过滤字符串，匹配脚本 URL（不区分大小写）.'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
       let scripts = debuggerContext.getScripts();
@@ -1261,7 +1261,7 @@ export const searchInSources = definePageTool({
         '可选的目录路径。提供时把每个匹配脚本的源码写入该目录下以脚本 ID 命名的文件（<filePath>/<scriptId>.js）并返回其绝对路径；不传则使用内置临时缓存路径。',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {
       query,
       scriptId: rawScriptId,
@@ -1452,7 +1452,7 @@ export const getRequestInitiator = definePageTool({
       .int()
       .describe('请求 ID（来自 list_network_requests）用于获取发起者。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {requestId} = request.params;
 
     try {
@@ -1545,7 +1545,7 @@ export const getPausedInfo = definePageTool({
         '作用域变量的提取范围："top" 仅展开顶层帧非全局作用域（默认）；"all" 额外展开全部调用帧的 local 局部变量摘要。',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
       const pausedInfo = await buildPausedInfoData(debuggerContext, {
@@ -1615,7 +1615,7 @@ export const evaluateOnCallframe = definePageTool({
       .default(0)
       .describe('要执行表达式的调用帧索引（0=顶层帧，默认: 0）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {expression, frameIndex: rawFrameIndex} = request.params;
     const frameIndex = rawFrameIndex ?? 0;
 
@@ -1805,7 +1805,7 @@ export const debuggerStep = definePageTool({
         '若步进后尚未命中下一次暂停，最多额外等待的毫秒数（1-30000）。',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {direction, includePausedInfo, includeScopes, timeout} =
       request.params;
     const action = STEP_DIRECTION_ACTIONS[direction];
@@ -1885,7 +1885,7 @@ export const debuggerWaitForPaused = definePageTool({
       .default(true)
       .describe('暂停信息中是否包含作用域变量（默认 true）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {timeout, includeScopes} = request.params;
     const timeoutMs = timeout ?? 30000;
 
@@ -1942,7 +1942,7 @@ export const debuggerDisable = definePageTool({
   blockedByDialog: false,
   concurrency: 'page',
   schema: {},
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     await runTool(
       response,
       request,

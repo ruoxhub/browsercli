@@ -6,7 +6,12 @@
 import type {Page} from '../../third_party/index.js';
 import {withCdpSession} from '../browser/cdpUtils.js';
 
-export interface SnapshotBounds { x: number; y: number; width: number; height: number; }
+export interface SnapshotBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 export interface SnapshotNode {
   backendNodeId: number;
   tagName: string;
@@ -21,35 +26,79 @@ export interface SnapshotNode {
   inIframe: boolean;
 }
 
-export const REQUIRED_COMPUTED_STYLES = ['display', 'visibility', 'opacity', 'cursor'] as const;
+export const REQUIRED_COMPUTED_STYLES = [
+  'display',
+  'visibility',
+  'opacity',
+  'cursor',
+] as const;
 
-const INTERACTIVE_TAGS = new Set(['button', 'input', 'select', 'textarea', 'a', 'details', 'summary', 'option', 'optgroup']);
-const INTERACTIVE_ROLES = new Set('button link menuitem option radio checkbox tab textbox combobox slider spinbutton search searchbox listbox switch'.split(' '));
-const EVENT_ATTRS = ['onclick', 'onmousedown', 'onmouseup', 'onkeydown', 'onkeyup', 'ontouchstart'];
+const INTERACTIVE_TAGS = new Set([
+  'button',
+  'input',
+  'select',
+  'textarea',
+  'a',
+  'details',
+  'summary',
+  'option',
+  'optgroup',
+]);
+const INTERACTIVE_ROLES = new Set(
+  'button link menuitem option radio checkbox tab textbox combobox slider spinbutton search searchbox listbox switch'.split(
+    ' ',
+  ),
+);
+const EVENT_ATTRS = [
+  'onclick',
+  'onmousedown',
+  'onmouseup',
+  'onkeydown',
+  'onkeyup',
+  'ontouchstart',
+];
 const SENSITIVE_TYPES = new Set(['password', 'file', 'hidden']);
 const SENSITIVE_AC = ['cc-', 'one-time-code'];
 
-interface RareData<T> { index?: number[]; value?: T[]; }
+interface RareData<T> {
+  index?: number[];
+  value?: T[];
+}
 export interface RawSnapshot {
   strings?: string[];
   documents?: Array<{
     nodes?: {
-      parentIndex?: number[]; nodeType?: number[]; nodeName?: number[]; nodeValue?: number[];
-      backendNodeId?: number[]; attributes?: number[][];
-      isClickable?: RareData<boolean>; textValue?: RareData<number>; inputValue?: RareData<number>; shadowRootType?: RareData<number>;
+      parentIndex?: number[];
+      nodeType?: number[];
+      nodeName?: number[];
+      nodeValue?: number[];
+      backendNodeId?: number[];
+      attributes?: number[][];
+      isClickable?: RareData<boolean>;
+      textValue?: RareData<number>;
+      inputValue?: RareData<number>;
+      shadowRootType?: RareData<number>;
     };
-    layout?: { nodeIndex?: number[]; bounds?: number[][]; styles?: number[][]; };
+    layout?: {nodeIndex?: number[]; bounds?: number[][]; styles?: number[][]};
     scrollOffsetX?: number;
     scrollOffsetY?: number;
   }>;
 }
 
-const str = (i: number | undefined, strings: string[]) => typeof i === 'number' && i >= 0 && i < strings.length ? strings[i] : '';
+const str = (i: number | undefined, strings: string[]) =>
+  typeof i === 'number' && i >= 0 && i < strings.length ? strings[i] : '';
 
-function rareMap(data: RareData<number> | undefined, strings: string[]): Map<number, string> {
+function rareMap(
+  data: RareData<number> | undefined,
+  strings: string[],
+): Map<number, string> {
   const m = new Map<number, string>();
-  const idx = data?.index ?? [], vals = data?.value ?? [];
-  for (let i = 0; i < idx.length; i++) { const v = str(vals[i], strings); if (v) m.set(idx[i], v); }
+  const idx = data?.index ?? [],
+    vals = data?.value ?? [];
+  for (let i = 0; i < idx.length; i++) {
+    const v = str(vals[i], strings);
+    if (v) m.set(idx[i], v);
+  }
   return m;
 }
 
@@ -60,62 +109,142 @@ function isSensitive(attrs: Record<string, string>): boolean {
 }
 
 export function parseSnapshot(raw: RawSnapshot): SnapshotNode[] {
-  const strings = raw.strings ?? [], result: SnapshotNode[] = [];
+  const strings = raw.strings ?? [],
+    result: SnapshotNode[] = [];
   (raw.documents ?? []).forEach((doc, docIdx) => {
-    const nodes = doc.nodes ?? {}, layout = doc.layout ?? {};
-    const nodeTypes = nodes.nodeType ?? [], nodeNames = nodes.nodeName ?? [], nodeValues = nodes.nodeValue ?? [];
-    const backendIds = nodes.backendNodeId ?? [], attrLists = nodes.attributes ?? [], parentIdx = nodes.parentIndex ?? [];
+    const nodes = doc.nodes ?? {},
+      layout = doc.layout ?? {};
+    const nodeTypes = nodes.nodeType ?? [],
+      nodeNames = nodes.nodeName ?? [],
+      nodeValues = nodes.nodeValue ?? [];
+    const backendIds = nodes.backendNodeId ?? [],
+      attrLists = nodes.attributes ?? [],
+      parentIdx = nodes.parentIndex ?? [];
     const clickable = new Set<number>(nodes.isClickable?.index ?? []);
-    const textVals = rareMap(nodes.textValue, strings), inputVals = rareMap(nodes.inputValue, strings), shadowTypes = rareMap(nodes.shadowRootType, strings);
+    const textVals = rareMap(nodes.textValue, strings),
+      inputVals = rareMap(nodes.inputValue, strings),
+      shadowTypes = rareMap(nodes.shadowRootType, strings);
     const layoutByNode = new Map<number, number>();
-    (layout.nodeIndex ?? []).forEach((ni, li) => { if (!layoutByNode.has(ni)) layoutByNode.set(ni, li); });
+    (layout.nodeIndex ?? []).forEach((ni, li) => {
+      if (!layoutByNode.has(ni)) layoutByNode.set(ni, li);
+    });
     const childrenByParent = new Map<number, number[]>();
-    parentIdx.forEach((p, i) => { if (typeof p === 'number' && p >= 0) { const c = childrenByParent.get(p); if (c) c.push(i); else childrenByParent.set(p, [i]); } });
+    parentIdx.forEach((p, i) => {
+      if (typeof p === 'number' && p >= 0) {
+        const c = childrenByParent.get(p);
+        if (c) c.push(i);
+        else childrenByParent.set(p, [i]);
+      }
+    });
     const attrsByIdx = backendIds.map((_, idx) => {
-      const flat = attrLists[idx], a: Record<string, string> = {};
-      if (flat) for (let i = 0; i + 1 < flat.length; i += 2) { const k = str(flat[i], strings); if (k) a[k] = str(flat[i + 1], strings); }
+      const flat = attrLists[idx],
+        a: Record<string, string> = {};
+      if (flat)
+        for (let i = 0; i + 1 < flat.length; i += 2) {
+          const k = str(flat[i], strings);
+          if (k) a[k] = str(flat[i + 1], strings);
+        }
       return a;
     });
     const textCache = new Map<number, string>();
     const collectText = (idx: number): string => {
       const cached = textCache.get(idx);
       if (cached !== undefined) return cached;
-      const v = nodeTypes[idx] === 3 ? str(nodeValues[idx], strings) : (childrenByParent.get(idx) ?? []).map(collectText).join('');
+      const v =
+        nodeTypes[idx] === 3
+          ? str(nodeValues[idx], strings)
+          : (childrenByParent.get(idx) ?? []).map(collectText).join('');
       textCache.set(idx, v);
       return v;
     };
     const hasSensitiveAncestor = (idx: number): boolean => {
-      for (let cur = parentIdx[idx]; typeof cur === 'number' && cur >= 0; cur = parentIdx[cur]) {
+      for (
+        let cur = parentIdx[idx];
+        typeof cur === 'number' && cur >= 0;
+        cur = parentIdx[cur]
+      ) {
         if (isSensitive(attrsByIdx[cur] ?? {})) return true;
       }
       return false;
     };
-    const sx = doc.scrollOffsetX ?? 0, sy = doc.scrollOffsetY ?? 0;
+    const sx = doc.scrollOffsetX ?? 0,
+      sy = doc.scrollOffsetY ?? 0;
     for (let i = 0; i < backendIds.length; i++) {
       const backendNodeId = backendIds[i];
       if (typeof backendNodeId !== 'number') continue;
-      const nodeType = nodeTypes[i] ?? 0, tagName = str(nodeNames[i], strings).toLowerCase(), attributes = attrsByIdx[i] ?? {};
-      const li = layoutByNode.get(i), b = li === undefined ? undefined : layout.bounds?.[li], st = li === undefined ? undefined : layout.styles?.[li];
-      const bounds = b && b.length >= 4 ? {x: b[0] - sx, y: b[1] - sy, width: b[2], height: b[3]} : undefined;
+      const nodeType = nodeTypes[i] ?? 0,
+        tagName = str(nodeNames[i], strings).toLowerCase(),
+        attributes = attrsByIdx[i] ?? {};
+      const li = layoutByNode.get(i),
+        b = li === undefined ? undefined : layout.bounds?.[li],
+        st = li === undefined ? undefined : layout.styles?.[li];
+      const bounds =
+        b && b.length >= 4
+          ? {x: b[0] - sx, y: b[1] - sy, width: b[2], height: b[3]}
+          : undefined;
       const computedStyles: Record<string, string> = {};
-      if (st) REQUIRED_COMPUTED_STYLES.forEach((n, p) => { const v = str(st[p], strings); if (v) computedStyles[n] = v; });
-      const sensitive = isSensitive(attributes) || (nodeType === 3 && hasSensitiveAncestor(i));
-      if (sensitive) { delete attributes.value; delete attributes.valuetext; delete attributes['aria-valuetext']; }
+      if (st)
+        REQUIRED_COMPUTED_STYLES.forEach((n, p) => {
+          const v = str(st[p], strings);
+          if (v) computedStyles[n] = v;
+        });
+      const sensitive =
+        isSensitive(attributes) || (nodeType === 3 && hasSensitiveAncestor(i));
+      if (sensitive) {
+        delete attributes.value;
+        delete attributes.valuetext;
+        delete attributes['aria-valuetext'];
+      }
       const live = sensitive ? '' : (textVals.get(i) ?? inputVals.get(i) ?? '');
-      const text = sensitive ? '' : nodeType === 3 ? str(nodeValues[i], strings).trim() : live || collectText(i).trim();
-      const isFile = tagName === 'input' && (attributes.type ?? '').toLowerCase() === 'file';
-      const isVisible = nodeType === 1 && (isFile || (computedStyles.display !== 'none' && computedStyles.visibility !== 'hidden' && computedStyles.opacity !== '0' && !!bounds && bounds.width > 0 && bounds.height > 0));
-      const isInteractive = nodeType === 1 && (
-        clickable.has(i) || computedStyles.cursor === 'pointer' || (tagName === 'a' ? attributes.href !== undefined : INTERACTIVE_TAGS.has(tagName)) ||
-        EVENT_ATTRS.some(e => attributes[e] !== undefined) || INTERACTIVE_ROLES.has((attributes.role ?? '').toLowerCase()) || attributes.tabindex !== undefined
-      );
-      result.push({backendNodeId, tagName, attributes, text, isVisible, isInteractive, bounds, cursor: computedStyles.cursor, shadowRootType: shadowTypes.get(i), computedStyles, inIframe: docIdx > 0});
+      const text = sensitive
+        ? ''
+        : nodeType === 3
+          ? str(nodeValues[i], strings).trim()
+          : live || collectText(i).trim();
+      const isFile =
+        tagName === 'input' && (attributes.type ?? '').toLowerCase() === 'file';
+      const isVisible =
+        nodeType === 1 &&
+        (isFile ||
+          (computedStyles.display !== 'none' &&
+            computedStyles.visibility !== 'hidden' &&
+            computedStyles.opacity !== '0' &&
+            !!bounds &&
+            bounds.width > 0 &&
+            bounds.height > 0));
+      const isInteractive =
+        nodeType === 1 &&
+        (clickable.has(i) ||
+          computedStyles.cursor === 'pointer' ||
+          (tagName === 'a'
+            ? attributes.href !== undefined
+            : INTERACTIVE_TAGS.has(tagName)) ||
+          EVENT_ATTRS.some(e => attributes[e] !== undefined) ||
+          INTERACTIVE_ROLES.has((attributes.role ?? '').toLowerCase()) ||
+          attributes.tabindex !== undefined);
+      result.push({
+        backendNodeId,
+        tagName,
+        attributes,
+        text,
+        isVisible,
+        isInteractive,
+        bounds,
+        cursor: computedStyles.cursor,
+        shadowRootType: shadowTypes.get(i),
+        computedStyles,
+        inIframe: docIdx > 0,
+      });
     }
   });
   return result;
 }
 
 export async function readSnapshot(page: Page): Promise<SnapshotNode[]> {
-  const raw = await withCdpSession(page, client => client.send('DOMSnapshot.captureSnapshot', {computedStyles: [...REQUIRED_COMPUTED_STYLES]}));
+  const raw = await withCdpSession(page, client =>
+    client.send('DOMSnapshot.captureSnapshot', {
+      computedStyles: [...REQUIRED_COMPUTED_STYLES],
+    }),
+  );
   return parseSnapshot(raw as unknown as RawSnapshot);
 }

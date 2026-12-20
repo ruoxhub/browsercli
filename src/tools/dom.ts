@@ -17,7 +17,7 @@ import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import {NO_ACTIVE_PAGE_MESSAGE} from './shared/elementLocator.js';
 import {toElementError} from './shared/elementLocator.js';
-import {type Context, definePageTool} from './ToolDefinition.js';
+import {definePageTool} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
 
@@ -76,7 +76,7 @@ export const findClickableElements = definePageTool({
       .optional()
       .describe('按文本内容过滤（可选，不区分大小写）'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {filterText} = request.params;
     const frame = request.page.getSelectedFrameOrNull();
 
@@ -251,7 +251,7 @@ export const getDomStructure = definePageTool({
       .optional()
       .describe('是否包含文本内容（默认 true）'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {maxDepth = 3, includeText = true} = request.params;
     const frame = request.page.getSelectedFrameOrNull();
 
@@ -358,7 +358,7 @@ export const queryDom = definePageTool({
       .optional()
       .describe('查询所有时的最大返回数量（默认 50）'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {selector, all = false, limit = 50} = request.params;
     const frame = request.page.getSelectedFrameOrNull();
 
@@ -520,7 +520,7 @@ export const revealInDevtools = definePageTool({
       .optional()
       .describe('高亮持续时间（毫秒），默认 3000。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {selector, durationMs = 3000} = request.params;
     const frame = request.page.getSelectedFrameOrNull();
     if (!frame) {

@@ -16,6 +16,17 @@ import process from 'node:process';
 import yargs from 'yargs';
 import type {Options, PositionalOptions} from 'yargs';
 
+import {loadCliConfig} from '../config/SessionConfig.js';
+import {
+  assertValidSessionName,
+  computeClientInfo,
+  deleteSession,
+  listSessions,
+  loadSession,
+  resolveSessionName,
+} from '../ipc/registry.js';
+import type {ToolMeta} from '../types/tool-manifest.js';
+
 import {
   buildCommandPatterns,
   buildToolCommand,
@@ -38,21 +49,11 @@ import {
 } from './daemonClient.js';
 import {DEPRECATED_HINTS} from './deprecatedHints.js';
 import {
-  assertValidSessionName,
-  computeClientInfo,
-  deleteSession,
-  listSessions,
-  loadSession,
-  resolveSessionName,
-} from '../ipc/registry.js';
-import {loadCliConfig} from '../config/SessionConfig.js';
-import {
   buildBrowserConnectOptions,
   hasExplicitBrowserFlags,
   serializeStartFlags,
   START_YARGS_OPTIONS,
 } from './startOptions.js';
-import type {ToolMeta} from '../types/tool-manifest.js';
 import {CliError, invokeTool} from './toolInvoke.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
 import type {BrowserConnectionStatus} from './types.js';

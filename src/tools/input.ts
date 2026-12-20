@@ -26,7 +26,11 @@ import {
   resolveTargetLocator,
   toElementError,
 } from './shared/elementLocator.js';
-import {type ContextPage, definePageTool, type Response} from './ToolDefinition.js';
+import {
+  type ContextPage,
+  definePageTool,
+  type Response,
+} from './ToolDefinition.js';
 
 // ─── fillElement.ts ──────────────────────────────────────
 
@@ -172,16 +176,20 @@ export async function runInputAction<T>(
   {
     if (typeof context.waitForEventsAfterAction !== 'function') {
       result = await action();
-      return result;
-    }
-    const waitResult = await context.waitForEventsAfterAction(async () => {
-      result = await action();
-    }, options.waitOptions);
-    if (waitResult && response.attachWaitForResult) {
-      response.attachWaitForResult(waitResult);
-    }
-    if (waitResult && typeof waitResult === 'object' && waitResult.dialogOpened) {
-      dialogOpened = waitResult.dialogOpened;
+    } else {
+      const waitResult = await context.waitForEventsAfterAction(async () => {
+        result = await action();
+      }, options.waitOptions);
+      if (waitResult && response.attachWaitForResult) {
+        response.attachWaitForResult(waitResult);
+      }
+      if (
+        waitResult &&
+        typeof waitResult === 'object' &&
+        waitResult.dialogOpened
+      ) {
+        dialogOpened = waitResult.dialogOpened;
+      }
     }
   }
 
@@ -236,7 +244,7 @@ export const click = definePageTool({
       .describe('点击完成后是否附带最新页面无障碍树快照（默认 false）。'),
     timeoutMs: browserTimeoutSchema('页面操作超时（毫秒，默认 10000）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {
       uid,
       selector,
@@ -363,7 +371,7 @@ export const clickAt = definePageTool({
       .optional()
       .describe('点击完成后是否附带最新页面无障碍树快照（默认 false）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {
       x,
       y,
@@ -398,8 +406,7 @@ export const clickAt = definePageTool({
         response,
         async () => {
           if (hasX && hasY) {
-            const page =
-              ctx.rawPage ?? ctx.rawPage;
+            const page = ctx.rawPage;
             if (!page) {
               throw createToolError(
                 ErrorCodes.PAGE_REQUIRED,
@@ -565,7 +572,7 @@ export const drag = definePageTool({
       .optional()
       .describe('拖拽完成后是否附带最新页面无障碍树快照（默认 false）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {fromUid, toUid, fromSelector, toSelector, includeSnapshot} =
       request.params;
     const ctx = request.page;
@@ -696,7 +703,7 @@ export const fill = definePageTool({
       .describe('填充完成后是否附带最新页面无障碍树快照（默认 false）。'),
     timeoutMs: browserTimeoutSchema('单次页面操作超时（毫秒，默认 10000）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {uid, selector, timeoutMs, value, includeSnapshot} = request.params;
     let resolvedDescription = selector || (uid ? `uid=${uid}` : '');
 
@@ -796,7 +803,7 @@ export const fillForm = definePageTool({
       '每个元素的单次页面操作超时（毫秒，默认 10000）。',
     ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {elements, timeoutMs, includeSnapshot} = request.params;
     const ctx = request.page;
 
@@ -885,7 +892,7 @@ export const hover = definePageTool({
       .optional()
       .describe('悬停完成后是否附带最新页面无障碍树快照（默认 false）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {uid, selector, includeSnapshot} = request.params;
     let resolvedDescription = selector || (uid ? `uid=${uid}` : '');
 
@@ -894,11 +901,14 @@ export const hover = definePageTool({
         request.page,
         response,
         async () => {
-          const {locator, targetDescription} = resolveTargetLocator(request.page, {
-            uid,
-            selector,
-            toolName: 'hover',
-          });
+          const {locator, targetDescription} = resolveTargetLocator(
+            request.page,
+            {
+              uid,
+              selector,
+              toolName: 'hover',
+            },
+          );
           resolvedDescription = targetDescription;
           await locator.hover();
           return targetDescription;
@@ -948,7 +958,7 @@ export const pressKey = definePageTool({
       .optional()
       .describe('按键完成后是否附带最新页面无障碍树快照（默认 false）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {key, includeSnapshot} = request.params;
     const ctx = request.page;
     const frame = ctx.getSelectedFrameOrNull() ?? ctx.rawPage.mainFrame();
@@ -1041,7 +1051,7 @@ export const uploadFile = definePageTool({
       .optional()
       .describe('上传完成后是否附带最新页面无障碍树快照（默认 false）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {uid, selector, filePath, filePaths, includeSnapshot} =
       request.params;
     const ctx = request.page;

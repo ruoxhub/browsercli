@@ -11,9 +11,8 @@
  * 占用的 TOON 文本、紧凑 Markdown 或供脚本消费的原始结构化 JSON。
  */
 
-import {getToonEncode, type ToonEncode} from '../third_party/toon.js';
-
 import {OUTPUT_FORMATS, type OutputFormat} from '../config/schema.js';
+import {getToonEncode, type ToonEncode} from '../third_party/toon.js';
 
 export {OUTPUT_FORMATS, type OutputFormat};
 

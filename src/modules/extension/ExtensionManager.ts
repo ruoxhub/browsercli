@@ -99,7 +99,7 @@ export class ExtensionManager {
         });
         id = res?.id;
       } finally {
-        await session.detach().catch(() => {});
+        await session.detach().catch(() => undefined);
       }
     }
 
@@ -124,7 +124,7 @@ export class ExtensionManager {
       try {
         await session.send('Extensions.uninstall', {id});
       } finally {
-        await session.detach().catch(() => {});
+        await session.detach().catch(() => undefined);
       }
     }
     this.extensions.delete(id);
@@ -150,7 +150,7 @@ export class ExtensionManager {
       } catch {
         // Fallback to local registry
       } finally {
-        await session.detach().catch(() => {});
+        await session.detach().catch(() => undefined);
       }
     }
     return new Map(this.extensions);
@@ -201,7 +201,7 @@ export class ExtensionManager {
           const info = await pageSession.send('Target.getTargetInfo');
           targetId = info?.targetInfo?.targetId;
         } finally {
-          await pageSession.detach().catch(() => {});
+          await pageSession.detach().catch(() => undefined);
         }
       } catch {
         // TargetInfo retrieval failed or page not connected via CDP
@@ -271,7 +271,7 @@ export class ExtensionManager {
           throw new Error(`${errMsg}. Targets: ${JSON.stringify(summary)}`);
         }
       } finally {
-        await session.detach().catch(() => {});
+        await session.detach().catch(() => undefined);
       }
     }
   }

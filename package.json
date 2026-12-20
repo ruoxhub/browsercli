@@ -53,7 +53,7 @@
     "cli:start": "node build/src/index.js --daemon --browsercli-daemon",
     "cli:worker:stop": "browsercli stop",
     "cli:worker:status": "browsercli status",
-    "build:index": "node --experimental-strip-types scripts/generate-tools-index.ts",
+    "build:index": "node --experimental-strip-types scripts/generate-tools-index.ts && prettier --write src/tools/generated-tools-index.ts",
     "build:compile": "swc src tests scripts -d build --extensions .ts",
     "build:post": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/post-build.ts",
     "verify-skills": "node --experimental-strip-types scripts/verify-skills-schema.ts",

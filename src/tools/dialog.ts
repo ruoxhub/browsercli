@@ -68,7 +68,7 @@ export const handleDialog = definePageTool({
       .optional()
       .describe('为 prompt 弹窗输入的文本（仅 accept 时生效）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {action, promptText} = request.params;
     const tooltype = 'handle_dialog';
 

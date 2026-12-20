@@ -63,7 +63,9 @@ export function formatNetworkRequestSummary(
   const url = readRequestField(req.url?.bind(req), '');
   const resourceType = readRequestField(req.resourceType?.bind(req), 'other');
   const resp = readRequestField(req.response?.bind(req), null);
-  const status = resp ? readRequestField(resp.status?.bind(resp), undefined) : undefined;
+  const status = resp
+    ? readRequestField(resp.status?.bind(resp), undefined)
+    : undefined;
 
   const item: FormattedNetworkItem = {
     reqid,
@@ -121,7 +123,8 @@ export function formatNetworkRequests(
   const total = filtered.length;
   const pageSize =
     options?.pageSize && options.pageSize > 0 ? options.pageSize : total || 20;
-  const pageIdx = options?.pageIdx && options.pageIdx >= 0 ? options.pageIdx : 0;
+  const pageIdx =
+    options?.pageIdx && options.pageIdx >= 0 ? options.pageIdx : 0;
   const start = pageIdx * pageSize;
   const slice = filtered.slice(start, start + pageSize);
 

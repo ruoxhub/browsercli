@@ -82,16 +82,12 @@ export async function installFunctionTrace(
   }
 
   if (!foundMatch) {
-    throw createToolError(
-      ErrorCodes.NOT_FOUND,
-      `未找到函数 "${target}"。`,
-      {
-        toolName: 'trace_function',
-        target,
-        searchedPatterns: patterns.slice(0, 4),
-        hint: '使用 search_in_sources 查找确切的函数签名，然后使用 set_breakpoint。',
-      },
-    );
+    throw createToolError(ErrorCodes.NOT_FOUND, `未找到函数 "${target}"。`, {
+      toolName: 'trace_function',
+      target,
+      searchedPatterns: patterns.slice(0, 4),
+      hint: '使用 search_in_sources 查找确切的函数签名，然后使用 set_breakpoint。',
+    });
   }
 
   const {match} = foundMatch;
@@ -127,7 +123,10 @@ export async function installFunctionTrace(
     }
   }
 
-  const logParts = [`'[Trace ${hookId || target}] ${target} called'`];
+  const traceLabel = JSON.stringify(
+    `[Trace ${hookId || target}] ${target} called`,
+  );
+  const logParts = [traceLabel];
   if (logArgs) {
     logParts.push(`'args:'`);
     logParts.push(`JSON.stringify(Array.from(arguments)).slice(0,500)`);

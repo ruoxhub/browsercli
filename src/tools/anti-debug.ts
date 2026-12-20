@@ -10,7 +10,7 @@ import {createToolError, ErrorCodes, getErrorMessage} from '../utils/errors.js';
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import type {MessagesResult} from './shared/types.js';
-import {type Context, definePageTool, type Response} from './ToolDefinition.js';
+import {definePageTool, type Response} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
 
@@ -316,7 +316,7 @@ export const antiAntiDebug = definePageTool({
         '要启用的功能。可选：fixedWindowSize、fixedTime、preventClose、preventHistoryBack、preventConsoleClear、hideWebdriver。省略时启用全部。',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const features = request.params.features ?? ALL_ANTI_ANTI_DEBUG_FEATURES;
 
     await runHook(response, ANTI_ANTI_DEBUG_TOOLTYPE, async () => {
@@ -351,7 +351,7 @@ export const bypassDebugger = definePageTool({
         '要 Hook 的目标，默认为全部：["eval", "Function", "constructor"]。',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const targets: readonly BypassTarget[] =
       request.params.targets ?? DEFAULT_BYPASS_TARGETS;
 

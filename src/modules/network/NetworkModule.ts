@@ -22,13 +22,7 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-import {
-  analyzeWebSocketFramesV2,
-  decodeWsPayload,
-  type TrafficSummary,
-} from './wsAnalyzer.js';
-import type {HTTPRequest, Page, ResourceType} from '../../third_party/index.js';
-import type {ResolvedPage} from '../browser/PageIdentity.js';
+import type {HTTPRequest, ResourceType} from '../../third_party/index.js';
 
 import {isTextualContentType} from './contentType.js';
 import type {
@@ -52,6 +46,11 @@ import type {
   WebSocketFrame,
 } from './NetworkTypes.js';
 import {buildEvidenceCorrelations} from './signatureDetector.js';
+import {
+  analyzeWebSocketFramesV2,
+  decodeWsPayload,
+  type TrafficSummary,
+} from './wsAnalyzer.js';
 
 const DEFAULT_WAIT_TIMEOUT_MS = 5000;
 const WAIT_POLL_INTERVAL_MS = 50;
@@ -74,7 +73,8 @@ export function sanitizeNetworkHeaders(
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
     if (SENSITIVE_NETWORK_HEADERS.has(key.toLowerCase()) && value.length > 0) {
-      out[key] = `[redacted (${value.length} chars); pass --includeSecrets to inspect]`;
+      out[key] =
+        `[redacted (${value.length} chars); pass --includeSecrets to inspect]`;
     } else {
       out[key] = value;
     }
@@ -291,10 +291,7 @@ export class NetworkModule {
         timedOut: false,
         ...(params.includeSignatureEvidence
           ? {
-              evidenceCorrelations: buildEvidenceCorrelations(
-                requests,
-                page,
-              ),
+              evidenceCorrelations: buildEvidenceCorrelations(requests, page),
             }
           : {}),
       };
@@ -315,7 +312,7 @@ export class NetworkModule {
         data: emptyPageData(
           params.pageIdx ?? 0,
           params.pageSize,
-          0,
+          targetPageIdx,
           page.id,
         ),
       };
@@ -507,7 +504,11 @@ export class NetworkModule {
           before.length > 0
             ? `已清空页面 ${targetPageIdx} 的 ${before.length} 个网络请求`
             : `页面 ${targetPageIdx} 当前没有可清空的网络请求`,
-        data: {clearedCount: before.length, targetPageIdx, targetPageId: page.id},
+        data: {
+          clearedCount: before.length,
+          targetPageIdx,
+          targetPageId: page.id,
+        },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -645,6 +646,7 @@ export class NetworkModule {
             wsid: params.wsid,
             mode: 'group',
             groupId,
+            filteredIndices,
             frames: frameData,
             pagination: {
               pageIdx,

@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {CodeCollector} from '../modules/collector/CodeCollector.js';
 import {zod} from '../third_party/index.js';
 import type {CollectCodeOptions} from '../types/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';

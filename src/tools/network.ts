@@ -70,8 +70,7 @@ export const clearNetworkRequests = definePageTool({
     category: ToolCategory.NETWORK,
     readOnlyHint: false,
   },
-  schema: {
-  },
+  schema: {},
   handler: async (request, response, context) => {
     const pages = context.getPages?.() ?? [];
     const pageIdx = pages.indexOf(request.page.rawPage);
@@ -208,6 +207,7 @@ export const getWebSocketMessages = definePageTool({
       tooltype: 'get_websocket_messages',
       result,
       rawFrames,
+      filteredIndices: result.data?.filteredIndices,
     });
   },
 });
@@ -216,19 +216,13 @@ export const getWebSocketMessages = definePageTool({
 
 export const getNetworkRequest = definePageTool({
   name: 'get_network_request',
-  description:
-    '按可选的 reqid 获取网络请求；若省略则返回 DevTools Network 面板中当前选中的请求。',
+  description: '按 reqid 获取网络请求详情（含响应体）；必须提供 reqid。',
   annotations: {
     category: ToolCategory.NETWORK,
     readOnlyHint: true,
   },
   schema: {
-    reqid: zod
-      .number()
-      .optional()
-      .describe(
-        '网络请求的 reqid。省略时返回 DevTools Network 面板中当前选中的请求。',
-      ),
+    reqid: zod.number().optional().describe('网络请求的 reqid（必填）。'),
     maxBodyLength: zod
       .number()
       .int()
@@ -478,7 +472,7 @@ export const mockNetwork = definePageTool({
         'Absolute HTTP(S) replacement URL for GET/HEAD requests. Mutually exclusive with body.',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {route, resourceType, abort, allowOrigin, body, upstream} =
       request.params;
 
@@ -576,7 +570,7 @@ export const removeNetworkMock = definePageTool({
   blockedByDialog: false,
   concurrency: 'page',
   schema: mockFilterSchema,
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {route, resourceType} = request.params;
     try {
       const count = await request.page.removeNetworkMocks({

@@ -8,15 +8,24 @@ import {promisify} from 'node:util';
 import {gzip} from 'node:zlib';
 
 import type {Browser, CDPSession, Page} from '../../third_party/index.js';
-import type {CollectCodeOptions, CollectCodeResult, CodeFile, DependencyGraph} from '../../types/index.js';
+import type {
+  CollectCodeOptions,
+  CollectCodeResult,
+  CodeFile,
+  DependencyGraph,
+} from '../../types/index.js';
 import {logger} from '../../utils/logger.js';
 import {withTimeout} from '../../utils/withTimeout.js';
 import type {BrowserManager} from '../browser/index.js';
-import { type BrowserManagerConfig} from '../browser/index.js';
+import {type BrowserManagerConfig} from '../browser/index.js';
 
 import {CodeCache} from './CodeCache.js';
 import {CollectedFileRegistry} from './CollectedFileRegistry.js';
-import {SmartCodeCollector, type CodeSummary, type SmartCollectOptions} from './SmartCodeCollector.js';
+import {
+  SmartCodeCollector,
+  type CodeSummary,
+  type SmartCollectOptions,
+} from './SmartCodeCollector.js';
 
 const gzipAsync = promisify(gzip);
 
@@ -46,7 +55,9 @@ export class CodeCollector {
       maxResponseSize: config.maxTotalContentSize,
       maxSingleFileSize: config.maxSingleFileSize,
     });
-    this.userAgent = config.userAgent ?? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    this.userAgent =
+      config.userAgent ??
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   }
 
   setPageResolver(resolver?: () => Page | null | undefined): void {
@@ -79,17 +90,29 @@ export class CodeCollector {
     if (managed && !managed.isClosed()) return managed;
     const ctx = this.browser?.contexts()[0];
     const usable = (ctx ? await ctx.pages() : []).filter(p => !p.isClosed());
-    return usable.length > 0 ? usable[usable.length - 1]! : await this.browserManager.newPage();
+    return usable.length > 0
+      ? usable[usable.length - 1]!
+      : await this.browserManager.newPage();
   }
 
-  async getStatus(): Promise<{running: boolean; pagesCount: number; version?: string}> {
-    const browser = this.browser?.isConnected() ? this.browser : this.browserManager.getBrowser();
+  async getStatus(): Promise<{
+    running: boolean;
+    pagesCount: number;
+    version?: string;
+  }> {
+    const browser = this.browser?.isConnected()
+      ? this.browser
+      : this.browserManager.getBrowser();
     if (!browser?.isConnected()) return {running: false, pagesCount: 0};
     this.browser = browser;
     try {
       const ctx = browser.contexts()[0];
       const pages = ctx ? await ctx.pages() : [];
-      return {running: true, pagesCount: pages.length, version: browser.version()};
+      return {
+        running: true,
+        pagesCount: pages.length,
+        version: browser.version(),
+      };
     } catch {
       return {running: false, pagesCount: 0};
     }
@@ -98,7 +121,15 @@ export class CodeCollector {
   async collect(options: CollectCodeOptions): Promise<CollectCodeResult> {
     const startTime = Date.now();
     if (!this.pageResolver?.()) {
-      return {files: [], dependencies: {nodes: [], edges: []}, totalSize: 0, collectTime: Date.now() - startTime, error: 'NO_PAGE_CONTEXT', message: '页面上下文未就绪。请先调用 select_page 或 new_page 选择一个页面。'};
+      return {
+        files: [],
+        dependencies: {nodes: [], edges: []},
+        totalSize: 0,
+        collectTime: Date.now() - startTime,
+        error: 'NO_PAGE_CONTEXT',
+        message:
+          '页面上下文未就绪。请先调用 select_page 或 new_page 选择一个页面。',
+      };
     }
     const cached = await this.cache.get(options.url, options as any);
     if (cached) return cached;
@@ -111,7 +142,9 @@ export class CodeCollector {
       page.setDefaultTimeout(timeoutValue);
       page.setDefaultNavigationTimeout(timeoutValue);
       const cdpUA = await page.context().newCDPSession(page);
-      await cdpUA.send('Network.setUserAgentOverride', {userAgent: this.userAgent});
+      await cdpUA.send('Network.setUserAgentOverride', {
+        userAgent: this.userAgent,
+      });
       await cdpUA.detach();
 
       const files = await this.collectAllScripts(page, options);
@@ -131,20 +164,42 @@ export class CodeCollector {
       const {response, requestId, type} = params;
       const url: string = response.url;
       if (this.fileRegistry.hasReachedFileLimit(files.length)) return;
-      if (type !== 'Script' && !response.mimeType?.includes('javascript') && !url.endsWith('.js')) return;
+      if (
+        type !== 'Script' &&
+        !response.mimeType?.includes('javascript') &&
+        !url.endsWith('.js')
+      )
+        return;
       try {
         if (!this.cdpSession) return;
         const {body, base64Encoded} = await withTimeout(
-          this.cdpSession.send('Network.getResponseBody', {requestId}) as Promise<{body: string; base64Encoded: boolean}>,
+          this.cdpSession.send('Network.getResponseBody', {
+            requestId,
+          }) as Promise<{body: string; base64Encoded: boolean}>,
           3000,
           `Timed out retrieving response body for ${requestId}`,
         );
-        const raw = base64Encoded ? Buffer.from(body, 'base64').toString('utf-8') : body;
+        const raw = base64Encoded
+          ? Buffer.from(body, 'base64').toString('utf-8')
+          : body;
         const truncated = raw.length > this.fileRegistry.MAX_SINGLE_FILE_SIZE;
-        const content = truncated ? raw.substring(0, this.fileRegistry.MAX_SINGLE_FILE_SIZE) : raw;
+        const content = truncated
+          ? raw.substring(0, this.fileRegistry.MAX_SINGLE_FILE_SIZE)
+          : raw;
         if (!this.fileRegistry.hasUrl(url)) {
           this.fileRegistry.addUrl(url);
-          const file: CodeFile = {url, content, size: content.length, type: 'external', metadata: this.fileRegistry.buildFileMetadata(truncated, raw.length, content.length, url)};
+          const file: CodeFile = {
+            url,
+            content,
+            size: content.length,
+            type: 'external',
+            metadata: this.fileRegistry.buildFileMetadata(
+              truncated,
+              raw.length,
+              content.length,
+              url,
+            ),
+          };
           files.push(file);
           this.fileRegistry.addFile(url, file);
         }
@@ -158,7 +213,11 @@ export class CodeCollector {
   private async detachCdpMonitor(): Promise<void> {
     if (!this.cdpSession) return;
     try {
-      if (this.cdpResponseHandler) this.cdpSession.off('Network.responseReceived', this.cdpResponseHandler);
+      if (this.cdpResponseHandler)
+        this.cdpSession.off(
+          'Network.responseReceived',
+          this.cdpResponseHandler,
+        );
       await this.cdpSession.detach();
     } catch (e) {
       logger.warn('Failed to cleanup CDP session', e);
@@ -168,20 +227,44 @@ export class CodeCollector {
     }
   }
 
-  private async collectAllScripts(page: Page, options: CollectCodeOptions): Promise<CodeFile[]> {
+  private async collectAllScripts(
+    page: Page,
+    options: CollectCodeOptions,
+  ): Promise<CodeFile[]> {
     const files: CodeFile[] = [];
     await this.attachCdpMonitor(page, files);
-    await page.goto(options.url, {waitUntil: 'networkidle', timeout: options.timeout || this.config.timeout});
-    if (options.includeInline !== false) files.push(...(await this.collectInlineScripts(page)));
-    if (options.includeServiceWorker !== false) files.push(...(await this.collectServiceWorkers(page)));
-    if (options.includeWebWorker !== false) files.push(...(await this.collectWebWorkers(page)));
+    await page.goto(options.url, {
+      waitUntil: 'networkidle',
+      timeout: options.timeout || this.config.timeout,
+    });
+    if (options.includeInline !== false)
+      files.push(...(await this.collectInlineScripts(page)));
+    if (options.includeServiceWorker !== false)
+      files.push(...(await this.collectServiceWorkers(page)));
+    if (options.includeWebWorker !== false)
+      files.push(...(await this.collectWebWorkers(page)));
     if (options.includeDynamic) {
-      const waitMs = options.dynamicWaitMs ?? Math.min(3000, options.timeout ?? this.config.timeout);
+      const waitMs =
+        options.dynamicWaitMs ??
+        Math.min(3000, options.timeout ?? this.config.timeout);
       if (waitMs > 0) {
-        const p = page as unknown as {waitForNetworkIdle?: (o?: {idleTime?: number; timeout?: number}) => Promise<void>};
+        const p = page as unknown as {
+          waitForNetworkIdle?: (o?: {
+            idleTime?: number;
+            timeout?: number;
+          }) => Promise<void>;
+        };
         let waited = false;
         if (typeof p.waitForNetworkIdle === 'function') {
-          try { await p.waitForNetworkIdle({idleTime: Math.min(1000, Math.max(300, Math.floor(waitMs / 3))), timeout: waitMs}); waited = true; } catch { /* fallback */ }
+          try {
+            await p.waitForNetworkIdle({
+              idleTime: Math.min(1000, Math.max(300, Math.floor(waitMs / 3))),
+              timeout: waitMs,
+            });
+            waited = true;
+          } catch {
+            /* fallback */
+          }
         }
         if (!waited) await new Promise(r => setTimeout(r, waitMs));
       }
@@ -189,18 +272,46 @@ export class CodeCollector {
     return files;
   }
 
-  private async finalizeCollection(page: Page, options: CollectCodeOptions, files: CodeFile[], startTime: number): Promise<CollectCodeResult> {
+  private async finalizeCollection(
+    page: Page,
+    options: CollectCodeOptions,
+    files: CodeFile[],
+    startTime: number,
+  ): Promise<CollectCodeResult> {
     const collectTime = Date.now() - startTime;
     const totalSize = files.reduce((sum, f) => sum + f.size, 0);
     let processedFiles = files;
     if (options.smartMode && options.smartMode !== 'full') {
       try {
-        const smartOpts: SmartCollectOptions = {mode: options.smartMode, maxTotalSize: options.maxTotalSize, maxFileSize: options.maxFileSize, priorities: options.priorities};
-        const smartRes = await this.smartCollector.smartCollect(page, files, smartOpts);
-        if (options.smartMode === 'summary' && Array.isArray(smartRes) && smartRes[0] && 'hasEncryption' in smartRes[0]) {
-          return {files: [], summaries: smartRes as CodeSummary[], dependencies: {nodes: [], edges: []}, totalSize: 0, collectTime: Date.now() - startTime};
+        const smartOpts: SmartCollectOptions = {
+          mode: options.smartMode,
+          maxTotalSize: options.maxTotalSize,
+          maxFileSize: options.maxFileSize,
+          priorities: options.priorities,
+        };
+        const smartRes = await this.smartCollector.smartCollect(
+          page,
+          files,
+          smartOpts,
+        );
+        if (
+          options.smartMode === 'summary' &&
+          Array.isArray(smartRes) &&
+          smartRes[0] &&
+          'hasEncryption' in smartRes[0]
+        ) {
+          return {
+            files: [],
+            summaries: smartRes as CodeSummary[],
+            dependencies: {nodes: [], edges: []},
+            totalSize: 0,
+            collectTime: Date.now() - startTime,
+          };
         }
-        if (Array.isArray(smartRes) && (smartRes.length === 0 || (smartRes[0] && 'content' in smartRes[0]))) {
+        if (
+          Array.isArray(smartRes) &&
+          (smartRes.length === 0 || (smartRes[0] && 'content' in smartRes[0]))
+        ) {
           processedFiles = smartRes as CodeFile[];
         }
       } catch (error) {
@@ -208,29 +319,65 @@ export class CodeCollector {
       }
     }
     if (options.compress) {
-      await Promise.all(processedFiles.map(async file => {
-        if (file.content.length < 1024) return;
-        try {
-          const originalSize = Buffer.byteLength(file.content, 'utf-8');
-          const compressedSize = (await gzipAsync(Buffer.from(file.content, 'utf-8'))).length;
-          file.metadata = {...file.metadata, compressed: true, originalSize, compressedSize, compressionRatio: originalSize ? (1 - compressedSize / originalSize) * 100 : 0};
-        } catch { /* ignore */ }
-      }));
+      await Promise.all(
+        processedFiles.map(async file => {
+          if (file.content.length < 1024) return;
+          try {
+            const originalSize = Buffer.byteLength(file.content, 'utf-8');
+            const compressedSize = (
+              await gzipAsync(Buffer.from(file.content, 'utf-8'))
+            ).length;
+            file.metadata = {
+              ...file.metadata,
+              compressed: true,
+              originalSize,
+              compressedSize,
+              compressionRatio: originalSize
+                ? (1 - compressedSize / originalSize) * 100
+                : 0,
+            };
+          } catch {
+            /* ignore */
+          }
+        }),
+      );
     }
-    const result: CollectCodeResult = {files: processedFiles, dependencies: this.analyzeDependencies(processedFiles), totalSize, collectTime};
+    const result: CollectCodeResult = {
+      files: processedFiles,
+      dependencies: this.analyzeDependencies(processedFiles),
+      totalSize,
+      collectTime,
+    };
     await this.cache.set(options.url, result, options as any);
     return result;
   }
 
   private async collectInlineScripts(page: Page): Promise<CodeFile[]> {
-    const scripts = await page.evaluate((maxSingleSize: number) =>
-      Array.from(document.querySelectorAll('script')).filter(s => !s.src && s.textContent).map((s, index) => {
-        const raw = s.textContent || '', truncated = raw.length > maxSingleSize, content = truncated ? raw.substring(0, maxSingleSize) : raw;
-        return {
-          url: `inline-script-${index}`, content, size: content.length, type: 'inline' as const,
-          metadata: {scriptType: s.type || 'text/javascript', async: s.async, defer: s.defer, integrity: s.integrity || undefined, truncated, originalSize: truncated ? raw.length : undefined},
-        };
-      }), this.fileRegistry.MAX_SINGLE_FILE_SIZE);
+    const scripts = await page.evaluate(
+      (maxSingleSize: number) =>
+        Array.from(document.querySelectorAll('script'))
+          .filter(s => !s.src && s.textContent)
+          .map((s, index) => {
+            const raw = s.textContent || '',
+              truncated = raw.length > maxSingleSize,
+              content = truncated ? raw.substring(0, maxSingleSize) : raw;
+            return {
+              url: `inline-script-${index}`,
+              content,
+              size: content.length,
+              type: 'inline' as const,
+              metadata: {
+                scriptType: s.type || 'text/javascript',
+                async: s.async,
+                defer: s.defer,
+                integrity: s.integrity || undefined,
+                truncated,
+                originalSize: truncated ? raw.length : undefined,
+              },
+            };
+          }),
+      this.fileRegistry.MAX_SINGLE_FILE_SIZE,
+    );
     return scripts.slice(0, this.fileRegistry.MAX_FILES_PER_COLLECT);
   }
 
@@ -239,10 +386,14 @@ export class CodeCollector {
       const urls = await page.evaluate(async () => {
         if (!('serviceWorker' in navigator)) return [];
         const regs = await navigator.serviceWorker.getRegistrations();
-        return regs.map(r => (r.active || r.installing || r.waiting)?.scriptURL).filter((u): u is string => Boolean(u));
+        return regs
+          .map(r => (r.active || r.installing || r.waiting)?.scriptURL)
+          .filter((u): u is string => Boolean(u));
       });
       return await this.fetchWorkerScripts(page, urls, 'service-worker');
-    } catch { return []; }
+    } catch {
+      return [];
+    }
   }
 
   private async collectWebWorkers(page: Page): Promise<CodeFile[]> {
@@ -250,23 +401,49 @@ export class CodeCollector {
       await page.evaluate(() => {
         if ((window as any).__workerIntercepted) return;
         (window as any).__workerIntercepted = true;
-        const Orig = (window as any).Worker, urls: string[] = ((window as any).__workerUrls ??= []);
-        (window as any).Worker = function (scriptURL: string, opts?: WorkerOptions) { urls.push(scriptURL); return new Orig(scriptURL, opts); };
+        const Orig = (window as any).Worker,
+          urls: string[] = ((window as any).__workerUrls ??= []);
+        (window as any).Worker = function (
+          scriptURL: string,
+          opts?: WorkerOptions,
+        ) {
+          urls.push(scriptURL);
+          return new Orig(scriptURL, opts);
+        };
         (window as any).Worker.prototype = Orig.prototype;
       });
-      const rawUrls = (await page.evaluate(() => (window as any).__workerUrls || [])) as string[];
-      const urls = rawUrls.map(u => { try { return new URL(u, page.url()).href; } catch { return u; } });
+      const rawUrls = (await page.evaluate(
+        () => (window as any).__workerUrls || [],
+      )) as string[];
+      const urls = rawUrls.map(u => {
+        try {
+          return new URL(u, page.url()).href;
+        } catch {
+          return u;
+        }
+      });
       return await this.fetchWorkerScripts(page, urls, 'web-worker');
-    } catch { return []; }
+    } catch {
+      return [];
+    }
   }
 
-  private async fetchWorkerScripts(page: Page, urls: string[], type: 'service-worker' | 'web-worker'): Promise<CodeFile[]> {
+  private async fetchWorkerScripts(
+    page: Page,
+    urls: string[],
+    type: 'service-worker' | 'web-worker',
+  ): Promise<CodeFile[]> {
     const files: CodeFile[] = [];
     for (const url of urls) {
       try {
-        const content = await page.evaluate(async u => (await fetch(u)).text(), url);
+        const content = await page.evaluate(
+          async u => (await fetch(u)).text(),
+          url,
+        );
         if (content) files.push({url, content, size: content.length, type});
-      } catch (e) { logger.warn(`Failed to collect ${type}: ${url}`, e); }
+      } catch (e) {
+        logger.warn(`Failed to collect ${type}: ${url}`, e);
+      }
     }
     return files;
   }
@@ -274,19 +451,39 @@ export class CodeCollector {
   private analyzeDependencies(files: CodeFile[]): DependencyGraph {
     const nodes = files.map(f => ({id: f.url, url: f.url, type: f.type}));
     const edges: DependencyGraph['edges'] = [];
-    const patterns = [/import\s+.*?\s+from\s+['"]([^'"]+)['"]/g, /require\s*\(\s*['"]([^'"]+)['"]\s*\)/g, /import\s*\(\s*['"]([^'"]+)['"]\s*\)/g];
+    const patterns = [
+      /import\s+.*?\s+from\s+['"]([^'"]+)['"]/g,
+      /require\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+      /import\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
+    ];
     for (const file of files) {
       const deps = new Set<string>();
-      for (const re of patterns) { re.lastIndex = 0; let m; while ((m = re.exec(file.content)) !== null) if (m[1]) deps.add(m[1]); }
+      for (const re of patterns) {
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(file.content)) !== null) if (m[1]) deps.add(m[1]);
+      }
       for (const dep of deps) {
-        const target = files.find(f => f.url.includes(dep) || f.url.endsWith(dep) || f.url.endsWith(`${dep}.js`));
-        if (target) edges.push({from: file.url, to: target.url, type: 'import'});
+        const target = files.find(
+          f =>
+            f.url.includes(dep) ||
+            f.url.endsWith(dep) ||
+            f.url.endsWith(`${dep}.js`),
+        );
+        if (target)
+          edges.push({from: file.url, to: target.url, type: 'import'});
       }
     }
     return {nodes, edges};
   }
 
-  getCollectedFilesSummary() { return this.fileRegistry.getCollectedFilesSummary(); }
-  getFilesByPattern(pattern: string, limit?: number, maxTotalSize?: number) { return this.fileRegistry.getFilesByPattern(pattern, limit, maxTotalSize); }
-  getTopPriorityFiles(topN?: number, maxTotalSize?: number) { return this.fileRegistry.getTopPriorityFiles(topN, maxTotalSize); }
+  getCollectedFilesSummary() {
+    return this.fileRegistry.getCollectedFilesSummary();
+  }
+  getFilesByPattern(pattern: string, limit?: number, maxTotalSize?: number) {
+    return this.fileRegistry.getFilesByPattern(pattern, limit, maxTotalSize);
+  }
+  getTopPriorityFiles(topN?: number, maxTotalSize?: number) {
+    return this.fileRegistry.getTopPriorityFiles(topN, maxTotalSize);
+  }
 }

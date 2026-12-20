@@ -76,7 +76,8 @@ export function formatConsoleMessages(
   const total = filtered.length;
   const pageSize =
     options?.pageSize && options.pageSize > 0 ? options.pageSize : total || 20;
-  const pageIdx = options?.pageIdx && options.pageIdx >= 0 ? options.pageIdx : 0;
+  const pageIdx =
+    options?.pageIdx && options.pageIdx >= 0 ? options.pageIdx : 0;
   const start = pageIdx * pageSize;
   const slice = filtered.slice(start, start + pageSize);
 

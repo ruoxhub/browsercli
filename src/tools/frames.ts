@@ -41,7 +41,7 @@ export const listFrames = definePageTool({
     readOnlyHint: true,
   },
   schema: {},
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const page = request.page.rawPage;
 
     try {
@@ -105,7 +105,7 @@ export const selectFrame = definePageTool({
       .min(0)
       .describe('The frame index from list_frames. 0 = main frame.'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {frameIdx} = request.params;
 
     // Context.getSelectedPage() 在未选中页面时返回 null（不抛异常），

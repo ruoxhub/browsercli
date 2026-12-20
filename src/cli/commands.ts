@@ -21,7 +21,6 @@ import {
   SessionConfigError,
 } from '../config/SessionConfig.js';
 
-
 import {CliError} from './toolInvoke.js';
 
 function validateConfigKey(key: string): void {

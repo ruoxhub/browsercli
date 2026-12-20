@@ -139,7 +139,7 @@ export async function loadToolMeta(
 ): Promise<ToolMeta | null> {
   try {
     const staticKey = `${entry.modulePath}:${entry.handlerName}`;
-    let handler: unknown = STATIC_TOOL_HANDLERS[staticKey];
+    const handler: unknown = STATIC_TOOL_HANDLERS[staticKey];
 
     if (!handler) {
       console.warn(

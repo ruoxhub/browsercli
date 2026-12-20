@@ -17,14 +17,7 @@ import type {
   ToolArgType,
 } from '../types/tool-manifest.js';
 
-export type {
-  NumberRange,
-  ToolArgSpec,
-  ToolArgSpecMap,
-  ToolArgType,
-};
-
-
+export type {NumberRange, ToolArgSpec, ToolArgSpecMap, ToolArgType};
 
 /**
  * 判断 zod 类型是否为 optional（被 zod.optional() 包裹）

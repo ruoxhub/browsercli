@@ -48,6 +48,7 @@ export function createPageHookStorageAdapter(
           var reg = window.__mcp_hooks__;
           if (reg && reg[hookId]) {
             var entry = reg[hookId];
+            var failed = false;
             try {
               if (typeof entry.restore === 'function') {
                 entry.restore();
@@ -56,10 +57,17 @@ export function createPageHookStorageAdapter(
                 entry.obj[entry.methodName] = entry.original;
                 restored = true;
               }
-            } catch (e) {}
-            delete reg[hookId];
+            } catch (e) {
+              failed = true;
+            }
+            if (!failed) {
+              delete reg[hookId];
+            }
           }
           var s = window.${HOOK_STORE_KEY};
+          if (failed) {
+            return { restored: false, storeCleaned: false };
+          }
           if (s && s[hookId]) {
             delete s[hookId];
             storeCleaned = true;

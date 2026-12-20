@@ -13,7 +13,8 @@ import {yargs} from '../third_party/index.js';
 import type {BrowserManagerConfig} from '../types/browser.js';
 import {getErrorMessage} from '../utils/errors.js';
 
-import {ConfigLocator, defaultConfigLocator} from './ConfigLocator.js';
+import type {ConfigLocator} from './ConfigLocator.js';
+import {defaultConfigLocator} from './ConfigLocator.js';
 import {CHANNELS} from './constants.js';
 import {
   CONFIG_OPTIONS,
@@ -916,30 +917,35 @@ function applyBrowserPatchToManagerConfig(
     delete merged.channel;
     delete merged.executablePath;
     delete merged.remoteDebuggingUrl;
+    if (patch.wsHeaders === undefined) delete merged.wsHeaders;
   } else if (patch.wsEndpoint) {
     delete merged.browserURL;
     delete merged.autoConnect;
     delete merged.channel;
     delete merged.executablePath;
     delete merged.remoteDebuggingUrl;
+    if (patch.wsHeaders === undefined) delete merged.wsHeaders;
   } else if (patch.autoConnect === true) {
     delete merged.browserURL;
     delete merged.wsEndpoint;
     delete merged.channel;
     delete merged.executablePath;
     delete merged.remoteDebuggingUrl;
+    if (patch.wsHeaders === undefined) delete merged.wsHeaders;
   } else if (patch.channel) {
     delete merged.browserURL;
     delete merged.wsEndpoint;
     delete merged.autoConnect;
     delete merged.executablePath;
     delete merged.remoteDebuggingUrl;
+    if (patch.wsHeaders === undefined) delete merged.wsHeaders;
   } else if (patch.executablePath) {
     delete merged.browserURL;
     delete merged.wsEndpoint;
     delete merged.autoConnect;
     delete merged.channel;
     delete merged.remoteDebuggingUrl;
+    if (patch.wsHeaders === undefined) delete merged.wsHeaders;
   }
 
   return merged;

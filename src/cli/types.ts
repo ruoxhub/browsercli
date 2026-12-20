@@ -9,8 +9,6 @@
  * 协议方法集与 worker 侧 src/ipc/daemonServer.ts 配对。
  */
 
-import type {DaemonLike} from './daemonClient.js';
-
 export type BrowserConnectionMode =
   | 'attach'
   | 'ws-endpoint'

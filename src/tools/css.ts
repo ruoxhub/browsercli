@@ -7,7 +7,6 @@
 import {
   formatMatchedStyles,
   type RawMatchedStyles,
-  renderCssStylesReport,
 } from '../formatters/cssFormatter.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {zod} from '../third_party/index.js';
@@ -17,7 +16,7 @@ import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import {NO_ACTIVE_PAGE_MESSAGE} from './shared/elementLocator.js';
 import {resolveTargetLocator, toElementError} from './shared/elementLocator.js';
-import {type Context, definePageTool} from './ToolDefinition.js';
+import {definePageTool} from './ToolDefinition.js';
 
 // ─── getCssStyles.ts ─────────────────────────────────────
 
@@ -66,7 +65,7 @@ export const getCssStyles = definePageTool({
       .optional()
       .describe('规则页码（从 0 开始，默认第 0 页）。'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {uid, selector, pageSize, pageIdx} = request.params;
     const ctx = request.page;
     const frame = ctx.getSelectedFrameOrNull();
