@@ -141,16 +141,16 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
     ) as ToolsManifest;
 
     assert.equal(manifest.version, 1);
-    assert.equal(manifest.count, 90);
-    assert.equal(manifest.tools.length, 90);
+    assert.equal(manifest.count, 105);
+    assert.equal(manifest.tools.length, 105);
 
     const domains = new Set(manifest.tools.map(t => t.domain));
     assert.equal(domains.size, 21);
 
     const workflowTools = manifest.tools.filter(t => t.profile === 'workflow');
     const fullTools = manifest.tools.filter(t => t.profile === 'full');
-    assert.equal(workflowTools.length, 54);
-    assert.equal(fullTools.length, 36);
+    assert.equal(workflowTools.length, 62);
+    assert.equal(fullTools.length, 43);
 
     const revealTool = manifest.tools.find(
       t => t.name === 'reveal_in_devtools',

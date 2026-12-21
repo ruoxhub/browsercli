@@ -89,10 +89,11 @@ describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Pay
 
         // 3. tools.list (full = 90)
         const toolsRes = await client.call<ToolsListResult>('tools.list');
-        assert.equal(toolsRes.tools.length, 90);
+        assert.equal(toolsRes.tools.length, 105);
 
         // 4. browser.status
-        const bStatus = await client.call<BrowserStatusResult>('browser.status');
+        const bStatus =
+          await client.call<BrowserStatusResult>('browser.status');
         assert.equal(bStatus.connected, true);
         assert.equal(bStatus.mode, 'launch');
         assert.equal(bStatus.pages, 0);
@@ -249,9 +250,15 @@ describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Pay
         assert.ok(
           invokeEvents.some(
             e =>
-              (e.payload as {phase?: string; toolName?: string; success?: boolean})
-                ?.phase === 'end' &&
-              (e.payload as {toolName?: string})?.toolName === 'evaluate_script' &&
+              (
+                e.payload as {
+                  phase?: string;
+                  toolName?: string;
+                  success?: boolean;
+                }
+              )?.phase === 'end' &&
+              (e.payload as {toolName?: string})?.toolName ===
+                'evaluate_script' &&
               (e.payload as {success?: boolean})?.success === true,
           ),
         );
@@ -271,9 +278,15 @@ describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Pay
         watchRes.events.some(
           e =>
             e.channel === 'tool.invoke' &&
-            (e.payload as {phase?: string; toolName?: string; success?: boolean})
-              ?.phase === 'end' &&
-            (e.payload as {toolName?: string})?.toolName === 'evaluate_script' &&
+            (
+              e.payload as {
+                phase?: string;
+                toolName?: string;
+                success?: boolean;
+              }
+            )?.phase === 'end' &&
+            (e.payload as {toolName?: string})?.toolName ===
+              'evaluate_script' &&
             (e.payload as {success?: boolean})?.success === true,
         ),
       );
@@ -296,7 +309,7 @@ describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Pay
       const client = await connectIpc(wfSession.socketPath);
       try {
         const listed = await client.call<ToolsListResult>('tools.list');
-        assert.equal(listed.tools.length, 54);
+        assert.equal(listed.tools.length, 62);
         assert.equal(
           listed.tools.some(t => t.name === 'reveal_in_devtools'),
           false,

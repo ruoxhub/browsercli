@@ -9,8 +9,11 @@
 /* eslint-disable import/order */
 import type {AnyToolDefinition} from './ToolDefinition.js';
 import {manifest as antiDebugManifest} from './anti-debug.js';
+import {manifest as captureCompareManifest} from './capture_compare.js';
+import {manifest as captureInspectManifest} from './capture_inspect.js';
 import {manifest as collectorManifest} from './collector.js';
 import {manifest as consoleManifest} from './console.js';
+import {manifest as coverageManifest} from './coverage.js';
 import {manifest as cssManifest} from './css.js';
 import {manifest as debuggerManifest} from './debugger.js';
 import {manifest as diagnosticsManifest} from './diagnostics.js';
@@ -24,138 +27,168 @@ import {manifest as inputManifest} from './input.js';
 import {manifest as navigationManifest} from './navigation.js';
 import {manifest as networkManifest} from './network.js';
 import {manifest as pageManifest} from './page.js';
+import {manifest as pageCaptureManifest} from './page_capture.js';
 import {manifest as recorderManifest} from './recorder.js';
+import {manifest as scenarioManifest} from './scenario.js';
 import {manifest as screencastManifest} from './screencast.js';
 import {manifest as screenshotManifest} from './screenshot.js';
+import {manifest as screenshotCompareManifest} from './screenshot_compare.js';
 import {manifest as scriptManifest} from './script.js';
 import {manifest as wasmManifest} from './wasm.js';
+import {manifest as webStaticManifest} from './web_static.js';
 import {
   antiAntiDebug as _tool_0_antiAntiDebug,
   bypassDebugger as _tool_1_bypassDebugger,
 } from './anti-debug.js';
+import {compareCapturesTool as _tool_2_compareCapturesTool} from './capture_compare.js';
 import {
-  collectCode as _tool_2_collectCode,
-  collectionDiff as _tool_3_collectionDiff,
-  listTargets as _tool_4_listTargets,
-  dumpTargetScripts as _tool_5_dumpTargetScripts,
+  inspectNetworkCaptureTool as _tool_3_inspectNetworkCaptureTool,
+  compareStaticAndObservedEndpointsTool as _tool_4_compareStaticAndObservedEndpointsTool,
+} from './capture_inspect.js';
+import {
+  collectCode as _tool_5_collectCode,
+  collectionDiff as _tool_6_collectionDiff,
+  listTargets as _tool_7_listTargets,
+  dumpTargetScripts as _tool_8_dumpTargetScripts,
 } from './collector.js';
 import {
-  listConsoleMessages as _tool_6_listConsoleMessages,
-  getConsoleMessage as _tool_7_getConsoleMessage,
+  listConsoleMessages as _tool_9_listConsoleMessages,
+  getConsoleMessage as _tool_10_getConsoleMessage,
 } from './console.js';
-import {getCssStyles as _tool_8_getCssStyles} from './css.js';
 import {
-  setBreakpoint as _tool_9_setBreakpoint,
-  removeBreakpoint as _tool_10_removeBreakpoint,
-  listBreakpoints as _tool_11_listBreakpoints,
-  resume as _tool_12_resume,
-  pause as _tool_13_pause,
-  listScripts as _tool_14_listScripts,
-  getScriptSource as _tool_15_getScriptSource,
-  searchInSources as _tool_16_searchInSources,
-  getStorage as _tool_17_getStorage,
-  breakOnXhr as _tool_18_breakOnXhr,
-  removeXhrBreakpoint as _tool_19_removeXhrBreakpoint,
-  monitorEvents as _tool_20_monitorEvents,
-  stopMonitor as _tool_21_stopMonitor,
-  traceFunction as _tool_22_traceFunction,
-  inspectObject as _tool_23_inspectObject,
-  getRequestInitiator as _tool_24_getRequestInitiator,
-  getPausedInfo as _tool_25_getPausedInfo,
-  evaluateOnCallframe as _tool_26_evaluateOnCallframe,
-  setBreakpointOnText as _tool_27_setBreakpointOnText,
-  setLogpoints as _tool_28_setLogpoints,
-  debuggerStep as _tool_29_debuggerStep,
-  debuggerWaitForPaused as _tool_30_debuggerWaitForPaused,
-  debuggerDisable as _tool_31_debuggerDisable,
+  startCoverageTool as _tool_11_startCoverageTool,
+  takeCoverageTool as _tool_12_takeCoverageTool,
+  stopCoverageTool as _tool_13_stopCoverageTool,
+  listEventListenersTool as _tool_14_listEventListenersTool,
+} from './coverage.js';
+import {getCssStyles as _tool_15_getCssStyles} from './css.js';
+import {
+  setBreakpoint as _tool_16_setBreakpoint,
+  removeBreakpoint as _tool_17_removeBreakpoint,
+  listBreakpoints as _tool_18_listBreakpoints,
+  resume as _tool_19_resume,
+  pause as _tool_20_pause,
+  listScripts as _tool_21_listScripts,
+  getScriptSource as _tool_22_getScriptSource,
+  searchInSources as _tool_23_searchInSources,
+  getStorage as _tool_24_getStorage,
+  breakOnXhr as _tool_25_breakOnXhr,
+  removeXhrBreakpoint as _tool_26_removeXhrBreakpoint,
+  monitorEvents as _tool_27_monitorEvents,
+  stopMonitor as _tool_28_stopMonitor,
+  traceFunction as _tool_29_traceFunction,
+  inspectObject as _tool_30_inspectObject,
+  getRequestInitiator as _tool_31_getRequestInitiator,
+  getPausedInfo as _tool_32_getPausedInfo,
+  evaluateOnCallframe as _tool_33_evaluateOnCallframe,
+  setBreakpointOnText as _tool_34_setBreakpointOnText,
+  setLogpoints as _tool_35_setLogpoints,
+  debuggerStep as _tool_36_debuggerStep,
+  debuggerWaitForPaused as _tool_37_debuggerWaitForPaused,
+  debuggerDisable as _tool_38_debuggerDisable,
 } from './debugger.js';
-import {diagnoseEnvironmentTool as _tool_32_diagnoseEnvironmentTool} from './diagnostics.js';
-import {handleDialog as _tool_33_handleDialog} from './dialog.js';
+import {diagnoseEnvironmentTool as _tool_39_diagnoseEnvironmentTool} from './diagnostics.js';
+import {handleDialog as _tool_40_handleDialog} from './dialog.js';
 import {
-  queryDom as _tool_34_queryDom,
-  getDomStructure as _tool_35_getDomStructure,
-  findClickableElements as _tool_36_findClickableElements,
-  takeSnapshot as _tool_37_takeSnapshot,
-  revealInDevtools as _tool_38_revealInDevtools,
+  queryDom as _tool_41_queryDom,
+  getDomStructure as _tool_42_getDomStructure,
+  findClickableElements as _tool_43_findClickableElements,
+  takeSnapshot as _tool_44_takeSnapshot,
+  revealInDevtools as _tool_45_revealInDevtools,
 } from './dom.js';
 import {
-  emulate as _tool_39_emulate,
-  resizePage as _tool_40_resizePage,
+  emulate as _tool_46_emulate,
+  resizePage as _tool_47_resizePage,
 } from './emulation.js';
 import {
-  listExtensions as _tool_41_listExtensions,
-  installExtension as _tool_42_installExtension,
-  reloadExtension as _tool_43_reloadExtension,
-  triggerExtensionAction as _tool_44_triggerExtensionAction,
-  uninstallExtension as _tool_45_uninstallExtension,
+  listExtensions as _tool_48_listExtensions,
+  installExtension as _tool_49_installExtension,
+  reloadExtension as _tool_50_reloadExtension,
+  triggerExtensionAction as _tool_51_triggerExtensionAction,
+  uninstallExtension as _tool_52_uninstallExtension,
 } from './extensions.js';
 import {
-  listFrames as _tool_46_listFrames,
-  selectFrame as _tool_47_selectFrame,
+  listFrames as _tool_53_listFrames,
+  selectFrame as _tool_54_selectFrame,
 } from './frames.js';
 import {
-  createHook as _tool_48_createHook,
-  injectHook as _tool_49_injectHook,
-  listPersistentHooks as _tool_50_listPersistentHooks,
-  getHookData as _tool_51_getHookData,
-  removeHook as _tool_52_removeHook,
-  listCreatedHooks as _tool_53_listCreatedHooks,
+  createHook as _tool_55_createHook,
+  injectHook as _tool_56_injectHook,
+  listPersistentHooks as _tool_57_listPersistentHooks,
+  getHookData as _tool_58_getHookData,
+  removeHook as _tool_59_removeHook,
+  listCreatedHooks as _tool_60_listCreatedHooks,
 } from './hook.js';
 import {
-  click as _tool_54_click,
-  pressKey as _tool_55_pressKey,
-  fillForm as _tool_56_fillForm,
-  uploadFile as _tool_57_uploadFile,
-  hover as _tool_58_hover,
-  drag as _tool_59_drag,
-  clickAt as _tool_60_clickAt,
-  fill as _tool_61_fill,
+  click as _tool_61_click,
+  pressKey as _tool_62_pressKey,
+  fillForm as _tool_63_fillForm,
+  uploadFile as _tool_64_uploadFile,
+  hover as _tool_65_hover,
+  drag as _tool_66_drag,
+  clickAt as _tool_67_clickAt,
+  fill as _tool_68_fill,
 } from './input.js';
 import {
-  listPages as _tool_62_listPages,
-  selectPage as _tool_63_selectPage,
-  newPage as _tool_64_newPage,
-  navigatePage as _tool_65_navigatePage,
-  closePage as _tool_66_closePage,
+  listPages as _tool_69_listPages,
+  selectPage as _tool_70_selectPage,
+  newPage as _tool_71_newPage,
+  navigatePage as _tool_72_navigatePage,
+  closePage as _tool_73_closePage,
 } from './navigation.js';
 import {
-  listNetworkRequests as _tool_67_listNetworkRequests,
-  getNetworkRequest as _tool_68_getNetworkRequest,
-  clearNetworkRequests as _tool_69_clearNetworkRequests,
-  listWebSocketConnections as _tool_70_listWebSocketConnections,
-  getWebSocketMessages as _tool_71_getWebSocketMessages,
-  getWebSocketMessage as _tool_72_getWebSocketMessage,
-  analyzeWebSocketMessages as _tool_73_analyzeWebSocketMessages,
-  mockNetwork as _tool_74_mockNetwork,
-  removeNetworkMock as _tool_75_removeNetworkMock,
+  listNetworkRequests as _tool_74_listNetworkRequests,
+  getNetworkRequest as _tool_75_getNetworkRequest,
+  clearNetworkRequests as _tool_76_clearNetworkRequests,
+  listWebSocketConnections as _tool_77_listWebSocketConnections,
+  getWebSocketMessages as _tool_78_getWebSocketMessages,
+  getWebSocketMessage as _tool_79_getWebSocketMessage,
+  analyzeWebSocketMessages as _tool_80_analyzeWebSocketMessages,
+  mockNetwork as _tool_81_mockNetwork,
+  removeNetworkMock as _tool_82_removeNetworkMock,
 } from './network.js';
+import {inspectPageTool as _tool_83_inspectPageTool} from './page_capture.js';
 import {
-  waitForElement as _tool_76_waitForElement,
-  waitFor as _tool_77_waitFor,
-  scrollBy as _tool_78_scrollBy,
-  checkBrowserHealth as _tool_79_checkBrowserHealth,
-  detectCaptcha as _tool_80_detectCaptcha,
+  waitForElement as _tool_84_waitForElement,
+  waitFor as _tool_85_waitFor,
+  scrollBy as _tool_86_scrollBy,
+  checkBrowserHealth as _tool_87_checkBrowserHealth,
+  detectCaptcha as _tool_88_detectCaptcha,
 } from './page.js';
 import {
-  recordStart as _tool_81_recordStart,
-  recordStop as _tool_82_recordStop,
+  recordStart as _tool_89_recordStart,
+  recordStop as _tool_90_recordStop,
 } from './recorder.js';
 import {
-  startScreencast as _tool_83_startScreencast,
-  stopScreencast as _tool_84_stopScreencast,
-} from './screencast.js';
-import {takeScreenshot as _tool_85_takeScreenshot} from './screenshot.js';
-import {evaluateScript as _tool_86_evaluateScript} from './script.js';
+  validateScenario as _tool_91_validateScenario,
+  runScenarioTool as _tool_92_runScenarioTool,
+} from './scenario.js';
 import {
-  collectWasm as _tool_87_collectWasm,
-  wasmDump as _tool_88_wasmDump,
-  wasmVmpTrace as _tool_89_wasmVmpTrace,
+  startScreencast as _tool_93_startScreencast,
+  stopScreencast as _tool_94_stopScreencast,
+} from './screencast.js';
+import {compareScreenshotsTool as _tool_95_compareScreenshotsTool} from './screenshot_compare.js';
+import {takeScreenshot as _tool_96_takeScreenshot} from './screenshot.js';
+import {evaluateScript as _tool_97_evaluateScript} from './script.js';
+import {
+  collectWasm as _tool_98_collectWasm,
+  wasmDump as _tool_99_wasmDump,
+  wasmVmpTrace as _tool_100_wasmVmpTrace,
 } from './wasm.js';
+import {
+  exportScriptsTool as _tool_101_exportScriptsTool,
+  analyzeBundleTool as _tool_102_analyzeBundleTool,
+  traceModuleImportsTool as _tool_103_traceModuleImportsTool,
+  traceSourceLocationTool as _tool_104_traceSourceLocationTool,
+} from './web_static.js';
 
 export const GENERATED_DOMAIN_MANIFESTS = [
   antiDebugManifest,
+  captureCompareManifest,
+  captureInspectManifest,
   collectorManifest,
   consoleManifest,
+  coverageManifest,
   cssManifest,
   debuggerManifest,
   diagnosticsManifest,
@@ -169,11 +202,15 @@ export const GENERATED_DOMAIN_MANIFESTS = [
   navigationManifest,
   networkManifest,
   pageManifest,
+  pageCaptureManifest,
   recorderManifest,
+  scenarioManifest,
   screencastManifest,
   screenshotManifest,
+  screenshotCompareManifest,
   scriptManifest,
   wasmManifest,
+  webStaticManifest,
 ] as const;
 
 export const GENERATED_TOOL_REGISTRY = [
@@ -184,6 +221,18 @@ export const GENERATED_TOOL_REGISTRY = [
   {
     modulePath: './anti-debug.js',
     handlerName: 'bypassDebugger',
+  },
+  {
+    modulePath: './capture_compare.js',
+    handlerName: 'compareCapturesTool',
+  },
+  {
+    modulePath: './capture_inspect.js',
+    handlerName: 'inspectNetworkCaptureTool',
+  },
+  {
+    modulePath: './capture_inspect.js',
+    handlerName: 'compareStaticAndObservedEndpointsTool',
   },
   {
     modulePath: './collector.js',
@@ -208,6 +257,22 @@ export const GENERATED_TOOL_REGISTRY = [
   {
     modulePath: './console.js',
     handlerName: 'getConsoleMessage',
+  },
+  {
+    modulePath: './coverage.js',
+    handlerName: 'startCoverageTool',
+  },
+  {
+    modulePath: './coverage.js',
+    handlerName: 'takeCoverageTool',
+  },
+  {
+    modulePath: './coverage.js',
+    handlerName: 'stopCoverageTool',
+  },
+  {
+    modulePath: './coverage.js',
+    handlerName: 'listEventListenersTool',
   },
   {
     modulePath: './css.js',
@@ -503,12 +568,24 @@ export const GENERATED_TOOL_REGISTRY = [
     handlerName: 'detectCaptcha',
   },
   {
+    modulePath: './page_capture.js',
+    handlerName: 'inspectPageTool',
+  },
+  {
     modulePath: './recorder.js',
     handlerName: 'recordStart',
   },
   {
     modulePath: './recorder.js',
     handlerName: 'recordStop',
+  },
+  {
+    modulePath: './scenario.js',
+    handlerName: 'validateScenario',
+  },
+  {
+    modulePath: './scenario.js',
+    handlerName: 'runScenarioTool',
   },
   {
     modulePath: './screencast.js',
@@ -521,6 +598,10 @@ export const GENERATED_TOOL_REGISTRY = [
   {
     modulePath: './screenshot.js',
     handlerName: 'takeScreenshot',
+  },
+  {
+    modulePath: './screenshot_compare.js',
+    handlerName: 'compareScreenshotsTool',
   },
   {
     modulePath: './script.js',
@@ -538,6 +619,22 @@ export const GENERATED_TOOL_REGISTRY = [
     modulePath: './wasm.js',
     handlerName: 'wasmVmpTrace',
   },
+  {
+    modulePath: './web_static.js',
+    handlerName: 'exportScriptsTool',
+  },
+  {
+    modulePath: './web_static.js',
+    handlerName: 'analyzeBundleTool',
+  },
+  {
+    modulePath: './web_static.js',
+    handlerName: 'traceModuleImportsTool',
+  },
+  {
+    modulePath: './web_static.js',
+    handlerName: 'traceSourceLocationTool',
+  },
 ] as const;
 
 /**
@@ -549,127 +646,157 @@ export const STATIC_TOOL_HANDLERS: Readonly<Record<string, AnyToolDefinition>> =
     './anti-debug.js:antiAntiDebug': _tool_0_antiAntiDebug as AnyToolDefinition,
     './anti-debug.js:bypassDebugger':
       _tool_1_bypassDebugger as AnyToolDefinition,
-    './collector.js:collectCode': _tool_2_collectCode as AnyToolDefinition,
+    './capture_compare.js:compareCapturesTool':
+      _tool_2_compareCapturesTool as AnyToolDefinition,
+    './capture_inspect.js:inspectNetworkCaptureTool':
+      _tool_3_inspectNetworkCaptureTool as AnyToolDefinition,
+    './capture_inspect.js:compareStaticAndObservedEndpointsTool':
+      _tool_4_compareStaticAndObservedEndpointsTool as AnyToolDefinition,
+    './collector.js:collectCode': _tool_5_collectCode as AnyToolDefinition,
     './collector.js:collectionDiff':
-      _tool_3_collectionDiff as AnyToolDefinition,
-    './collector.js:listTargets': _tool_4_listTargets as AnyToolDefinition,
+      _tool_6_collectionDiff as AnyToolDefinition,
+    './collector.js:listTargets': _tool_7_listTargets as AnyToolDefinition,
     './collector.js:dumpTargetScripts':
-      _tool_5_dumpTargetScripts as AnyToolDefinition,
+      _tool_8_dumpTargetScripts as AnyToolDefinition,
     './console.js:listConsoleMessages':
-      _tool_6_listConsoleMessages as AnyToolDefinition,
+      _tool_9_listConsoleMessages as AnyToolDefinition,
     './console.js:getConsoleMessage':
-      _tool_7_getConsoleMessage as AnyToolDefinition,
-    './css.js:getCssStyles': _tool_8_getCssStyles as AnyToolDefinition,
-    './debugger.js:setBreakpoint': _tool_9_setBreakpoint as AnyToolDefinition,
+      _tool_10_getConsoleMessage as AnyToolDefinition,
+    './coverage.js:startCoverageTool':
+      _tool_11_startCoverageTool as AnyToolDefinition,
+    './coverage.js:takeCoverageTool':
+      _tool_12_takeCoverageTool as AnyToolDefinition,
+    './coverage.js:stopCoverageTool':
+      _tool_13_stopCoverageTool as AnyToolDefinition,
+    './coverage.js:listEventListenersTool':
+      _tool_14_listEventListenersTool as AnyToolDefinition,
+    './css.js:getCssStyles': _tool_15_getCssStyles as AnyToolDefinition,
+    './debugger.js:setBreakpoint': _tool_16_setBreakpoint as AnyToolDefinition,
     './debugger.js:removeBreakpoint':
-      _tool_10_removeBreakpoint as AnyToolDefinition,
+      _tool_17_removeBreakpoint as AnyToolDefinition,
     './debugger.js:listBreakpoints':
-      _tool_11_listBreakpoints as AnyToolDefinition,
-    './debugger.js:resume': _tool_12_resume as AnyToolDefinition,
-    './debugger.js:pause': _tool_13_pause as AnyToolDefinition,
-    './debugger.js:listScripts': _tool_14_listScripts as AnyToolDefinition,
+      _tool_18_listBreakpoints as AnyToolDefinition,
+    './debugger.js:resume': _tool_19_resume as AnyToolDefinition,
+    './debugger.js:pause': _tool_20_pause as AnyToolDefinition,
+    './debugger.js:listScripts': _tool_21_listScripts as AnyToolDefinition,
     './debugger.js:getScriptSource':
-      _tool_15_getScriptSource as AnyToolDefinition,
+      _tool_22_getScriptSource as AnyToolDefinition,
     './debugger.js:searchInSources':
-      _tool_16_searchInSources as AnyToolDefinition,
-    './debugger.js:getStorage': _tool_17_getStorage as AnyToolDefinition,
-    './debugger.js:breakOnXhr': _tool_18_breakOnXhr as AnyToolDefinition,
+      _tool_23_searchInSources as AnyToolDefinition,
+    './debugger.js:getStorage': _tool_24_getStorage as AnyToolDefinition,
+    './debugger.js:breakOnXhr': _tool_25_breakOnXhr as AnyToolDefinition,
     './debugger.js:removeXhrBreakpoint':
-      _tool_19_removeXhrBreakpoint as AnyToolDefinition,
-    './debugger.js:monitorEvents': _tool_20_monitorEvents as AnyToolDefinition,
-    './debugger.js:stopMonitor': _tool_21_stopMonitor as AnyToolDefinition,
-    './debugger.js:traceFunction': _tool_22_traceFunction as AnyToolDefinition,
-    './debugger.js:inspectObject': _tool_23_inspectObject as AnyToolDefinition,
+      _tool_26_removeXhrBreakpoint as AnyToolDefinition,
+    './debugger.js:monitorEvents': _tool_27_monitorEvents as AnyToolDefinition,
+    './debugger.js:stopMonitor': _tool_28_stopMonitor as AnyToolDefinition,
+    './debugger.js:traceFunction': _tool_29_traceFunction as AnyToolDefinition,
+    './debugger.js:inspectObject': _tool_30_inspectObject as AnyToolDefinition,
     './debugger.js:getRequestInitiator':
-      _tool_24_getRequestInitiator as AnyToolDefinition,
-    './debugger.js:getPausedInfo': _tool_25_getPausedInfo as AnyToolDefinition,
+      _tool_31_getRequestInitiator as AnyToolDefinition,
+    './debugger.js:getPausedInfo': _tool_32_getPausedInfo as AnyToolDefinition,
     './debugger.js:evaluateOnCallframe':
-      _tool_26_evaluateOnCallframe as AnyToolDefinition,
+      _tool_33_evaluateOnCallframe as AnyToolDefinition,
     './debugger.js:setBreakpointOnText':
-      _tool_27_setBreakpointOnText as AnyToolDefinition,
-    './debugger.js:setLogpoints': _tool_28_setLogpoints as AnyToolDefinition,
-    './debugger.js:debuggerStep': _tool_29_debuggerStep as AnyToolDefinition,
+      _tool_34_setBreakpointOnText as AnyToolDefinition,
+    './debugger.js:setLogpoints': _tool_35_setLogpoints as AnyToolDefinition,
+    './debugger.js:debuggerStep': _tool_36_debuggerStep as AnyToolDefinition,
     './debugger.js:debuggerWaitForPaused':
-      _tool_30_debuggerWaitForPaused as AnyToolDefinition,
+      _tool_37_debuggerWaitForPaused as AnyToolDefinition,
     './debugger.js:debuggerDisable':
-      _tool_31_debuggerDisable as AnyToolDefinition,
+      _tool_38_debuggerDisable as AnyToolDefinition,
     './diagnostics.js:diagnoseEnvironmentTool':
-      _tool_32_diagnoseEnvironmentTool as AnyToolDefinition,
-    './dialog.js:handleDialog': _tool_33_handleDialog as AnyToolDefinition,
-    './dom.js:queryDom': _tool_34_queryDom as AnyToolDefinition,
-    './dom.js:getDomStructure': _tool_35_getDomStructure as AnyToolDefinition,
+      _tool_39_diagnoseEnvironmentTool as AnyToolDefinition,
+    './dialog.js:handleDialog': _tool_40_handleDialog as AnyToolDefinition,
+    './dom.js:queryDom': _tool_41_queryDom as AnyToolDefinition,
+    './dom.js:getDomStructure': _tool_42_getDomStructure as AnyToolDefinition,
     './dom.js:findClickableElements':
-      _tool_36_findClickableElements as AnyToolDefinition,
-    './dom.js:takeSnapshot': _tool_37_takeSnapshot as AnyToolDefinition,
-    './dom.js:revealInDevtools': _tool_38_revealInDevtools as AnyToolDefinition,
-    './emulation.js:emulate': _tool_39_emulate as AnyToolDefinition,
-    './emulation.js:resizePage': _tool_40_resizePage as AnyToolDefinition,
+      _tool_43_findClickableElements as AnyToolDefinition,
+    './dom.js:takeSnapshot': _tool_44_takeSnapshot as AnyToolDefinition,
+    './dom.js:revealInDevtools': _tool_45_revealInDevtools as AnyToolDefinition,
+    './emulation.js:emulate': _tool_46_emulate as AnyToolDefinition,
+    './emulation.js:resizePage': _tool_47_resizePage as AnyToolDefinition,
     './extensions.js:listExtensions':
-      _tool_41_listExtensions as AnyToolDefinition,
+      _tool_48_listExtensions as AnyToolDefinition,
     './extensions.js:installExtension':
-      _tool_42_installExtension as AnyToolDefinition,
+      _tool_49_installExtension as AnyToolDefinition,
     './extensions.js:reloadExtension':
-      _tool_43_reloadExtension as AnyToolDefinition,
+      _tool_50_reloadExtension as AnyToolDefinition,
     './extensions.js:triggerExtensionAction':
-      _tool_44_triggerExtensionAction as AnyToolDefinition,
+      _tool_51_triggerExtensionAction as AnyToolDefinition,
     './extensions.js:uninstallExtension':
-      _tool_45_uninstallExtension as AnyToolDefinition,
-    './frames.js:listFrames': _tool_46_listFrames as AnyToolDefinition,
-    './frames.js:selectFrame': _tool_47_selectFrame as AnyToolDefinition,
-    './hook.js:createHook': _tool_48_createHook as AnyToolDefinition,
-    './hook.js:injectHook': _tool_49_injectHook as AnyToolDefinition,
+      _tool_52_uninstallExtension as AnyToolDefinition,
+    './frames.js:listFrames': _tool_53_listFrames as AnyToolDefinition,
+    './frames.js:selectFrame': _tool_54_selectFrame as AnyToolDefinition,
+    './hook.js:createHook': _tool_55_createHook as AnyToolDefinition,
+    './hook.js:injectHook': _tool_56_injectHook as AnyToolDefinition,
     './hook.js:listPersistentHooks':
-      _tool_50_listPersistentHooks as AnyToolDefinition,
-    './hook.js:getHookData': _tool_51_getHookData as AnyToolDefinition,
-    './hook.js:removeHook': _tool_52_removeHook as AnyToolDefinition,
+      _tool_57_listPersistentHooks as AnyToolDefinition,
+    './hook.js:getHookData': _tool_58_getHookData as AnyToolDefinition,
+    './hook.js:removeHook': _tool_59_removeHook as AnyToolDefinition,
     './hook.js:listCreatedHooks':
-      _tool_53_listCreatedHooks as AnyToolDefinition,
-    './input.js:click': _tool_54_click as AnyToolDefinition,
-    './input.js:pressKey': _tool_55_pressKey as AnyToolDefinition,
-    './input.js:fillForm': _tool_56_fillForm as AnyToolDefinition,
-    './input.js:uploadFile': _tool_57_uploadFile as AnyToolDefinition,
-    './input.js:hover': _tool_58_hover as AnyToolDefinition,
-    './input.js:drag': _tool_59_drag as AnyToolDefinition,
-    './input.js:clickAt': _tool_60_clickAt as AnyToolDefinition,
-    './input.js:fill': _tool_61_fill as AnyToolDefinition,
-    './navigation.js:listPages': _tool_62_listPages as AnyToolDefinition,
-    './navigation.js:selectPage': _tool_63_selectPage as AnyToolDefinition,
-    './navigation.js:newPage': _tool_64_newPage as AnyToolDefinition,
-    './navigation.js:navigatePage': _tool_65_navigatePage as AnyToolDefinition,
-    './navigation.js:closePage': _tool_66_closePage as AnyToolDefinition,
+      _tool_60_listCreatedHooks as AnyToolDefinition,
+    './input.js:click': _tool_61_click as AnyToolDefinition,
+    './input.js:pressKey': _tool_62_pressKey as AnyToolDefinition,
+    './input.js:fillForm': _tool_63_fillForm as AnyToolDefinition,
+    './input.js:uploadFile': _tool_64_uploadFile as AnyToolDefinition,
+    './input.js:hover': _tool_65_hover as AnyToolDefinition,
+    './input.js:drag': _tool_66_drag as AnyToolDefinition,
+    './input.js:clickAt': _tool_67_clickAt as AnyToolDefinition,
+    './input.js:fill': _tool_68_fill as AnyToolDefinition,
+    './navigation.js:listPages': _tool_69_listPages as AnyToolDefinition,
+    './navigation.js:selectPage': _tool_70_selectPage as AnyToolDefinition,
+    './navigation.js:newPage': _tool_71_newPage as AnyToolDefinition,
+    './navigation.js:navigatePage': _tool_72_navigatePage as AnyToolDefinition,
+    './navigation.js:closePage': _tool_73_closePage as AnyToolDefinition,
     './network.js:listNetworkRequests':
-      _tool_67_listNetworkRequests as AnyToolDefinition,
+      _tool_74_listNetworkRequests as AnyToolDefinition,
     './network.js:getNetworkRequest':
-      _tool_68_getNetworkRequest as AnyToolDefinition,
+      _tool_75_getNetworkRequest as AnyToolDefinition,
     './network.js:clearNetworkRequests':
-      _tool_69_clearNetworkRequests as AnyToolDefinition,
+      _tool_76_clearNetworkRequests as AnyToolDefinition,
     './network.js:listWebSocketConnections':
-      _tool_70_listWebSocketConnections as AnyToolDefinition,
+      _tool_77_listWebSocketConnections as AnyToolDefinition,
     './network.js:getWebSocketMessages':
-      _tool_71_getWebSocketMessages as AnyToolDefinition,
+      _tool_78_getWebSocketMessages as AnyToolDefinition,
     './network.js:getWebSocketMessage':
-      _tool_72_getWebSocketMessage as AnyToolDefinition,
+      _tool_79_getWebSocketMessage as AnyToolDefinition,
     './network.js:analyzeWebSocketMessages':
-      _tool_73_analyzeWebSocketMessages as AnyToolDefinition,
-    './network.js:mockNetwork': _tool_74_mockNetwork as AnyToolDefinition,
+      _tool_80_analyzeWebSocketMessages as AnyToolDefinition,
+    './network.js:mockNetwork': _tool_81_mockNetwork as AnyToolDefinition,
     './network.js:removeNetworkMock':
-      _tool_75_removeNetworkMock as AnyToolDefinition,
-    './page.js:waitForElement': _tool_76_waitForElement as AnyToolDefinition,
-    './page.js:waitFor': _tool_77_waitFor as AnyToolDefinition,
-    './page.js:scrollBy': _tool_78_scrollBy as AnyToolDefinition,
+      _tool_82_removeNetworkMock as AnyToolDefinition,
+    './page_capture.js:inspectPageTool':
+      _tool_83_inspectPageTool as AnyToolDefinition,
+    './page.js:waitForElement': _tool_84_waitForElement as AnyToolDefinition,
+    './page.js:waitFor': _tool_85_waitFor as AnyToolDefinition,
+    './page.js:scrollBy': _tool_86_scrollBy as AnyToolDefinition,
     './page.js:checkBrowserHealth':
-      _tool_79_checkBrowserHealth as AnyToolDefinition,
-    './page.js:detectCaptcha': _tool_80_detectCaptcha as AnyToolDefinition,
-    './recorder.js:recordStart': _tool_81_recordStart as AnyToolDefinition,
-    './recorder.js:recordStop': _tool_82_recordStop as AnyToolDefinition,
+      _tool_87_checkBrowserHealth as AnyToolDefinition,
+    './page.js:detectCaptcha': _tool_88_detectCaptcha as AnyToolDefinition,
+    './recorder.js:recordStart': _tool_89_recordStart as AnyToolDefinition,
+    './recorder.js:recordStop': _tool_90_recordStop as AnyToolDefinition,
+    './scenario.js:validateScenario':
+      _tool_91_validateScenario as AnyToolDefinition,
+    './scenario.js:runScenarioTool':
+      _tool_92_runScenarioTool as AnyToolDefinition,
     './screencast.js:startScreencast':
-      _tool_83_startScreencast as AnyToolDefinition,
+      _tool_93_startScreencast as AnyToolDefinition,
     './screencast.js:stopScreencast':
-      _tool_84_stopScreencast as AnyToolDefinition,
+      _tool_94_stopScreencast as AnyToolDefinition,
+    './screenshot_compare.js:compareScreenshotsTool':
+      _tool_95_compareScreenshotsTool as AnyToolDefinition,
     './screenshot.js:takeScreenshot':
-      _tool_85_takeScreenshot as AnyToolDefinition,
-    './script.js:evaluateScript': _tool_86_evaluateScript as AnyToolDefinition,
-    './wasm.js:collectWasm': _tool_87_collectWasm as AnyToolDefinition,
-    './wasm.js:wasmDump': _tool_88_wasmDump as AnyToolDefinition,
-    './wasm.js:wasmVmpTrace': _tool_89_wasmVmpTrace as AnyToolDefinition,
+      _tool_96_takeScreenshot as AnyToolDefinition,
+    './script.js:evaluateScript': _tool_97_evaluateScript as AnyToolDefinition,
+    './wasm.js:collectWasm': _tool_98_collectWasm as AnyToolDefinition,
+    './wasm.js:wasmDump': _tool_99_wasmDump as AnyToolDefinition,
+    './wasm.js:wasmVmpTrace': _tool_100_wasmVmpTrace as AnyToolDefinition,
+    './web_static.js:exportScriptsTool':
+      _tool_101_exportScriptsTool as AnyToolDefinition,
+    './web_static.js:analyzeBundleTool':
+      _tool_102_analyzeBundleTool as AnyToolDefinition,
+    './web_static.js:traceModuleImportsTool':
+      _tool_103_traceModuleImportsTool as AnyToolDefinition,
+    './web_static.js:traceSourceLocationTool':
+      _tool_104_traceSourceLocationTool as AnyToolDefinition,
   };

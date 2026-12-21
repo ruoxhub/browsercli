@@ -291,6 +291,37 @@ browsercli trigger_extension_action <id>            # 触发默认 Action（弹�
 browsercli uninstall_extension <id>
 ```
 
+## 声明式场景、静态分析与覆盖率
+
+```bash
+# 声明式场景脚本（内联 JSON 或本地文件路径）
+browsercli validate_scenario scenario.json                    # 严格 schema 校验 + 警告
+browsercli run_scenario scenario.json --detail summary        # 在当前页面执行步骤并可按 summary 精简返回
+
+# 静态分析与 SourceMap 溯源（本地路径或 --fromCollected 引用最近 collect_code 快照）
+browsercli export_scripts --paths artifacts/scripts --outputDir artifacts/export   # 落盘脚本 + SHA-256 manifest
+browsercli analyze_bundle --paths artifacts/scripts           # import 边 / 端点候选 / 库指纹
+browsercli trace_module_imports artifacts/export/app.js --manifestPath artifacts/export/manifest.json
+browsercli trace_source_location artifacts/export/app.js 12 34 --sourceMap artifacts/export/app.js.map
+
+# 页面观察快照与截图对比
+browsercli inspect_page --durationMs 500 --detail summary     # DOM/console/network/storage/worker + completeness
+browsercli compare_screenshots before.png after.png           # 内置 PNG 解码，输出 changed_bounds/region_diffs
+
+# 历史抓包与静态端点对拍（HAR 1.2 / Fiddler .saz）
+browsercli inspect_network_capture capture.har --format har --view api-surface
+browsercli compare_static_and_observed_endpoints capture.har --paths artifacts/scripts
+
+# 精确 V8 覆盖率与事件监听器
+browsercli start_coverage
+browsercli take_coverage --detail summary
+browsercli stop_coverage
+browsercli list_event_listeners --selector "#submit"
+
+# 采集结果确定性对比（inspect_page / run_scenario / api-surface）
+browsercli compare_captures before.json after.json --ignorePaths storage.cookies
+```
+
 ## 典型逆向链路：定位请求签名
 
 ```bash

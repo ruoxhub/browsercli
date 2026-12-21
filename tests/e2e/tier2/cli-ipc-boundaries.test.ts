@@ -323,20 +323,11 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
         'utf-8',
       );
       const overrideStart = await runCliJson(
-        [
-          'start',
-          '--config',
-          explicitCfgPath,
-          '--executablePath',
-          exe,
-        ],
+        ['start', '--config', explicitCfgPath, '--executablePath', exe],
         envCtx,
         {envOverrides: {BROWSERCLI_NO_CONFIG_DISCOVERY: 'true'}},
       );
-      assert.equal(
-        (overrideStart.json as StartJson).browser?.connected,
-        true,
-      );
+      assert.equal((overrideStart.json as StartJson).browser?.connected, true);
     } finally {
       await envCtx.cleanup();
     }
@@ -407,11 +398,9 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
       );
       assert.equal(stdinListEmpty.status, 0);
 
-      const stdinListBad = await runCliJson(
-        ['list_pages', '--stdin'],
-        envCtx,
-        {stdin: '{bad json'},
-      );
+      const stdinListBad = await runCliJson(['list_pages', '--stdin'], envCtx, {
+        stdin: '{bad json',
+      });
       assert.equal(stdinListBad.status, 0);
 
       const stdinEvalBad = await runCli(
@@ -471,7 +460,13 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
       assert.ok(conflictJsonToon.stderr.includes('VALIDATION_ERROR'));
 
       const fmtOverridesJson = await runCli(
-        ['evaluate_script', '() => ({ok: 1})', '--output-format', 'md', '--json'],
+        [
+          'evaluate_script',
+          '() => ({ok: 1})',
+          '--output-format',
+          'md',
+          '--json',
+        ],
         envCtx,
       );
       assert.equal(fmtOverridesJson.status, 0);
@@ -560,7 +555,10 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
       assert.equal(extraUnknownFlag.status, 1);
       assert.ok(extraUnknownFlag.stderr.includes('VALIDATION'));
 
-      const negScroll = await runCliJson(['scroll_by', 'down', '--pixels', '-50'], envCtx);
+      const negScroll = await runCliJson(
+        ['scroll_by', 'down', '--pixels', '-50'],
+        envCtx,
+      );
       assert.equal(
         (negScroll.json as ToolStructuredBody).structuredContent?.success,
         true,
@@ -572,32 +570,128 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
         args: string[];
         stderrRe: RegExp;
       }> = [
-        {name: '1.select_page missing', args: ['select_page'], stderrRe: /VALIDATION/},
-        {name: '2.close_page missing', args: ['close_page'], stderrRe: /VALIDATION/},
-        {name: '3.evaluate_script missing', args: ['evaluate_script'], stderrRe: /VALIDATION/},
-        {name: '4.navigate_page missing', args: ['navigate_page'], stderrRe: /VALIDATION/},
-        {name: '4b.navigate_page bad url', args: ['navigate_page', 'not-a-valid-url'], stderrRe: /RUNTIME|VALIDATION/},
+        {
+          name: '1.select_page missing',
+          args: ['select_page'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '2.close_page missing',
+          args: ['close_page'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '3.evaluate_script missing',
+          args: ['evaluate_script'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '4.navigate_page missing',
+          args: ['navigate_page'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '4b.navigate_page bad url',
+          args: ['navigate_page', 'not-a-valid-url'],
+          stderrRe: /RUNTIME|VALIDATION/,
+        },
         {name: '5.click missing', args: ['click'], stderrRe: /VALIDATION/},
-        {name: '5b.click unfilled -slot', args: ['click', '--weird-selector', '--timeoutMs', '150'], stderrRe: /VALIDATION|TIMEOUT/},
+        {
+          name: '5b.click unfilled -slot',
+          args: ['click', '--weird-selector', '--timeoutMs', '150'],
+          stderrRe: /VALIDATION|TIMEOUT/,
+        },
         {name: '6.hover missing', args: ['hover'], stderrRe: /VALIDATION/},
-        {name: '7.get_css_styles missing', args: ['get_css_styles'], stderrRe: /VALIDATION/},
-        {name: '8.fill missing value', args: ['fill', '#name-input'], stderrRe: /VALIDATION/},
-        {name: '9.upload_file missing files', args: ['upload_file', '#file-input'], stderrRe: /VALIDATION/},
-        {name: '9b.upload_file missing local file', args: ['upload_file', '#file-input', '/no/such/file.txt'], stderrRe: /RUNTIME|VALIDATION/},
-        {name: '10.drag missing target', args: ['drag', '#drag-source'], stderrRe: /VALIDATION/},
-        {name: '11.click_at missing y', args: ['click_at', '10'], stderrRe: /VALIDATION/},
-        {name: '11b.click_at non-num y', args: ['click_at', '10', 'abc'], stderrRe: /VALIDATION/},
-        {name: '12.get_network_request non-num', args: ['get_network_request', 'abc'], stderrRe: /VALIDATION/},
-        {name: '12b.get_network_request 999999', args: ['get_network_request', '999999'], stderrRe: /TOOL_FAILURE/},
-        {name: '13.get_script_source missing', args: ['get_script_source'], stderrRe: /RUNTIME|VALIDATION/},
-        {name: '13b.get_script_source 999999', args: ['get_script_source', '999999'], stderrRe: /RUNTIME|NOT_FOUND/},
-        {name: '14.break_on_xhr bad pageId', args: ['break_on_xhr', '/api', '--pageId', '999'], stderrRe: /PAGE_NOT_FOUND/},
-        {name: '15.remove_xhr_breakpoint bad pageId', args: ['remove_xhr_breakpoint', '/api', '--pageId', '999'], stderrRe: /PAGE_NOT_FOUND/},
-        {name: '16.mock_network invalid route', args: ['mock_network', 'not://valid['], stderrRe: /VALIDATION/},
-        {name: '17.remove_network_mock relative route', args: ['remove_network_mock', '/relative'], stderrRe: /VALIDATION/},
-        {name: '18.wasm_dump non-num', args: ['wasm_dump', 'abc'], stderrRe: /VALIDATION/},
-        {name: '18b.wasm_dump negative', args: ['wasm_dump', '-1'], stderrRe: /VALIDATION/},
-        {name: '18c.wasm_dump float', args: ['wasm_dump', '1.5'], stderrRe: /VALIDATION/},
+        {
+          name: '7.get_css_styles missing',
+          args: ['get_css_styles'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '8.fill missing value',
+          args: ['fill', '#name-input'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '9.upload_file missing files',
+          args: ['upload_file', '#file-input'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '9b.upload_file missing local file',
+          args: ['upload_file', '#file-input', '/no/such/file.txt'],
+          stderrRe: /RUNTIME|VALIDATION/,
+        },
+        {
+          name: '10.drag missing target',
+          args: ['drag', '#drag-source'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '11.click_at missing y',
+          args: ['click_at', '10'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '11b.click_at non-num y',
+          args: ['click_at', '10', 'abc'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '12.get_network_request non-num',
+          args: ['get_network_request', 'abc'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '12b.get_network_request 999999',
+          args: ['get_network_request', '999999'],
+          stderrRe: /TOOL_FAILURE/,
+        },
+        {
+          name: '13.get_script_source missing',
+          args: ['get_script_source'],
+          stderrRe: /RUNTIME|VALIDATION/,
+        },
+        {
+          name: '13b.get_script_source 999999',
+          args: ['get_script_source', '999999'],
+          stderrRe: /RUNTIME|NOT_FOUND/,
+        },
+        {
+          name: '14.break_on_xhr bad pageId',
+          args: ['break_on_xhr', '/api', '--pageId', '999'],
+          stderrRe: /PAGE_NOT_FOUND/,
+        },
+        {
+          name: '15.remove_xhr_breakpoint bad pageId',
+          args: ['remove_xhr_breakpoint', '/api', '--pageId', '999'],
+          stderrRe: /PAGE_NOT_FOUND/,
+        },
+        {
+          name: '16.mock_network invalid route',
+          args: ['mock_network', 'not://valid['],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '17.remove_network_mock relative route',
+          args: ['remove_network_mock', '/relative'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '18.wasm_dump non-num',
+          args: ['wasm_dump', 'abc'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '18b.wasm_dump negative',
+          args: ['wasm_dump', '-1'],
+          stderrRe: /VALIDATION/,
+        },
+        {
+          name: '18c.wasm_dump float',
+          args: ['wasm_dump', '1.5'],
+          stderrRe: /VALIDATION/,
+        },
       ];
 
       for (const tc of slotBoundaryCases) {
@@ -691,7 +785,7 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
         const listRes = await ipc.call<{
           tools: Array<{name: string; domain: string; profile: string}>;
         }>('tools.list');
-        assert.equal(listRes.tools.length, 54);
+        assert.equal(listRes.tools.length, 62);
         for (const fullOnly of [
           'reveal_in_devtools',
           'set_breakpoint',
@@ -777,16 +871,15 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
         );
 
         // Concurrent tool.invoke -> WORKER_BUSY on second call
-        const pSlow = ipc.call<{structuredContent?: {data?: {value?: unknown}}}>(
-          'tool.invoke',
-          {
-            tool: 'evaluate_script',
-            params: {
-              function:
-                '() => new Promise(r => setTimeout(() => r("slow-done"), 600))',
-            },
+        const pSlow = ipc.call<{
+          structuredContent?: {data?: {value?: unknown}};
+        }>('tool.invoke', {
+          tool: 'evaluate_script',
+          params: {
+            function:
+              '() => new Promise(r => setTimeout(() => r("slow-done"), 600))',
           },
-        );
+        });
         await new Promise(resolve => setTimeout(resolve, 80));
         await assert.rejects(
           async () => {

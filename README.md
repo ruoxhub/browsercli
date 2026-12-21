@@ -54,7 +54,7 @@
 
 - **纯本地 IPC 通信**：根据 [ADR 0006](docs/adr/0006-remove-mcp-entry-and-position-as-daemon-cli.md)，移除了多余的 MCP stdio 与 HTTP 传输层，专注于高响应度、多会话隔离、支持打断与流式监听的守护进程架构。
 - **生命周期对齐**：根据 [ADR 0007](docs/adr/0007-align-lifecycle-commands-with-chrome-devtools.md)，对齐 `chrome-devtools` 交互标准，通过 `start`、`stop`、`status` 三个命令管理进程与浏览器。
-- **逆向工具面**：内置 90 个针对 JS 逆向深度定制的标准化工具（Covering Hook、网络、DOM、断点调试、WASM、反反调试等）。
+- **逆向工具面**：内置 105 个针对 JS 逆向深度定制的标准化工具（Covering Hook、网络、DOM、断点调试、WASM、反反调试等）。
 
 ---
 
@@ -200,8 +200,8 @@ Browser-CLI 支持通过 `JS_REVERSE_TOOL_PROFILE` 环境变量在两档工具�
 
 | Profile        | 工具数 | 适用场景                                                                                    |
 | -------------- | ------ | ------------------------------------------------------------------------------------------- |
-| `workflow`     | 54     | 浏览器自动化 + JS 逆向日常高频：页面导航、DOM 查询、输入交互、网络监听、基础 Hook、脚本抓取 |
-| `full`（默认） | 90     | 涵盖全部能力：CDP 断点单步调试、WASM 逆向分析、反反调试绕过、屏幕与视频录制等               |
+| `workflow`     | 62     | 浏览器自动化 + JS 逆向日常高频：页面导航、DOM 查询、输入交互、网络监听、基础 Hook、脚本抓取 |
+| `full`（默认） | 105    | 涵盖全部能力：CDP 断点单步调试、WASM 逆向分析、反反调试绕过、屏幕与视频录制等               |
 
 切换示例：
 
@@ -234,7 +234,7 @@ Browser-CLI/
 │   │   ├── daemonMain.ts            # Worker 启动入口与就绪握手
 │   │   ├── ToolExecutor.ts          # 单一直线工具执行引擎 (校验 → 队列 → 响应物化)
 │   │   └── ToolAdapter.ts           # defineTool 到执行引擎适配层
-│   ├── tools/                       # 90 个核心能力工具 (扁平化按领域单文件组织)
+│   ├── tools/                       # 105 个核心能力工具 (扁平化按领域单文件组织)
 │   │   ├── ToolDefinition.ts        # definePageTool / defineBrowserTool / defineStatelessTool
 │   │   ├── generated-tools-index.ts # 自动生成的全量工具注册索引
 │   │   ├── hook.ts                  # JS Hook 注入与数据管理工具

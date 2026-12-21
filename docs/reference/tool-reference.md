@@ -21,7 +21,7 @@
   - [`list_websocket_connections`](#list_websocket_connections)
   - [`mock_network`](#mock_network)
   - [`remove_network_mock`](#remove_network_mock)
-- **[Debugging](#debugging)** (23 tools)
+- **[Debugging](#debugging)** (27 tools)
   - [`debugger_disable`](#debugger_disable)
   - [`debugger_step`](#debugger_step)
   - [`debugger_wait_for_paused`](#debugger_wait_for_paused)
@@ -32,6 +32,7 @@
   - [`get_paused_info`](#get_paused_info)
   - [`list_breakpoints`](#list_breakpoints)
   - [`list_console_messages`](#list_console_messages)
+  - [`list_event_listeners`](#list_event_listeners)
   - [`list_frames`](#list_frames)
   - [`pause`](#pause)
   - [`record_start`](#record_start)
@@ -44,22 +45,31 @@
   - [`select_frame`](#select_frame)
   - [`set_breakpoint`](#set_breakpoint)
   - [`set_logpoints`](#set_logpoints)
+  - [`start_coverage`](#start_coverage)
+  - [`stop_coverage`](#stop_coverage)
+  - [`take_coverage`](#take_coverage)
   - [`take_screenshot`](#take_screenshot)
-- **[JS Reverse Engineering](#js-reverse-engineering)** (27 tools)
+- **[JS Reverse Engineering](#js-reverse-engineering)** (37 tools)
+  - [`analyze_bundle`](#analyze_bundle)
   - [`anti_anti_debug`](#anti_anti_debug)
   - [`break_on_xhr`](#break_on_xhr)
   - [`bypass_debugger`](#bypass_debugger)
   - [`collect_code`](#collect_code)
   - [`collect_wasm`](#collect_wasm)
   - [`collection_diff`](#collection_diff)
+  - [`compare_captures`](#compare_captures)
+  - [`compare_static_and_observed_endpoints`](#compare_static_and_observed_endpoints)
   - [`create_hook`](#create_hook)
   - [`dump_target_scripts`](#dump_target_scripts)
+  - [`export_scripts`](#export_scripts)
   - [`get_hook_data`](#get_hook_data)
   - [`get_request_initiator`](#get_request_initiator)
   - [`get_script_source`](#get_script_source)
   - [`get_storage`](#get_storage)
   - [`inject_hook`](#inject_hook)
+  - [`inspect_network_capture`](#inspect_network_capture)
   - [`inspect_object`](#inspect_object)
+  - [`inspect_page`](#inspect_page)
   - [`list_created_hooks`](#list_created_hooks)
   - [`list_persistent_hooks`](#list_persistent_hooks)
   - [`list_scripts`](#list_scripts)
@@ -67,10 +77,14 @@
   - [`monitor_events`](#monitor_events)
   - [`remove_hook`](#remove_hook)
   - [`remove_xhr_breakpoint`](#remove_xhr_breakpoint)
+  - [`run_scenario`](#run_scenario)
   - [`search_in_sources`](#search_in_sources)
   - [`set_breakpoint_on_text`](#set_breakpoint_on_text)
   - [`stop_monitor`](#stop_monitor)
   - [`trace_function`](#trace_function)
+  - [`trace_module_imports`](#trace_module_imports)
+  - [`trace_source_location`](#trace_source_location)
+  - [`validate_scenario`](#validate_scenario)
   - [`wasm_dump`](#wasm_dump)
   - [`wasm_vmp_trace`](#wasm_vmp_trace)
 - **[Input automation](#input-automation)** (11 tools)
@@ -93,6 +107,8 @@
   - [`get_dom_structure`](#get_dom_structure)
   - [`query_dom`](#query_dom)
   - [`take_snapshot`](#take_snapshot)
+- **[Screenshot](#screenshot)** (1 tools)
+  - [`compare_screenshots`](#compare_screenshots)
 - **[Pages](#pages)** (2 tools)
   - [`check_browser_health`](#check_browser_health)
   - [`detect_captcha`](#detect_captcha)
@@ -187,13 +203,11 @@
 
 **Parameters:**
 
-- `targetPageIdx`
-- `targetPageId`
 - `pageId`
 
 ### `get_network_request` — get_network_request
 
-**Description:** 按可选的 reqid 获取网络请求；若省略则返回 DevTools Network 面板中当前选中的请求。
+**Description:** 按 reqid 获取网络请求详情（含响应体）；必须提供 reqid。
 
 **Parameters:**
 
@@ -203,6 +217,7 @@
 - `saveTo`
 - `requestFilePath`
 - `responseFilePath`
+- `includeSecrets`
 - `pageId`
 
 ### `get_websocket_message` — get_websocket_message
@@ -241,8 +256,6 @@
 - `resourceTypes`
 - `includePreservedRequests`
 - `includeExtensionRequests`
-- `targetPageIdx`
-- `targetPageId`
 - `waitForRequest`
 - `waitTimeoutMs`
 - `headerFilter`
@@ -400,6 +413,20 @@
 - `includeStackTraces`
 - `pageId`
 
+### `list_event_listeners` — list_event_listeners
+
+**Description:** 列出指定元素上注册的 DOM 事件监听器（CDP DOMDebugger.getEventListeners），支持 uid 或 selector（CSS / role= / text= / xpath= / >> nth=N）。
+
+**Parameters:**
+
+- `uid`
+- `selector`
+- `depth`
+- `types`
+- `maxListeners`
+- `detail`
+- `pageId`
+
 ### `list_frames` — 列出 Frame
 
 **Description:** 以树形结构列出当前页面中的所有 Frame（含 iframe），显示索引、名称与 URL。使用 select_frame 可将执行上下文切换到指定 Frame。
@@ -510,6 +537,40 @@
 - `logpoints`
 - `pageId`
 
+### `start_coverage` — start_coverage
+
+**Description:** 启动当前页面的精确 V8 覆盖率采集（CDP Profiler.startPreciseCoverage），可跨多次 take_coverage 累计。
+
+**Parameters:**
+
+- `callCount`
+- `detailed`
+- `pageId`
+
+### `stop_coverage` — stop_coverage
+
+**Description:** 抓取最后一次 V8 覆盖率并停止采集（Profiler.stopPreciseCoverage + disable），清理当前页面的覆盖率状态。
+
+**Parameters:**
+
+- `onlyUncovered`
+- `urlFilter`
+- `maxScripts`
+- `detail`
+- `pageId`
+
+### `take_coverage` — take_coverage
+
+**Description:** 抓取当前累计的 V8 精确覆盖率（不停止采集）：返回每个脚本的函数/区间覆盖统计，full 模式附带函数级区间明细。
+
+**Parameters:**
+
+- `onlyUncovered`
+- `urlFilter`
+- `maxScripts`
+- `detail`
+- `pageId`
+
 ### `take_screenshot` — 截图
 
 **Description:** 对页面或指定元素（uid / selector）进行截图，支持全页与导出文件。
@@ -526,6 +587,20 @@
 - `pageId`
 
 ## JS Reverse Engineering
+
+### `analyze_bundle` — analyze_bundle
+
+**Description:** 对本地或 collect_code 快照中的脚本执行零依赖词法扫描：提取 ES import/re-export 边、sourceMappingURL、路由/端点候选与常见库指纹（不做 AST 求值，标注提取置信度）。
+
+**Parameters:**
+
+- `paths`
+- `fromCollected`
+- `detail`
+- `maxEndpoints`
+- `maxFiles`
+- `maxFileBytes`
+- `maxTotalBytes`
 
 ### `anti_anti_debug` — Anti Anti-Debug
 
@@ -598,6 +673,35 @@
 - `current`
 - `includeUnchanged`
 
+### `compare_captures` — compare_captures
+
+**Description:** 对比两份采集结果（inspect_page 快照、run_scenario 结果、或网络 api-surface），输出确定性投影的 added/removed/changed；默认忽略时间戳/耗时/请求 id 等 volatile 字段。
+
+**Parameters:**
+
+- `before`
+- `after`
+- `ignoreKeys`
+- `ignorePaths`
+- `maxEntries`
+- `detail`
+
+### `compare_static_and_observed_endpoints` — compare_static_and_observed_endpoints
+
+**Description:** 将静态 JS 中抽取的端点候选与 HAR/.saz 抓包派生的 API surface 对拍：输出 matched、staticOnly、observedOnly。
+
+**Parameters:**
+
+- `file`
+- `format`
+- `staticEndpoints`
+- `paths`
+- `fromCollected`
+- `maxFiles`
+- `maxFileBytes`
+- `maxTotalBytes`
+- `detail`
+
 ### `create_hook` — create_hook
 
 **Description:** 推荐：为 function/fetch/xhr/websocket/property/event/timer/localstorage/cookie/eval/object-method/custom 创建 hook 脚本。Hook 运行时不会暂停页面执行，相比断点是更优的监控与拦截手段。默认仅生成并返回 hookId 与 script 供 inject_hook 使用；设置 inject=true 时可一步注入当前 BrowserPage（可搭配 persistent=true 注册为 PersistentHook）。
@@ -623,6 +727,20 @@
 **Parameters:**
 
 - `targetId`
+
+### `export_scripts` — export_scripts
+
+**Description:** 导出本地或 collect_code 快照中的脚本到目录，并写入含 SHA-256/字节数的 manifest（默认 artifacts/outputs 下新目录）。
+
+**Parameters:**
+
+- `paths`
+- `fromCollected`
+- `outputDir`
+- `detail`
+- `maxFiles`
+- `maxFileBytes`
+- `maxTotalBytes`
 
 ### `get_hook_data` — Get Hook Data
 
@@ -682,6 +800,22 @@
 - `world`
 - `pageId`
 
+### `inspect_network_capture` — inspect_network_capture
+
+**Description:** 离线检查保存的网络抓包（HAR 1.2 或 Fiddler .saz）：summary 摘要、api-surface 分组，或指定 record 的明细。不发起任何网络请求。
+
+**Parameters:**
+
+- `file`
+- `format`
+- `view`
+- `record`
+- `offset`
+- `limit`
+- `includeQueryParameterNames`
+- `includeBodies`
+- `detail`
+
 ### `inspect_object` — 检查对象
 
 **Description:** 深度检查一个 JavaScript 对象，展示其属性、原型链与方法，便于理解对象结构。
@@ -692,6 +826,26 @@
 - `depth`
 - `showMethods`
 - `showPrototype`
+- `pageId`
+
+### `inspect_page` — inspect_page
+
+**Description:** 页面观察快照：一次性采集 DOM/可访问性树、脚本元数据（可选源码）、资源、console、网络元数据、WebSocket 帧大小、storage key 名+脱敏指纹（可选值）与 worker，并标注 completeness（complete/truncated/partial）。
+
+**Parameters:**
+
+- `detail`
+- `durationMs`
+- `sections`
+- `includeScriptSources`
+- `includeStorageValues`
+- `maxConsole`
+- `maxNetwork`
+- `maxWebSockets`
+- `maxWebSocketFrames`
+- `maxScripts`
+- `maxResources`
+- `maxStorageEntries`
 - `pageId`
 
 ### `list_created_hooks` — List Created Hooks
@@ -738,7 +892,7 @@
 
 ### `remove_hook` — remove_hook
 
-**Description:** 按 ID 移除 hook：从进程内 HookManager 与 PageHookStore 删除，并在浏览器侧还原已包裹的 PageHook 原函数引用、清理 __hookStore 数据。
+**Description:** 按 ID 移除 hook：从进程内 HookManager 与 PageHookStore 删除，并在浏览器侧还原已包裹的 PageHook 原函数引用、清理 \_\_hookStore 数据。
 
 **Parameters:**
 
@@ -753,6 +907,17 @@
 **Parameters:**
 
 - `url`
+- `pageId`
+
+### `run_scenario` — run_scenario
+
+**Description:** 在已连接的当前页面执行声明式场景脚本：导航、点击、填写、按键、等待、页面内 fetch 请求与值保存，可选采集网络/console 证据。
+
+**Parameters:**
+
+- `scenario`
+- `detail`
+- `stepTimeoutMs`
 - `pageId`
 
 ### `search_in_sources` — 在源码中搜索
@@ -808,6 +973,40 @@
 - `logStack`
 - `hookId`
 - `pageId`
+
+### `trace_module_imports` — trace_module_imports
+
+**Description:** 追踪单脚本的 ES import / re-export 关系：解析本地相对导入并校验存在性，可用 export_scripts 的 manifest 校验 SHA-256 并保留浏览器 URL 身份。
+
+**Parameters:**
+
+- `file`
+- `manifestPath`
+- `url`
+- `depth`
+- `detail`
+
+### `trace_source_location` — trace_source_location
+
+**Description:** 用显式本地 .map 文件把脚本位置映射回原始源码位置（校验 SHA-256/字节身份，内联 sourcesContent，不联网抓取）。
+
+**Parameters:**
+
+- `file`
+- `sourceMap`
+- `line`
+- `column`
+- `manifestPath`
+- `url`
+- `detail`
+
+### `validate_scenario` — validate_scenario
+
+**Description:** 校验声明式场景脚本（内联 JSON 或文件路径），返回规范化结果、警告与问题清单。
+
+**Parameters:**
+
+- `scenario`
 
 ### `wasm_dump` — wasm_dump
 
@@ -1032,6 +1231,21 @@
 - `interestingOnly`
 - `filePath`
 - `pageId`
+
+## Screenshot
+
+### `compare_screenshots` — compare_screenshots
+
+**Description:** 对比两张本地 PNG 截图的像素差异：输出 changedBounds、差异像素数/比例与可选区域 diff。仅支持 8-bit RGB/RGBA 非隔行 PNG，解码前做内存预算准入。
+
+**Parameters:**
+
+- `before`
+- `after`
+- `channelThreshold`
+- `regions`
+- `maxMemoryBytes`
+- `detail`
 
 ## Pages
 

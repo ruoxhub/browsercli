@@ -23,10 +23,7 @@ import {
   startFixtureServer,
   type FixtureServerHandle,
 } from '../helpers/fixtureServer.js';
-import {
-  connectIpc,
-  type IpcEventMessage,
-} from '../helpers/ipcClient.js';
+import {connectIpc, type IpcEventMessage} from '../helpers/ipcClient.js';
 
 interface ToolStructured {
   structuredContent?: Record<string, unknown>;
@@ -34,7 +31,10 @@ interface ToolStructured {
 
 function getStructured(res: {json: unknown}): Record<string, unknown> {
   const body = res.json as ToolStructured;
-  assert.ok(body.structuredContent, 'Expected structuredContent in JSON output');
+  assert.ok(
+    body.structuredContent,
+    'Expected structuredContent in JSON output',
+  );
   return body.structuredContent;
 }
 
@@ -87,7 +87,10 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         'Expected worker.status snapshot after subscribe',
       );
 
-      await runCliJson(['navigate_page', `${server.baseUrl}/debug-target`], envCtx);
+      await runCliJson(
+        ['navigate_page', `${server.baseUrl}/debug-target`],
+        envCtx,
+      );
       await runCliJson(['clear_network_requests'], envCtx);
 
       await runCliJson(
@@ -219,7 +222,9 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         ['get_request_initiator', String(reqId)],
         envCtx,
       );
-      assert.ok(JSON.stringify(getStructured(initRes)).includes('triggerSignedFetch'));
+      assert.ok(
+        JSON.stringify(getStructured(initRes)).includes('triggerSignedFetch'),
+      );
 
       const replayRes = await runCliJson(
         [
@@ -246,7 +251,10 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         envCtx,
       );
       const mocked = await runCliJson(
-        ['evaluate_script', '() => fetch("/api/sign?payload=m").then(r => r.json())'],
+        [
+          'evaluate_script',
+          '() => fetch("/api/sign?payload=m").then(r => r.json())',
+        ],
         envCtx,
       );
       assert.deepEqual(getEvalValue(mocked), {pairwiseMock: true});
@@ -270,8 +278,8 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         envCtx,
       );
       assert.ok(
-        ((getStructured(wsAnalysis).data as {totalFrames?: number}).totalFrames ??
-          0) >= 2,
+        ((getStructured(wsAnalysis).data as {totalFrames?: number})
+          .totalFrames ?? 0) >= 2,
       );
       const wsMsgs = await runCliJson(
         ['get_websocket_messages', String(wsid), '--show_content', 'true'],
@@ -330,14 +338,18 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         envCtx,
       );
       assert.ok(
-        ((getStructured(diffRes).data as {addedCount?: number}).addedCount ?? 0) >=
-          1,
+        ((getStructured(diffRes).data as {addedCount?: number}).addedCount ??
+          0) >= 1,
       );
 
       const targetsRes = await runCliJson(['list_targets'], envCtx);
       const pageTarget = (
         getStructured(targetsRes).data as {
-          targets: Array<{targetId: string; type: string; canDumpScripts: boolean}>;
+          targets: Array<{
+            targetId: string;
+            type: string;
+            canDumpScripts: boolean;
+          }>;
         }
       ).targets.find(t => t.type === 'page' && t.canDumpScripts);
       assert.ok(pageTarget);
@@ -347,8 +359,8 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         envCtx,
       );
       assert.ok(
-        ((getStructured(dumpRes).data as {scripts?: unknown[]}).scripts?.length ??
-          0) >= 1,
+        ((getStructured(dumpRes).data as {scripts?: unknown[]}).scripts
+          ?.length ?? 0) >= 1,
       );
 
       const searchRes = await runCliJson(
@@ -377,8 +389,8 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         envCtx,
       );
       assert.ok(
-        ((getStructured(srcSlice).data as {sourceLength?: number}).sourceLength ??
-          0) > 0,
+        ((getStructured(srcSlice).data as {sourceLength?: number})
+          .sourceLength ?? 0) > 0,
       );
 
       const bpRes = await runCliJson(
@@ -395,7 +407,10 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         ],
         envCtx,
       );
-      await runCliJson(['debugger_wait_for_paused', '--timeout', '10000'], envCtx);
+      await runCliJson(
+        ['debugger_wait_for_paused', '--timeout', '10000'],
+        envCtx,
+      );
 
       const pausedInfo = await runCliJson(
         ['get_paused_info', '--scopeFrames', 'all'],
@@ -410,7 +425,9 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         ['evaluate_on_callframe', 'input + ":" + salt'],
         envCtx,
       );
-      assert.ok(JSON.stringify(getStructured(callframeEval)).includes('pw_dbg:s2'));
+      assert.ok(
+        JSON.stringify(getStructured(callframeEval)).includes('pw_dbg:s2'),
+      );
 
       await runCliJson(['resume'], envCtx);
       await runCliJson(['remove_breakpoint', bpId], envCtx);
@@ -550,18 +567,16 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
       await runCliJson(['click', '#btn-confirm'], envCtx);
       await runCliJson(['handle_dialog', '--action', 'dismiss'], envCtx);
       const confirmVal = await runCliJson(
-        ['evaluate_script', '() => document.getElementById("dialog-out").textContent'],
+        [
+          'evaluate_script',
+          '() => document.getElementById("dialog-out").textContent',
+        ],
         envCtx,
       );
       assert.equal(getEvalValue(confirmVal), 'confirm:false');
 
       const inlinePrompt = await runCliJson(
-        [
-          'evaluate_script',
-          "() => prompt('pw-q')",
-          '--dialogAction',
-          'pw-ans',
-        ],
+        ['evaluate_script', "() => prompt('pw-q')", '--dialogAction', 'pw-ans'],
         envCtx,
       );
       assert.equal(getEvalValue(inlinePrompt), 'pw-ans');
@@ -608,7 +623,10 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         ['navigate_page', `${server.baseUrl}/debug-target`],
         envCtx,
       );
-      const storageRes = await runCliJson(['get_storage', '--type', 'all'], envCtx);
+      const storageRes = await runCliJson(
+        ['get_storage', '--type', 'all'],
+        envCtx,
+      );
       const storageStr = JSON.stringify(getStructured(storageRes));
       assert.ok(storageStr.includes('e2e_ls_key'));
       assert.ok(storageStr.includes('e2e_ss_key'));
@@ -666,8 +684,14 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
 
     await runCliJson(['fill', '#name-input', 'PairwiseRec'], envCtx);
     await runCliJson(['click', '#spawn-delayed'], envCtx);
-    await runCliJson(['wait_for_element', '#delayed-el', '--timeout', '5000'], envCtx);
-    await runCliJson(['wait_for', 'Appeared Text', '--timeout', '5000'], envCtx);
+    await runCliJson(
+      ['wait_for_element', '#delayed-el', '--timeout', '5000'],
+      envCtx,
+    );
+    await runCliJson(
+      ['wait_for', 'Appeared Text', '--timeout', '5000'],
+      envCtx,
+    );
     await runCliJson(['scroll_by', 'down', '--pixels', '500'], envCtx);
     await runCliJson(['detect_captcha', '--action', 'detect'], envCtx);
     const health = await runCliJson(['check_browser_health'], envCtx);
@@ -794,7 +818,9 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
     );
 
     assert.equal(
-      getEvalValue(await runCliJson(['evaluate_script', '--file', jsPath], envCtx)),
+      getEvalValue(
+        await runCliJson(['evaluate_script', '--file', jsPath], envCtx),
+      ),
       'w7-js',
     );
     assert.equal(
@@ -806,7 +832,11 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
     assert.equal(
       getEvalValue(
         await runCliJson(
-          ['evaluate_script', '--data', JSON.stringify({function: '() => 6 * 7'})],
+          [
+            'evaluate_script',
+            '--data',
+            JSON.stringify({function: '() => 6 * 7'}),
+          ],
           envCtx,
         ),
       ),
@@ -849,7 +879,7 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         'utf-8',
       ),
     ) as {count: number; tools: Array<{domain: string}>};
-    assert.equal(manifest.count, 90);
+    assert.equal(manifest.count, 105);
     assert.equal(new Set(manifest.tools.map(t => t.domain)).size, 21);
 
     const mcpMod = (await import(
@@ -862,6 +892,8 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
     )) as {
       PerformanceTraceFormatter: new () => {formatTraceSummary: () => string};
     };
-    assert.ok(new mcpMod.PerformanceTraceFormatter().formatTraceSummary().length > 0);
+    assert.ok(
+      new mcpMod.PerformanceTraceFormatter().formatTraceSummary().length > 0,
+    );
   });
 });

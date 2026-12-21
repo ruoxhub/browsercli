@@ -46,7 +46,19 @@ const BROWSER_SCOPED_TOOLS = new Set([
   'trigger_extension_action',
 ]);
 
-const STATELESS_TOOLS = new Set(['diagnose_environment', 'collection_diff']);
+const STATELESS_TOOLS = new Set([
+  'diagnose_environment',
+  'collection_diff',
+  'validate_scenario',
+  'export_scripts',
+  'analyze_bundle',
+  'trace_module_imports',
+  'trace_source_location',
+  'compare_screenshots',
+  'inspect_network_capture',
+  'compare_static_and_observed_endpoints',
+  'compare_captures',
+]);
 
 function createFakePage(initialUrl: string) {
   let currentUrl = initialUrl;
@@ -82,7 +94,7 @@ function createFakePage(initialUrl: string) {
 }
 
 describe('pageId multi-tab routing across browsercli tools', () => {
-  it('assigns explicit scope to all 90 tools and exposes optional pageId on every page-scoped tool', async () => {
+  it('assigns explicit scope to all 105 tools and exposes optional pageId on every page-scoped tool', async () => {
     await ensureToolsMeta();
     const manifest = loadStaticToolsManifest();
     assert.ok(manifest, 'tools-manifest.json must exist');
@@ -147,9 +159,9 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       }
     }
 
-    assert.equal(pageScopedCount, 74);
+    assert.equal(pageScopedCount, 80);
     assert.equal(browserScopedCount, 14);
-    assert.equal(statelessCount, 2);
+    assert.equal(statelessCount, 11);
   });
 
   it('routes navigate_page, resize_page, list_frames, and select_frame via pageId without switching selectedPage', async () => {

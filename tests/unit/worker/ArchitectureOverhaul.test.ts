@@ -225,11 +225,11 @@ describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {
     assert.equal(bringToFrontCalls, 0);
   });
 
-  it('exposes 90 tools in STATIC_TOOL_HANDLERS and build-time tools-manifest.json', () => {
-    assert.equal(Object.keys(STATIC_TOOL_HANDLERS).length, 90);
+  it('exposes 105 tools in STATIC_TOOL_HANDLERS and build-time tools-manifest.json', () => {
+    assert.equal(Object.keys(STATIC_TOOL_HANDLERS).length, 105);
     const manifest = loadStaticToolsManifest();
     assert.ok(manifest, 'build/src/tools/tools-manifest.json must exist');
-    assert.equal(manifest.count, 90);
-    assert.equal(manifest.tools.length, 90);
+    assert.equal(manifest.count, 105);
+    assert.equal(manifest.tools.length, 105);
   });
 });
