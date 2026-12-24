@@ -159,4 +159,79 @@ describe('WaitForHelper action-window observation', () => {
     assert.deepEqual(result.dialogOpened, {type: 'alert', message: 'hi'});
     assert.equal(result.observation?.requests.length, 1);
   });
+
+  it('does not read the loaderId when trackDocumentNavigation is off', async () => {
+    let frameTreeCalls = 0;
+    const page = {
+      url: () => 'https://example.test/',
+      on: () => undefined,
+      off: () => undefined,
+      context: () => ({
+        newCDPSession: async () => ({
+          on: () => undefined,
+          off: () => undefined,
+          send: async (method: string) => {
+            if (method === 'Page.getFrameTree') frameTreeCalls += 1;
+            return undefined;
+          },
+          detach: async () => undefined,
+        }),
+      }),
+    };
+    const helper = new WaitForHelper(page as never, 1, 1);
+    const result = await helper.waitForEventsAfterAction(
+      async () => undefined,
+      {
+        timeout: 2000,
+        waitForStableDom: false,
+      },
+    );
+    assert.equal(frameTreeCalls, 0);
+    assert.equal(result.documentNavigated, undefined);
+  });
+
+  it('reports documentNavigated only when the main frame loaderId changed', async () => {
+    const emitter = new EventEmitter();
+    let loaderId = 'loader-1';
+    const page = {
+      url: () => 'https://example.test/',
+      on: (event: string, listener: (...args: unknown[]) => void) =>
+        emitter.on(event, listener),
+      off: (event: string, listener: (...args: unknown[]) => void) =>
+        emitter.off(event, listener),
+      context: () => ({
+        newCDPSession: async () => ({
+          on: () => undefined,
+          off: () => undefined,
+          send: async (method: string) =>
+            method === 'Page.getFrameTree'
+              ? {frameTree: {frame: {id: 'main', loaderId}}}
+              : undefined,
+          detach: async () => undefined,
+        }),
+      }),
+    };
+
+    // 同文档导航（pushState / hash）：URL 变了但 loaderId 不变
+    const sameDoc = new WaitForHelper(page as never, 1, 1);
+    const sameDocResult = await sameDoc.waitForEventsAfterAction(
+      async () => {
+        emitter.emit('framenavigated', {});
+      },
+      {timeout: 2000, waitForStableDom: false, trackDocumentNavigation: true},
+    );
+    assert.equal(sameDocResult.documentNavigated, undefined);
+
+    // 文档替换：loaderId 变化
+    const replaced = new WaitForHelper(page as never, 1, 1);
+    const replacedResult = await replaced.waitForEventsAfterAction(
+      async () => {
+        loaderId = 'loader-2';
+        emitter.emit('framenavigated', {});
+      },
+      {timeout: 2000, waitForStableDom: false, trackDocumentNavigation: true},
+    );
+    assert.equal(replacedResult.documentNavigated, true);
+    assert.equal(replacedResult.navigatedToUrl, 'https://example.test/');
+  });
 });

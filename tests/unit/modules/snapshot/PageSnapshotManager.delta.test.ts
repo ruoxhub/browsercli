@@ -211,4 +211,39 @@ describe('PageSnapshotManager revisions and delta', () => {
     assert.equal(first.revision, 1);
     assert.equal(first.delta, undefined);
   });
+
+  it('does not advance revision state without recording a VOM revision', async () => {
+    const manager = new PageSnapshotManager();
+    const page = {
+      evaluate: async () => ({
+        viewport: {width: 800, height: 600},
+        nodes: [
+          {
+            id: 1,
+            parentId: null,
+            tag: 'button',
+            role: 'button',
+            name: 'Save',
+            selector: '#save',
+            paintOrder: 1,
+            position: 'static',
+            pointerEvents: 'auto',
+            clickable: true,
+            referenceable: true,
+            rect: {x: 0, y: 0, w: 100, h: 40},
+          },
+        ],
+      }),
+    };
+
+    const vom = await manager.capture(page as never, {mode: 'vom'});
+    assert.equal(vom.revision, 1);
+
+    // VOM 快照也记录 revision：AX 快照紧随其后得到 revision 2，
+    // 且相对 VOM 的基线退回 full（VOM 不参与 delta）
+    const ax = await manager.capture(page as never, {delta: true});
+    assert.equal(ax.revision, 2);
+    assert.equal(ax.delta?.status, 'full');
+    assert.equal(ax.delta?.reason, 'no_baseline');
+  });
 });

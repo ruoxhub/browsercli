@@ -374,8 +374,11 @@ export interface Response {
   setListExtensions?(): void;
   includeSnapshot?(params?: SnapshotParams): void;
   attachWaitForResult?(result: WaitForEventsResult): void;
-  /** 读取已附加的等待结果（回读判定需要 navigatedToUrl）。 */
-  getWaitForResult?(): WaitForEventsResult | undefined;
+  /**
+   * 动作窗口内是否发生了主 frame 文档替换（回读判定用）。
+   * 同文档导航（hash / pushState）返回 false，不使回读失效。
+   */
+  wasDocumentNavigated?(): boolean;
   /** 动作后观测（`--observe`）：materialize 阶段组装 observation 负载。 */
   attachObservation?(options?: ObservationAttachOptions): void;
   /** 回读 warning（fill/fill_form/select）：不改 success，仅随响应汇报。 */

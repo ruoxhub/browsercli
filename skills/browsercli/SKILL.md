@@ -119,9 +119,19 @@ browsercli take_snapshot --mode vom                       # 视口遮挡剪枝�
 browsercli take_snapshot --verbose --filePath artifacts/snap.txt
 browsercli take_snapshot --delta                           # 相对上一 revision 的增量：+ 新增 / - 删除 / ~ 属性变化
 browsercli take_snapshot --delta --since 3                 # 指定基线 revision（每页仅保留最近 3 个）
-# 名称为空 / role+name 重复的可交互控件会带 hint 消歧：uid=1_9 button hint="icon:icon-trash; id:del-1; in:订单 #123"
+# 名称为空 / role+name 重复的可交互控件会带 hint 消歧：uid=1_9 button hint="icon:icon-trash; name:del-btn; in:订单 #123"
 # 线索优先级：自身 testid/name/id → 后代 svg use 引用 / icon 类名 / 图片文件名 → 最近具名 row/listitem/article 祖先（in:）
 # 页面无可疑控件时不读 DOMSnapshot（零额外开销）；structuredContent.hints 同时给出 uid → hint
+#
+# uid 生命周期（同一页面内）：
+# - 同一个 DOM 节点跨快照保持同一个 uid（N_M 中的 N 是首次看到它的 revision）
+# - 主 frame 导航 / 文档替换会作废旧 uid：再用旧 uid 报「已因导航失效」（UID_STALE, reason=navigation）
+#   同文档导航（hash / pushState）不作废，旧 uid 仍可用
+# - 绑定的节点被框架替换后按记录的 role+name 重新匹配：1 个候选 → 继续用；0 个 → UID_STALE（reason=detached）；
+#   >1 个 → UID_AMBIGUOUS，错误上下文带 candidatesCount，需要重新 take_snapshot
+# - VOM 模式的 uid 同样绑定真实节点、跨快照稳定（VOM 不支持 --delta）
+# - 同进程 iframe 内的元素也能拿到稳定 uid 并参与 delta；跨域 OOPIF 只输出占位节点
+#   `iframe (oopif, not expanded) url=...`（不展开，需要另行处理）
 browsercli query_dom "role=button[name=\"提交\"]" --all --limit 20
 browsercli get_dom_structure --maxDepth 4
 browsercli find_clickable_elements --filterText 登录
@@ -140,8 +150,9 @@ browsercli hover 1_4
 browsercli fill 1_5 "user@example.com"                    # 输入框/下拉框；复选框传 "true"/"false"
 browsercli fill_form '[{"uid":"1_5","value":"alice"},{"uid":"1_6","value":"secret"}]'
 # fill / fill_form / select 动作后会回读实际值，不一致时返回 warnings（不改 success）：
-#   {code, uid, expected, actual}，code ∈ value_truncated（被 maxlength 截断）/ value_rewritten（mask 或页面 JS 改写）
-#   / element_detached（元素已脱离）/ navigated（动作窗口内发生导航）；password 等敏感字段只给长度
+#   {code, uid, target, expected, actual}，uid 为 null 表示用 selector 定位；
+#   code ∈ value_truncated（被 maxlength 截断）/ value_rewritten（mask 或页面 JS 改写）
+#   / element_detached（元素已脱离）/ navigated（动作窗口内文档被替换，同文档导航不算）；password 等敏感字段只给长度
 # contenteditable 按文本内容回读；click 不做回读
 browsercli press_key Enter
 browsercli press_key "Control+A" --includeSnapshot

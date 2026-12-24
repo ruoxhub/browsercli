@@ -42,6 +42,27 @@ describe('browsercli skill contract', () => {
     }
   });
 
+  it('documents the uid lifecycle, read-back warning shape and observe fields', async () => {
+    const skillContent = await readFile(skillPath, 'utf8');
+
+    // spec #29 用户故事 37：uid 生命周期
+    assert.match(skillContent, /uid 生命周期/);
+    assert.match(skillContent, /同一个 DOM 节点跨快照保持同一个 uid/);
+    assert.match(skillContent, /因导航失效/);
+    assert.match(skillContent, /UID_AMBIGUOUS/);
+    assert.match(skillContent, /candidatesCount/);
+    assert.match(skillContent, /VOM 模式的 uid/);
+    assert.match(skillContent, /同进程 iframe/);
+    assert.match(skillContent, /oopif, not expanded/);
+
+    // 回读 warning 形状与 --observe 字段
+    assert.match(skillContent, /\{code, uid, target, expected, actual\}/);
+    assert.match(
+      skillContent,
+      /observation = \{waitedMs, settled, requests\[\], pending\[\], failed\[\], pageErrors\[\], snapshot\(delta\)\}/,
+    );
+  });
+
   it('indexes all registered tools in SKILL.md', async () => {
     const skillContent = await readFile(skillPath, 'utf8');
 

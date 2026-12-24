@@ -45,6 +45,7 @@ import {
   buildObservation,
   type ObservationPayload,
 } from '../modules/observation/actionObservation.js';
+import type {TextSnapshotResult} from '../modules/snapshot/PageSnapshotManager.js';
 import type {ReadbackWarning} from '../modules/snapshot/readback.js';
 import type {ConsoleMessage, Page} from '../third_party/index.js';
 import type {
@@ -210,6 +211,12 @@ export class ToolResponseAccumulator implements Response {
     return this.readbackWarnings;
   }
 
+  /** 动作窗口内是否发生了主 frame 文档替换（回读判定用）。 */
+  wasDocumentNavigated(): boolean {
+    return this.waitForResult?.documentNavigated === true;
+  }
+
+  /** 已附加的等待结果（测试与诊断用；不属于 Response 公共契约）。 */
   getWaitForResult(): WaitForEventsResult | undefined {
     return this.waitForResult;
   }
@@ -299,10 +306,15 @@ export class ToolResponseAccumulator implements Response {
       base.consoleErrors = [...this.capturedConsoleErrors];
     }
 
+    // `includeSnapshot` 与 `--observe` 同时开启时只拍一次快照（共享同一个 revision），
+    // 否则会连拍两次、烧掉两个 revision（每个页面只保留 3 个）。
+    const sharedSnapshot = await this.captureSharedSnapshot(bp);
+
     if (this.observationOptions) {
       base.observation = await this.materializeObservation(
         this.observationOptions,
         bp,
+        sharedSnapshot,
       );
     }
 
@@ -311,20 +323,13 @@ export class ToolResponseAccumulator implements Response {
     }
 
     if (this.snapshotParams && bp) {
-      const snapshot = await bp.captureSnapshot({
-        mode: this.snapshotParams.mode ?? 'ax',
-        verbose: this.snapshotParams.verbose ?? false,
-      });
-      if (this.snapshotParams.filePath) {
-        const resolved = validateOutputPath(this.snapshotParams.filePath);
-        await mkdir(path.dirname(resolved), {recursive: true});
-        await writeFile(resolved, snapshot.formattedText, 'utf-8');
-        const formatted = formatSnapshotSavedFile(snapshot, resolved);
-        base.snapshot = formatted.payload;
-      } else {
-        const formatted = formatSnapshotInline(snapshot);
-        base.snapshot = formatted.payload;
-      }
+      const snapshot =
+        sharedSnapshot ??
+        (await bp.captureSnapshot({
+          mode: this.snapshotParams.mode ?? 'ax',
+          verbose: this.snapshotParams.verbose ?? false,
+        }));
+      base.snapshot = await this.materializeSnapshotPayload(snapshot);
     }
 
     if (this.includePages) {
@@ -346,12 +351,52 @@ export class ToolResponseAccumulator implements Response {
   }
 
   /**
+   * `--observe` 与 `includeSnapshot` 同时请求时共用的那一次快照捕获。
+   *
+   * 仅在两者都需要、且是 AX 模式（VOM 不支持 delta）时返回共享结果；
+   * 捕获失败时返回 undefined，两个分支各自降级。
+   */
+  private async captureSharedSnapshot(
+    bp: BrowserPage | undefined,
+  ): Promise<TextSnapshotResult | undefined> {
+    if (!bp) return undefined;
+    if (!this.observationOptions || this.observationOptions.skipSnapshot) {
+      return undefined;
+    }
+    if (!this.snapshotParams) return undefined;
+    if ((this.snapshotParams.mode ?? 'ax') !== 'ax') return undefined;
+    try {
+      return await bp.captureSnapshot({
+        mode: 'ax',
+        verbose: this.snapshotParams.verbose ?? false,
+        delta: true,
+      });
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 将快照落盘或内联物化为 structuredContent.snapshot。 */
+  private async materializeSnapshotPayload(
+    snapshot: TextSnapshotResult,
+  ): Promise<unknown> {
+    if (this.snapshotParams?.filePath) {
+      const resolved = validateOutputPath(this.snapshotParams.filePath);
+      await mkdir(path.dirname(resolved), {recursive: true});
+      await writeFile(resolved, snapshot.formattedText, 'utf-8');
+      return formatSnapshotSavedFile(snapshot, resolved).payload;
+    }
+    return formatSnapshotInline(snapshot).payload;
+  }
+
+  /**
    * 物化 observation：动作窗口的请求/页面错误汇总 + 相对最新 revision 的快照 delta。
    * 没有基线 revision 时 delta 为 `status=full, reason=no_baseline`；弹窗打开时跳过快照。
    */
   private async materializeObservation(
     options: ObservationAttachOptions,
     bp: BrowserPage | undefined,
+    sharedSnapshot?: TextSnapshotResult,
   ): Promise<ObservationPayload> {
     const fromWait = this.waitForResult?.observation;
     const observation = buildObservation({
@@ -362,15 +407,18 @@ export class ToolResponseAccumulator implements Response {
       failed: fromWait?.failed ?? [],
       pageErrors: fromWait?.pageErrors ?? this.waitForResult?.pageErrors ?? [],
     });
-    if (!options.skipSnapshot && bp) {
+    if (options.skipSnapshot || !bp) return observation;
+    let snapshot = sharedSnapshot;
+    if (!snapshot) {
       try {
-        const snapshot = await bp.captureSnapshot({delta: true});
-        if (snapshot.delta) {
-          observation.snapshot = formatSnapshotDelta(snapshot.delta).payload;
-        }
+        snapshot = await bp.captureSnapshot({delta: true});
       } catch {
         // 快照不可用（页面已关闭等）时仍汇报请求
+        return observation;
       }
+    }
+    if (snapshot.delta) {
+      observation.snapshot = formatSnapshotDelta(snapshot.delta).payload;
     }
     return observation;
   }

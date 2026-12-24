@@ -16,34 +16,10 @@ import {
 export type DialogAction = 'accept' | 'dismiss' | string;
 
 export interface WaitForEventsResult {
-  /** Action 期间触发跨文档导航后的目标 URL。 */
+  /** Action 期间触发跳文档导航后的目标 URL（含同文档导航）。 */
   navigatedToUrl?: string;
-  /** Action 期间是否自动处理了弹窗。 */
-  dialogHandled?: boolean;
-  /** Action 期间弹出且尚未处理的原生弹窗（alert/confirm/prompt/beforeunload）。 */
-  dialogOpened?: {
-    type: string;
-    message: string;
-  };
-  /** Action 期间打开的新弹窗页面数量。 */
-  openedPagesCount?: number;
-}
-
-export interface WaitForEventsOptions {
-  timeout?: number;
-  waitForStableDom?: boolean;
-  expectNavigationIn?: number;
-  handleDialog?: DialogAction | Partial<Record<string, DialogAction>>;
-  /**
-   * 动作窗口观测（spec #29 增量 4）：只记录 `observe: true` 时窗口内新发起的
-   * xhr/fetch/document 请求，动作结束后最多再等 1.5s 让这些请求结束。
-   */
-  observe?: boolean;
-}
-
-export interface WaitForEventsResult {
-  /** Action 期间触发跳文档导航后的目标 URL。 */
-  navigatedToUrl?: string;
+  /** Action 期间是否发生了主 frame 文档替换（loaderId 变化，不含 pushState/hash）。 */
+  documentNavigated?: boolean;
   /** Action 期间是否自动处理了弹窗。 */
   dialogHandled?: boolean;
   /** Action 期间弹出且尚未处理的原生弹窗（alert/confirm/prompt/beforeunload）。 */
@@ -57,6 +33,23 @@ export interface WaitForEventsResult {
   pageErrors?: string[];
   /** Action 窗口内的请求观测结果（仅 observe 时采集）。 */
   observation?: ObservationPayload;
+}
+
+export interface WaitForEventsOptions {
+  timeout?: number;
+  waitForStableDom?: boolean;
+  expectNavigationIn?: number;
+  handleDialog?: DialogAction | Partial<Record<string, DialogAction>>;
+  /**
+   * 动作窗口观测（spec #29 增量 4）：只记录 `observe: true` 时窗口内新发起的
+   * xhr/fetch/document 请求，动作结束后最多再等 1.5s 让这些请求结束。
+   */
+  observe?: boolean;
+  /**
+   * 回读判定需要区分「文档替换」与「同文档导航」：开启后动作前后各读一次主 frame
+   * loaderId（多一次 CDP 调用）。仅 fill / fill_form / select 这类会回读的动作需要。
+   */
+  trackDocumentNavigation?: boolean;
 }
 
 export const PREDEFINED_NETWORK_MULTIPLIERS: Record<string, number> = {
@@ -95,6 +88,9 @@ export class WaitForHelper {
   #dialogOpened?: {type: string; message: string};
   #initialUrl: string;
   #loadedNewDocument = false;
+  /** 动作窗口开始时主 frame 的 loaderId（用于区分文档替换与同文档导航）。 */
+  #initialLoaderId?: string;
+  #documentNavigated = false;
   #openedPagesCount = 0;
   #actionWindowProbe?: ActionWindowProbe;
   #observation?: ObservationPayload;
@@ -112,6 +108,42 @@ export class WaitForHelper {
     this.#page = page;
     this.#actionWindowProbe = actionWindowProbe;
     this.#initialUrl = typeof page.url === 'function' ? page.url() : '';
+  }
+
+  /**
+   * 记录动作窗口开始时主 frame 的 loaderId。
+   *
+   * 同文档导航（hash / pushState）也会发 `framenavigated` 且 URL 变化，但它们不替换文档，
+   * 回读仍然有效；只有 loaderId 变化才算文档替换（与 PageSnapshotManager 的判定一致）。
+   */
+  async #readMainFrameLoaderId(): Promise<string | undefined> {
+    try {
+      const cdp = await this.#ensureCdpSession();
+      if (!cdp) return undefined;
+      const result = (await cdp.send('Page.getFrameTree')) as {
+        frameTree?: {frame?: {loaderId?: string}};
+      };
+      return result?.frameTree?.frame?.loaderId;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 动作窗口内是否发生了主 frame 文档替换（回读判定用）。 */
+  async #detectDocumentNavigation(): Promise<boolean> {
+    if (this.#documentNavigated) return true;
+    if (!this.#loadedNewDocument) return false;
+    if (this.#initialLoaderId === undefined) {
+      // 无 CDP 能力时退化：framenavigated 只能当作文档替换
+      this.#documentNavigated = true;
+      return true;
+    }
+    const current = await this.#readMainFrameLoaderId();
+    if (current !== undefined && current === this.#initialLoaderId) {
+      return false;
+    }
+    this.#documentNavigated = true;
+    return true;
   }
 
   async #ensureCdpSession(): Promise<CDPSession | undefined> {
@@ -376,11 +408,22 @@ export class WaitForHelper {
         logger.debug('WaitForHelper observation mark error', error);
       }
     }
+    // 动作前记下主 frame loaderId：文档替换与否只能靠它区分（同文档导航也会发 framenavigated）。
+    // 只有需要回读判定的动作才付这次 CDP 往返。
+    const trackDocumentNavigation = options?.trackDocumentNavigation === true;
+    if (trackDocumentNavigation) {
+      this.#initialLoaderId = await this.#readMainFrameLoaderId();
+    }
     const runPromise = run();
     void runPromise.catch(() => undefined);
 
+    let documentNavigated = false;
     try {
       await Promise.race([runPromise, overallTimeout, dialogInterruptPromise]);
+      // 在 detach 会话之前判定：需要再读一次 loaderId
+      if (trackDocumentNavigation) {
+        documentNavigated = await this.#detectDocumentNavigation();
+      }
     } catch (error) {
       if (!this.#dialogDetected) {
         throw error;
@@ -422,16 +465,17 @@ export class WaitForHelper {
       }
     }
 
-    return this.#getResult();
+    return this.#getResult(documentNavigated);
   }
 
-  #getResult(): WaitForEventsResult {
+  #getResult(documentNavigated: boolean): WaitForEventsResult {
     const urlAfterAction =
       typeof this.#page.url === 'function' ? this.#page.url() : '';
     return {
       ...(urlAfterAction !== this.#initialUrl || this.#loadedNewDocument
         ? {navigatedToUrl: urlAfterAction}
         : {}),
+      ...(documentNavigated ? {documentNavigated: true} : {}),
       ...(this.#dialogHandled ? {dialogHandled: true} : {}),
       ...(this.#dialogOpened ? {dialogOpened: this.#dialogOpened} : {}),
       ...(this.#openedPagesCount > 0

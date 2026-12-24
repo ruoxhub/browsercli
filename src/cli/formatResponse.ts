@@ -12,14 +12,7 @@
  */
 
 import {OUTPUT_FORMATS, type OutputFormat} from '../config/schema.js';
-import {
-  formatObservationLines,
-  type ObservationPayload,
-} from '../modules/observation/actionObservation.js';
-import {
-  formatReadbackWarningLines,
-  type ReadbackWarning,
-} from '../modules/snapshot/readback.js';
+import {renderEnrichmentSections} from '../formatters/enrichmentFormatter.js';
 import {getToonEncode, type ToonEncode} from '../third_party/toon.js';
 
 export {OUTPUT_FORMATS, type OutputFormat};
@@ -51,8 +44,8 @@ interface ExtractedResponseSections {
   message?: string;
   snapshot?: Record<string, unknown>;
   consoleErrors: unknown[];
-  observationLines: string[];
-  warningLines: string[];
+  /** 已渲染的 `## Observation` / `## Warnings` 文本段（无内容时为空数组）。 */
+  enrichmentSections: string[];
   payload?: unknown;
 }
 
@@ -77,16 +70,7 @@ function extractResponseSections(
     : [];
 
   // --observe 的 observation 与 fill/fill_form/select 的 warnings 以简洁文本行呈现
-  const observation = isRecord(structured.observation)
-    ? (structured.observation as unknown as ObservationPayload)
-    : undefined;
-  const observationLines = observation
-    ? formatObservationLines(observation)
-    : [];
-  const warnings = Array.isArray(structured.warnings)
-    ? (structured.warnings as ReadbackWarning[])
-    : [];
-  const warningLines = formatReadbackWarningLines(warnings);
+  const enrichmentSections = renderEnrichmentSections(structured);
 
   const rawPayload =
     structured.data !== undefined
@@ -106,8 +90,7 @@ function extractResponseSections(
     message,
     snapshot,
     consoleErrors,
-    observationLines,
-    warningLines,
+    enrichmentSections,
     payload: hasPayload ? rawPayload : undefined,
   };
 }
@@ -126,26 +109,15 @@ export function formatToolResponseAsMarkdown(
     return String(result ?? '');
   }
 
-  const {
-    message,
-    snapshot,
-    consoleErrors,
-    observationLines,
-    warningLines,
-    payload,
-  } = extractResponseSections(result);
+  const {message, snapshot, consoleErrors, enrichmentSections, payload} =
+    extractResponseSections(result);
 
   const lines: string[] = [`# ${toolName}`];
   if (message) {
     lines.push('', message);
   }
 
-  if (observationLines.length > 0) {
-    lines.push('', '## Observation', '```text', ...observationLines, '```');
-  }
-  if (warningLines.length > 0) {
-    lines.push('', '## Warnings', ...warningLines.map(line => `- ${line}`));
-  }
+  lines.push(...enrichmentSections);
 
   // 页面快照大纲优先以纯代码块展示
   if (snapshot) {
@@ -201,26 +173,15 @@ export function renderStructuredAsToon(
     return String(result ?? '');
   }
 
-  const {
-    message,
-    snapshot,
-    consoleErrors,
-    observationLines,
-    warningLines,
-    payload,
-  } = extractResponseSections(result);
+  const {message, snapshot, consoleErrors, enrichmentSections, payload} =
+    extractResponseSections(result);
 
   const lines: string[] = [`# ${toolName}`];
   if (message) {
     lines.push('', message);
   }
 
-  if (observationLines.length > 0) {
-    lines.push('', '## Observation', '```text', ...observationLines, '```');
-  }
-  if (warningLines.length > 0) {
-    lines.push('', '## Warnings', ...warningLines.map(line => `- ${line}`));
-  }
+  lines.push(...enrichmentSections);
 
   if (snapshot) {
     if (typeof snapshot.filePath === 'string') {

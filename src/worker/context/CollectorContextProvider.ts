@@ -144,12 +144,15 @@ export class CollectorContextProvider {
   }
 
   /**
-   * 返回页面当前导航段内已记录的请求（含稳定 ID），供动作窗口观测增量对比。
+   * 返回页面最近几个导航段内已记录的请求（含稳定 ID），供动作窗口观测增量对比。
+   *
+   * 动作窗口内发生导航（含 SPA pushState）时，PageCollector 会把新条目放进新的桶，
+   * 导航前采集到的请求就落到旧桶里；只读当前桶会丢掉窗口前半段，因此这里展平历史。
    * 只读：不触发任何额外 CDP 调用。
    */
   getTrackedRequests(page: Page | null): TrackedRequest[] {
     if (!page) return [];
-    return this._networkCollector.getData(page, false);
+    return this._networkCollector.getData(page, true);
   }
 
   // ─── Console 数据查询 ────────────────────────────────
@@ -200,12 +203,13 @@ export class CollectorContextProvider {
   }
 
   /**
-   * 返回页面当前导航段内已记录的 console / pageerror 条目（含稳定 ID），
-   * 供动作窗口观测增量对比。只读：不触发任何额外 CDP 调用。
+   * 返回页面最近几个导航段内已记录的 console / pageerror 条目（含稳定 ID），
+   * 供动作窗口观测增量对比（展平历史桶，避免导航丢掉窗口前半段的错误）。
+   * 只读：不触发任何额外 CDP 调用。
    */
   getTrackedConsoleMessages(page: Page | null): TrackedConsoleMessage[] {
     if (!page) return [];
-    return this._consoleCollector.getData(page, false);
+    return this._consoleCollector.getData(page, true);
   }
 
   // ─── WebSocket 数据查询 ──────────────────────────────

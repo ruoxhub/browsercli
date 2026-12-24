@@ -14,6 +14,8 @@ import {
   flattenRevisionNodeSet,
   type DeltaEntry,
   type RevisionNode,
+  type SnapshotDeltaReason,
+  type SnapshotDeltaStatus,
 } from './delta.js';
 import {deriveHints, findHintCandidates} from './hints.js';
 import {
@@ -24,7 +26,7 @@ import {
   resolveFrameByCdpId,
   resolveNodeUniqueSelector,
   uidAmbiguousError,
-  uidMissingStaleError,
+  uidDetachedError,
   uidNavigationStaleError,
 } from './uidResolver.js';
 
@@ -66,12 +68,7 @@ export interface SnapshotNode extends AXNode {
   children?: SnapshotNode[];
 }
 
-export type SnapshotDeltaStatus = 'full' | 'unchanged' | 'delta';
-export type SnapshotDeltaReason =
-  | 'no_baseline'
-  | 'baseline_evicted'
-  | 'navigated'
-  | 'delta_too_large';
+export type {SnapshotDeltaReason, SnapshotDeltaStatus} from './delta.js';
 
 /** `take_snapshot --delta` 的增量结果（相对某个基线 revision）。 */
 export interface SnapshotDeltaResult {
@@ -414,6 +411,8 @@ export interface PageSnapshotState {
 export interface RevisionRecord {
   revision: number;
   generation: number;
+  /** 快照模式：AX 模式才参与 delta 比较（VOM delta 不在本 spec 范围内）。 */
+  mode: SnapshotMode;
   nodes: Map<string, RevisionNode>;
 }
 
@@ -445,15 +444,6 @@ export class PageSnapshotManager {
       this.states.set(key, state);
     }
     return state;
-  }
-
-  /**
-   * 记录一次主 frame 导航 / 文档替换：清空 uid 绑定并递增导航代次。
-   * 供 BrowserPage 在 `framenavigated`（主 frame）时调用。
-   */
-  invalidateForNavigation(page: Page): void {
-    if (!page || typeof page !== 'object') return;
-    this.resetGeneration(this.stateFor(page));
   }
 
   /**
@@ -513,11 +503,16 @@ export class PageSnapshotManager {
     state: PageSnapshotState,
     revision: number,
     root: SnapshotNode,
+    mode: SnapshotMode = 'ax',
   ): Map<string, RevisionNode> {
-    const nodes = flattenRevisionNodeSet(root);
+    const nodes =
+      mode === 'vom'
+        ? new Map<string, RevisionNode>()
+        : flattenRevisionNodeSet(root);
     state.revisions.push({
       revision,
       generation: state.navigationGeneration,
+      mode,
       nodes,
     });
     while (state.revisions.length > MAX_RETAINED_REVISIONS) {
@@ -583,6 +578,10 @@ export class PageSnapshotManager {
 
     if (baseline.generation !== state.navigationGeneration) {
       return fullWithReason('navigated');
+    }
+    if (baseline.mode !== 'ax') {
+      // VOM 快照不参与 delta：基线不是 AX 节点集合，退回 full
+      return fullWithReason('no_baseline');
     }
 
     const computed = computeDelta(baseline.nodes, currentNodes, {
@@ -921,7 +920,9 @@ export class PageSnapshotManager {
       nodeCount: idToNode.size,
     };
     if (page && typeof page === 'object') {
-      // VOM 暂不参与 revision/delta（spec #29 增量 2：仅 AX 模式支持 delta）
+      // VOM 不参与 delta（spec #29 增量 2：仅 AX 模式支持 delta），但仍记录本次 revision，
+      // 保证 revision 序号与返回的 revision 一致（不会出现“序号跳过却没记录”）。
+      this.recordRevision(state, revision, root, 'vom');
       state.snapshot = result;
     }
     return result;
@@ -1071,9 +1072,12 @@ export class PageSnapshotManager {
             candidate.frameId,
           );
           if (located) return {locator: located};
-          return {
-            locator: this.roleNameLocator(page, role, name),
-          };
+          // 隔离 world 算不出唯一选择器时退回 role+name 定位器，但同样必须先校验
+          // 它只匹配 1 个元素（spec 要求），否则不能猜测。
+          const fallback = this.roleNameLocator(page, role, name);
+          const count = await fallback.count().catch(() => 0);
+          if (count === 1) return {locator: fallback};
+          return {candidatesCount: count > 1 ? count : 0};
         }
         return {candidatesCount: candidates.length};
       });
@@ -1083,7 +1087,7 @@ export class PageSnapshotManager {
       if (candidatesCount > 1) {
         throw uidAmbiguousError(uid, candidatesCount, role, name);
       }
-      throw uidMissingStaleError(uid, role, name);
+      throw uidDetachedError(uid, role, name);
     }
 
     // 无 CDP 能力时（测试替身 / 降级）：直接用记录的 role+name 构造定位器

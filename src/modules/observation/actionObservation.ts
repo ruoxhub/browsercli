@@ -13,24 +13,10 @@
  * requests / pending / failed 汇总，与页面错误一起组成 observation 负载。
  */
 
-import type {DeltaEntry} from '../snapshot/delta.js';
-import type {SnapshotDeltaResult} from '../snapshot/PageSnapshotManager.js';
+import type {SnapshotDeltaPayload} from '../snapshot/delta.js';
 
-/**
- * observation.snapshot 的负载形态：与快照格式化器的 delta 负载同构，
- * 这里在 modules 层重复声明结构类型，避免 modules → formatters 的反向依赖。
- */
-export interface ObservationSnapshotDelta {
-  status: SnapshotDeltaResult['status'];
-  reason?: SnapshotDeltaResult['reason'];
-  baseRevision?: number;
-  added: number;
-  removed: number;
-  changed: number;
-  entries: DeltaEntry[];
-  /** 简洁文本行（`+`/`-`/`~` 前缀），与 entries 一一对应。 */
-  lines: string[];
-}
+/** observation.snapshot 的负载形态：与快照格式化器的 delta 负载同构。 */
+export type ObservationSnapshotDelta = SnapshotDeltaPayload;
 
 /** 动作结束后等待窗口内请求结束的最长时间。 */
 export const OBSERVATION_SETTLE_TIMEOUT_MS = 1500;
@@ -202,27 +188,28 @@ export async function observeActionWindow(
   const deadline = startedAt + Math.max(0, timeoutMs);
   const graceDeadline = startedAt + Math.min(emptyWindowGraceMs, timeoutMs);
 
-  let states = new Map<number, RequestState>();
+  // 已观测到的请求状态（跨导航桶累积）：新桶里的 stableId 可能从未出现在旧桶中，
+  // 也可能在导航前已被采集。两个集合都保留，避免导航后丢掉窗口前半段的请求。
+  const states = new Map<number, RequestState>();
   let pageErrors: string[] = [];
   let settled = false;
 
   for (;;) {
     const collected = probe.collect();
-    pageErrors = [...collected.pageErrors];
-    const windowStates = new Map<number, RequestState>();
+    pageErrors = [...new Set([...pageErrors, ...collected.pageErrors])];
     for (const item of collected.requests) {
       const resourceType = safeRead(
         item.request.resourceType?.bind(item.request),
         'other',
       );
       if (!isObservedResourceType(resourceType)) continue;
-      windowStates.set(
-        item.stableId,
-        states.get(item.stableId) ??
+      if (!states.has(item.stableId)) {
+        states.set(
+          item.stableId,
           createState({id: item.stableId, request: item.request}),
-      );
+        );
+      }
     }
-    states = windowStates;
 
     const pendingWatches = [...states.values()]
       .filter(state => !state.done)
@@ -280,7 +267,9 @@ export interface ObservationInput {
   snapshot?: ObservationSnapshotDelta;
 }
 
-/** 组装 observation 负载（字段顺序稳定，便于 CLI/脚本消费）。 */
+/**
+ * 组装 observation 负载（字段顺序稳定，便于 CLI/脚本消费）。
+ */
 export function buildObservation(input: ObservationInput): ObservationPayload {
   return {
     waitedMs: input.waitedMs,
@@ -293,50 +282,20 @@ export function buildObservation(input: ObservationInput): ObservationPayload {
   };
 }
 
-/**
- * observation 的简洁文本行（ADR-0010：与 structuredContent 同源）。
- */
-export function formatObservationLines(
-  observation: ObservationPayload,
-): string[] {
-  const lines: string[] = [
-    `observation: waitedMs=${observation.waitedMs} settled=${observation.settled} requests=${observation.requests.length} pending=${observation.pending.length} failed=${observation.failed.length} pageErrors=${observation.pageErrors.length}`,
-  ];
-  const pendingIds = new Set(observation.pending.map(req => req.id ?? req.url));
-  const listedIds = new Set(
-    observation.requests.map(req => req.id ?? `${req.method} ${req.url}`),
+/** structuredContent.observation 的形状守卫（替代盲 cast）。 */
+export function isObservationPayload(
+  value: unknown,
+): value is ObservationPayload {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Partial<ObservationPayload>;
+  return (
+    typeof candidate.waitedMs === 'number' &&
+    typeof candidate.settled === 'boolean' &&
+    Array.isArray(candidate.requests) &&
+    Array.isArray(candidate.pending) &&
+    Array.isArray(candidate.failed) &&
+    Array.isArray(candidate.pageErrors)
   );
-  for (const req of observation.requests) {
-    const status = req.status !== undefined ? ` [${req.status}]` : '';
-    const error = req.error !== undefined ? ` !${req.error}` : '';
-    const pending = pendingIds.has(req.id ?? req.url) ? ' (pending)' : '';
-    lines.push(
-      `  ${req.method} ${req.url}${status} (${req.resourceType})${error}${pending}`,
-    );
-  }
-  for (const req of observation.failed) {
-    const key = req.id ?? `${req.method} ${req.url}`;
-    if (listedIds.has(key)) continue;
-    lines.push(
-      `  ${req.method} ${req.url}${req.status !== undefined ? ` [${req.status}]` : ''} (${req.resourceType}) !${req.error ?? 'failed'}`,
-    );
-  }
-  for (const err of observation.pageErrors) {
-    lines.push(`  pageerror: ${err}`);
-  }
-  if (observation.snapshot) {
-    lines.push(...observation.snapshot.lines);
-  }
-  return lines;
-}
-
-/**
- * 动作窗口增量：返回 `after` 中不在 `before` 里（按 stableId 比较）的条目。
- */
-export function pickNewWindowEntries<T extends {stableId: number}>(
-  before: readonly T[],
-  after: readonly T[],
-): T[] {
-  const seen = new Set(before.map(item => item.stableId));
-  return after.filter(item => !seen.has(item.stableId));
 }

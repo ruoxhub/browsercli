@@ -87,4 +87,36 @@ describe('CollectorContextProvider', () => {
     assert.doesNotThrow(() => provider.dispose());
     assert.strictEqual(provider.isStarted(), false);
   });
+
+  it('getTrackedRequests spans navigation buckets so pre-navigation window requests survive', () => {
+    const provider = new CollectorContextProvider();
+    const mockPage = {id: 'page-nav'};
+    const before = {url: () => 'https://a.com/before'};
+    const after = {url: () => 'https://a.com/after'};
+    // navigations[0] 是最新导航段；导航前采集到的条目落在旧桶
+    provider.networkCollector.seedPageData(mockPage as never, [
+      [{stableId: 2, request: after as never}],
+      [{stableId: 1, request: before as never}],
+    ]);
+    const tracked = provider.getTrackedRequests(mockPage as never);
+    assert.deepStrictEqual(
+      tracked.map(t => t.stableId),
+      [1, 2],
+    );
+  });
+
+  it('getTrackedConsoleMessages spans navigation buckets for page errors', () => {
+    const provider = new CollectorContextProvider();
+    const mockPage = {id: 'page-nav-console'};
+    const earlier = new Error('TypeError: boom');
+    provider.consoleCollector.seedPageData(mockPage as never, [
+      [],
+      [{stableId: 1, message: earlier as never}],
+    ]);
+    const tracked = provider.getTrackedConsoleMessages(mockPage as never);
+    assert.deepStrictEqual(
+      tracked.map(t => t.stableId),
+      [1],
+    );
+  });
 });

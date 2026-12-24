@@ -101,14 +101,21 @@ describe('readback decision (pure)', () => {
     });
   });
 
-  it('omits uid when locating by selector', () => {
+  it('sets uid to null when locating by selector', () => {
     const warning = decideReadbackWarning({
       target: '#name',
       expected: 'alice',
       probe: textProbe('bob'),
     });
     assert.equal(warning?.code, 'value_rewritten');
-    assert.equal('uid' in (warning ?? {}), false);
+    assert.equal(warning?.uid, null);
+    assert.deepEqual(Object.keys(warning ?? {}).sort(), [
+      'actual',
+      'code',
+      'expected',
+      'target',
+      'uid',
+    ]);
   });
 
   it('treats an unavailable probe as no conclusion', () => {
@@ -258,6 +265,50 @@ describe('probeReadbackValue (in-page probe)', () => {
       kind: 'contenteditable',
       value: 'hello',
     });
+  });
+});
+
+describe('readback probes run in the isolated world', () => {
+  it('passes isolatedContext=true when evaluating the read-back probe', async () => {
+    const seen: Array<{isolated?: boolean}> = [];
+    const warning = await checkReadback({
+      locator: {
+        count: async () => 1,
+        first: () => ({
+          evaluate: async (
+            _fn: (el: Element) => unknown,
+            _options?: {timeout?: number},
+            isolatedContext?: boolean,
+          ) => {
+            seen.push({isolated: isolatedContext});
+            return textProbe('alice');
+          },
+        }),
+      },
+      uid: '1_4',
+      target: 'uid=1_4',
+      expected: 'alice',
+    });
+    assert.equal(warning, undefined);
+    assert.deepEqual(seen, [{isolated: true}]);
+  });
+
+  it('passes isolatedContext=true when probing field sensitivity', async () => {
+    const seen: Array<boolean | undefined> = [];
+    const sensitive = await probeLocatorSensitivity({
+      first: () => ({
+        evaluate: async (
+          _fn: (el: Element) => unknown,
+          _options?: {timeout?: number},
+          isolatedContext?: boolean,
+        ) => {
+          seen.push(isolatedContext);
+          return {type: 'password', name: 'pw', id: '', autocomplete: ''};
+        },
+      }),
+    });
+    assert.equal(sensitive, true);
+    assert.deepEqual(seen, [true]);
   });
 });
 
