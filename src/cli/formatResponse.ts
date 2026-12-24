@@ -12,6 +12,14 @@
  */
 
 import {OUTPUT_FORMATS, type OutputFormat} from '../config/schema.js';
+import {
+  formatObservationLines,
+  type ObservationPayload,
+} from '../modules/observation/actionObservation.js';
+import {
+  formatReadbackWarningLines,
+  type ReadbackWarning,
+} from '../modules/snapshot/readback.js';
 import {getToonEncode, type ToonEncode} from '../third_party/toon.js';
 
 export {OUTPUT_FORMATS, type OutputFormat};
@@ -30,6 +38,9 @@ const OMITTED_PAYLOAD_KEYS = new Set([
   'logFormat',
   'snapshot',
   'consoleErrors',
+  // 已由 ## Observation / ## Warnings 文本段渲染，避免重复
+  'observation',
+  'warnings',
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -40,6 +51,8 @@ interface ExtractedResponseSections {
   message?: string;
   snapshot?: Record<string, unknown>;
   consoleErrors: unknown[];
+  observationLines: string[];
+  warningLines: string[];
   payload?: unknown;
 }
 
@@ -63,6 +76,18 @@ function extractResponseSections(
     ? structured.consoleErrors
     : [];
 
+  // --observe 的 observation 与 fill/fill_form/select 的 warnings 以简洁文本行呈现
+  const observation = isRecord(structured.observation)
+    ? (structured.observation as unknown as ObservationPayload)
+    : undefined;
+  const observationLines = observation
+    ? formatObservationLines(observation)
+    : [];
+  const warnings = Array.isArray(structured.warnings)
+    ? (structured.warnings as ReadbackWarning[])
+    : [];
+  const warningLines = formatReadbackWarningLines(warnings);
+
   const rawPayload =
     structured.data !== undefined
       ? structured.data
@@ -81,6 +106,8 @@ function extractResponseSections(
     message,
     snapshot,
     consoleErrors,
+    observationLines,
+    warningLines,
     payload: hasPayload ? rawPayload : undefined,
   };
 }
@@ -99,12 +126,25 @@ export function formatToolResponseAsMarkdown(
     return String(result ?? '');
   }
 
-  const {message, snapshot, consoleErrors, payload} =
-    extractResponseSections(result);
+  const {
+    message,
+    snapshot,
+    consoleErrors,
+    observationLines,
+    warningLines,
+    payload,
+  } = extractResponseSections(result);
 
   const lines: string[] = [`# ${toolName}`];
   if (message) {
     lines.push('', message);
+  }
+
+  if (observationLines.length > 0) {
+    lines.push('', '## Observation', '```text', ...observationLines, '```');
+  }
+  if (warningLines.length > 0) {
+    lines.push('', '## Warnings', ...warningLines.map(line => `- ${line}`));
   }
 
   // 页面快照大纲优先以纯代码块展示
@@ -161,12 +201,25 @@ export function renderStructuredAsToon(
     return String(result ?? '');
   }
 
-  const {message, snapshot, consoleErrors, payload} =
-    extractResponseSections(result);
+  const {
+    message,
+    snapshot,
+    consoleErrors,
+    observationLines,
+    warningLines,
+    payload,
+  } = extractResponseSections(result);
 
   const lines: string[] = [`# ${toolName}`];
   if (message) {
     lines.push('', message);
+  }
+
+  if (observationLines.length > 0) {
+    lines.push('', '## Observation', '```text', ...observationLines, '```');
+  }
+  if (warningLines.length > 0) {
+    lines.push('', '## Warnings', ...warningLines.map(line => `- ${line}`));
   }
 
   if (snapshot) {

@@ -9,6 +9,11 @@ import type {Frame, Locator} from 'patchright';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {resolveClickPoint} from '../modules/browser/clickPoint.js';
 import type {WaitForEventsOptions} from '../modules/browser/WaitForHelper.js';
+import {
+  checkReadback,
+  probeLocatorSensitivity,
+  type ReadbackWarning,
+} from '../modules/snapshot/readback.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {parseKey} from '../utils/keyboard.js';
@@ -156,6 +161,7 @@ export async function fillElement(
 
 export interface InputActionOptions {
   includeSnapshot?: boolean;
+  observe?: boolean;
   waitOptions?: WaitForEventsOptions;
 }
 
@@ -177,9 +183,12 @@ export async function runInputAction<T>(
     if (typeof context.waitForEventsAfterAction !== 'function') {
       result = await action();
     } else {
+      const waitOptions = options.observe
+        ? {...options.waitOptions, observe: true}
+        : options.waitOptions;
       const waitResult = await context.waitForEventsAfterAction(async () => {
         result = await action();
-      }, options.waitOptions);
+      }, waitOptions);
       if (waitResult && response.attachWaitForResult) {
         response.attachWaitForResult(waitResult);
       }
@@ -197,7 +206,43 @@ export async function runInputAction<T>(
     response.includeSnapshot();
   }
 
+  if (options.observe && response.attachObservation) {
+    // 弹窗打开时与 includeSnapshot 一致：跳过快照部分，仍汇报请求
+    response.attachObservation({skipSnapshot: Boolean(dialogOpened)});
+  }
+
   return result;
+}
+
+/** 动作窗口内是否发生了主 frame 导航（回读判定用）。 */
+function actionNavigated(response: Response): boolean {
+  const waitResult = response.getWaitForResult?.();
+  return Boolean(waitResult?.navigatedToUrl);
+}
+
+/**
+ * 回读已填充的控件并按纯函数判定产出 warning（不改 success）。
+ * 敏感字段只暴露长度；无回读能力（精简 mock）时跳过。
+ */
+async function collectReadbackWarning(params: {
+  response: Response;
+  locator: unknown;
+  uid?: string;
+  target: string;
+  expected: string;
+  sensitive?: boolean;
+}): Promise<ReadbackWarning | undefined> {
+  const {response, locator, uid, target, expected, sensitive} = params;
+  if (!response.attachReadbackWarnings) return undefined;
+  if (!locator || typeof locator !== 'object') return undefined;
+  return await checkReadback({
+    locator: locator as never,
+    ...(uid !== undefined ? {uid} : {}),
+    target,
+    expected,
+    navigated: actionNavigated(response),
+    ...(sensitive !== undefined ? {sensitive} : {}),
+  });
 }
 
 // ─── click.ts ────────────────────────────────────────────
@@ -242,6 +287,12 @@ export const click = definePageTool({
       .boolean()
       .optional()
       .describe('点击完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
     timeoutMs: browserTimeoutSchema('页面操作超时（毫秒，默认 10000）。'),
   },
   handler: async (request, response) => {
@@ -250,6 +301,7 @@ export const click = definePageTool({
       selector,
       dblClick = false,
       includeSnapshot,
+      observe,
       timeoutMs = DEFAULT_CLICK_TIMEOUT_MS,
     } = request.params;
 
@@ -281,7 +333,7 @@ export const click = definePageTool({
               );
               return targetDescription;
             }),
-          {includeSnapshot},
+          {includeSnapshot, observe},
         )) ?? resolvedDescription;
       response.setStructuredContent({
         success: true,
@@ -370,6 +422,12 @@ export const clickAt = definePageTool({
       .boolean()
       .optional()
       .describe('点击完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
   },
   handler: async (request, response) => {
     const {
@@ -379,6 +437,7 @@ export const clickAt = definePageTool({
       selector,
       dblClick = false,
       includeSnapshot,
+      observe,
     } = request.params;
     const ctx = request.page;
     const hasX = x !== undefined;
@@ -525,7 +584,7 @@ export const clickAt = definePageTool({
             },
           });
         },
-        {includeSnapshot},
+        {includeSnapshot, observe},
       );
     } catch (error) {
       throw toElementError(error, {toolName: 'click_at', selector, uid});
@@ -574,9 +633,15 @@ export const drag = definePageTool({
       .boolean()
       .optional()
       .describe('拖拽完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
   },
   handler: async (request, response) => {
-    const {fromUid, toUid, fromSelector, toSelector, includeSnapshot} =
+    const {fromUid, toUid, fromSelector, toSelector, includeSnapshot, observe} =
       request.params;
     const ctx = request.page;
 
@@ -640,7 +705,7 @@ export const drag = definePageTool({
             to: {x: toX, y: toY},
           };
         },
-        {includeSnapshot},
+        {includeSnapshot, observe},
       );
 
       response.setStructuredContent({
@@ -704,14 +769,21 @@ export const fill = definePageTool({
       .boolean()
       .optional()
       .describe('填充完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
     timeoutMs: browserTimeoutSchema('单次页面操作超时（毫秒，默认 10000）。'),
   },
   handler: async (request, response) => {
-    const {uid, selector, timeoutMs, value, includeSnapshot} = request.params;
+    const {uid, selector, timeoutMs, value, includeSnapshot, observe} =
+      request.params;
     let resolvedDescription = selector || (uid ? `uid=${uid}` : '');
 
     try {
-      const {found, isSelect, isToggle, targetDescription} =
+      const {found, isSelect, isToggle, targetDescription, locator, sensitive} =
         await runInputAction(
           request.page,
           response,
@@ -726,10 +798,11 @@ export const fill = definePageTool({
                 },
               );
               resolvedDescription = targetDescription;
+              const sensitive = await probeLocatorSensitivity(locator as never);
               const result = await fillTargetLocator(locator, value, timeoutMs);
-              return {...result, targetDescription};
+              return {...result, targetDescription, locator, sensitive};
             }),
-          {includeSnapshot},
+          {includeSnapshot, observe},
         );
 
       if (!found) {
@@ -739,6 +812,16 @@ export const fill = definePageTool({
           {toolName: 'fill', selector, uid, target: targetDescription},
         );
       }
+
+      const warning = await collectReadbackWarning({
+        response,
+        locator,
+        ...(uid !== undefined ? {uid} : {}),
+        target: targetDescription,
+        expected: value,
+        sensitive,
+      });
+      if (warning) response.attachReadbackWarnings?.([warning]);
 
       response.setStructuredContent({
         success: true,
@@ -802,12 +885,18 @@ export const fillForm = definePageTool({
       .boolean()
       .optional()
       .describe('填充完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
     timeoutMs: browserTimeoutSchema(
       '每个元素的单次页面操作超时（毫秒，默认 10000）。',
     ),
   },
   handler: async (request, response) => {
-    const {elements, timeoutMs, includeSnapshot} = request.params;
+    const {elements, timeoutMs, includeSnapshot, observe} = request.params;
     const ctx = request.page;
 
     if (!Array.isArray(elements) || elements.length === 0) {
@@ -820,6 +909,13 @@ export const fillForm = definePageTool({
 
     const total = elements.length;
     let filled = 0;
+    const targets: Array<{
+      locator: unknown;
+      uid?: string;
+      target: string;
+      value: string;
+      sensitive: boolean;
+    }> = [];
 
     try {
       await runInputAction(
@@ -828,21 +924,49 @@ export const fillForm = definePageTool({
         () =>
           withDebuggerTrapBypass(ctx, async () => {
             for (const element of elements) {
-              const {locator} = await resolveTargetLocator(ctx, {
-                uid: element.uid,
-                selector: element.selector,
-                toolName: 'fill_form',
-              });
+              const {locator, targetDescription} = await resolveTargetLocator(
+                ctx,
+                {
+                  uid: element.uid,
+                  selector: element.selector,
+                  toolName: 'fill_form',
+                },
+              );
+              const sensitive = await probeLocatorSensitivity(locator as never);
               const result = await fillTargetLocator(
                 locator,
                 element.value,
                 timeoutMs,
               );
-              if (result.found) filled += 1;
+              if (result.found) {
+                filled += 1;
+                targets.push({
+                  locator,
+                  ...(element.uid !== undefined ? {uid: element.uid} : {}),
+                  target: targetDescription,
+                  value: element.value,
+                  sensitive,
+                });
+              }
             }
           }),
-        {includeSnapshot},
+        {includeSnapshot, observe},
       );
+
+      // 逐字段回读，warning 指明具体 uid（不改 success）
+      const warnings: ReadbackWarning[] = [];
+      for (const item of targets) {
+        const warning = await collectReadbackWarning({
+          response,
+          locator: item.locator,
+          ...(item.uid !== undefined ? {uid: item.uid} : {}),
+          target: item.target,
+          expected: item.value,
+          sensitive: item.sensitive,
+        });
+        if (warning) warnings.push(warning);
+      }
+      if (warnings.length > 0) response.attachReadbackWarnings?.(warnings);
 
       response.setStructuredContent({
         success: true,
@@ -894,9 +1018,15 @@ export const hover = definePageTool({
       .boolean()
       .optional()
       .describe('悬停完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
   },
   handler: async (request, response) => {
-    const {uid, selector, includeSnapshot} = request.params;
+    const {uid, selector, includeSnapshot, observe} = request.params;
     let resolvedDescription = selector || (uid ? `uid=${uid}` : '');
 
     try {
@@ -916,7 +1046,7 @@ export const hover = definePageTool({
           await locator.hover();
           return targetDescription;
         },
-        {includeSnapshot},
+        {includeSnapshot, observe},
       );
       response.setStructuredContent({
         success: true,
@@ -960,9 +1090,15 @@ export const pressKey = definePageTool({
       .boolean()
       .optional()
       .describe('按键完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
   },
   handler: async (request, response) => {
-    const {key, includeSnapshot} = request.params;
+    const {key, includeSnapshot, observe} = request.params;
     const ctx = request.page;
     const frame = ctx.getSelectedFrameOrNull() ?? ctx.rawPage.mainFrame();
     const page = frame.page();
@@ -988,7 +1124,7 @@ export const pressKey = definePageTool({
             }
           }
         },
-        {includeSnapshot},
+        {includeSnapshot, observe},
       );
 
       response.setStructuredContent({
@@ -1053,9 +1189,15 @@ export const uploadFile = definePageTool({
       .boolean()
       .optional()
       .describe('上传完成后是否附带最新页面无障碍树快照（默认 false）。'),
+    observe: zod
+      .boolean()
+      .optional()
+      .describe(
+        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+      ),
   },
   handler: async (request, response) => {
-    const {uid, selector, filePath, filePaths, includeSnapshot} =
+    const {uid, selector, filePath, filePaths, includeSnapshot, observe} =
       request.params;
     const ctx = request.page;
     const frame = ctx.getSelectedFrameOrNull();
@@ -1220,7 +1362,7 @@ export const uploadFile = definePageTool({
             }
           }
         },
-        {includeSnapshot},
+        {includeSnapshot, observe},
       );
     } catch (error) {
       const toolError = toElementError(error, {

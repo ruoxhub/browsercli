@@ -155,3 +155,79 @@ describe('formatResponse (md / json / toon)', () => {
     assert.match(mdOut, /```json/);
   });
 });
+
+describe('observation and read-back warnings rendering', () => {
+  const result = {
+    structuredContent: {
+      success: true,
+      message: 'Successfully clicked on element: #fire',
+      tooltype: 'click',
+      observation: {
+        waitedMs: 1500,
+        settled: false,
+        requests: [
+          {
+            id: 1,
+            method: 'GET',
+            url: 'https://example.com/api/sign',
+            resourceType: 'xhr',
+            status: 200,
+          },
+          {
+            id: 2,
+            method: 'GET',
+            url: 'https://example.com/api/slow',
+            resourceType: 'fetch',
+          },
+        ],
+        pending: [
+          {
+            id: 2,
+            method: 'GET',
+            url: 'https://example.com/api/slow',
+            resourceType: 'fetch',
+          },
+        ],
+        failed: [],
+        pageErrors: ['TypeError: boom'],
+        snapshot: {
+          status: 'delta',
+          baseRevision: 1,
+          added: 1,
+          removed: 0,
+          changed: 0,
+          entries: [],
+          lines: ['status=delta revision=2 base=1 +1 -0 ~0'],
+        },
+      },
+      warnings: [
+        {
+          code: 'value_truncated',
+          target: '#short',
+          expected: 'abcdefgh',
+          actual: 'abcd',
+        },
+      ],
+      data: {selector: '#fire'},
+    },
+  };
+
+  it('renders observation and warnings as concise text sections in markdown', () => {
+    const md = formatToolResponseAsMarkdown('click', result);
+    assert.match(md, /## Observation\n```text\nobservation: waitedMs=1500/);
+    assert.match(
+      md,
+      /GET https:\/\/example\.com\/api\/slow \(fetch\) \(pending\)/,
+    );
+    assert.match(md, /pageerror: TypeError: boom/);
+    assert.match(md, /status=delta revision=2 base=1/);
+    assert.match(md, /## Warnings\n- warning: value_truncated target=#short/);
+  });
+
+  it('renders the same sections in TOON output', async () => {
+    const toon = await formatToolResponseAsToon('click', result);
+    assert.match(toon, /## Observation/);
+    assert.match(toon, /## Warnings/);
+    assert.match(toon, /value_truncated/);
+  });
+});

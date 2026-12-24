@@ -1,0 +1,272 @@
+/**
+ * @license
+ * Copyright 2026 Browser-CLI
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {
+  buildObservation,
+  formatObservationLines,
+  isObservedResourceType,
+  OBSERVATION_SETTLE_TIMEOUT_MS,
+  type ActionWindowProbe,
+  type ObservedRequestLike,
+  observeActionWindow,
+  pickNewWindowEntries,
+} from '../../../../src/modules/observation/actionObservation.js';
+
+function fakeRequest(options: {
+  method?: string;
+  url?: string;
+  resourceType?: string;
+  responseDelayMs?: number;
+  status?: number;
+  failure?: string;
+  neverResolves?: boolean;
+}): ObservedRequestLike {
+  const {
+    method = 'GET',
+    url = 'https://example.com/api',
+    resourceType = 'xhr',
+    responseDelayMs = 0,
+    status = 200,
+    failure,
+    neverResolves,
+  } = options;
+  return {
+    method: () => method,
+    url: () => url,
+    resourceType: () => resourceType,
+    failure: () => (failure ? {errorText: failure} : null),
+    response: async () => {
+      if (neverResolves) return await new Promise<never>(() => undefined);
+      if (responseDelayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, responseDelayMs));
+      }
+      return {status: () => status};
+    },
+  };
+}
+
+/** 可脚本化的窗口探针：每次 collect 返回当前已收集的条目。 */
+function scriptedProbe(
+  script: Array<{
+    requests: Array<{stableId: number; request: ObservedRequestLike}>;
+    pageErrors?: string[];
+  }>,
+): ActionWindowProbe {
+  let call = 0;
+  return {
+    mark: () => undefined,
+    collect: () => {
+      const step = script[Math.min(call, script.length - 1)]!;
+      call += 1;
+      return {
+        requests: step.requests,
+        pageErrors: step.pageErrors ?? [],
+      };
+    },
+  };
+}
+
+describe('action observation (pure)', () => {
+  it('uses a 1.5s settle timeout and only observes xhr/fetch/document', () => {
+    assert.equal(OBSERVATION_SETTLE_TIMEOUT_MS, 1500);
+    assert.equal(isObservedResourceType('xhr'), true);
+    assert.equal(isObservedResourceType('Fetch'), true);
+    assert.equal(isObservedResourceType('document'), true);
+    assert.equal(isObservedResourceType('image'), false);
+    assert.equal(isObservedResourceType('script'), false);
+  });
+
+  it('settles when window requests finish inside the timeout', async () => {
+    const request = fakeRequest({
+      url: 'https://example.com/api/x',
+      status: 201,
+    });
+    const probe = scriptedProbe([{requests: [{stableId: 1, request}]}]);
+    const result = await observeActionWindow(probe, {timeoutMs: 500});
+    assert.equal(result.settled, true);
+    assert.equal(result.pending.length, 0);
+    assert.equal(result.failed.length, 0);
+    assert.deepEqual(result.requests, [
+      {
+        id: 1,
+        method: 'GET',
+        url: 'https://example.com/api/x',
+        resourceType: 'xhr',
+        status: 201,
+      },
+    ]);
+    assert.ok(result.waitedMs >= 0 && result.waitedMs < 500);
+  });
+
+  it('marks requests still in flight at the timeout as pending', async () => {
+    const request = fakeRequest({
+      url: 'https://example.com/api/slow',
+      neverResolves: true,
+    });
+    const probe = scriptedProbe([{requests: [{stableId: 2, request}]}]);
+    const result = await observeActionWindow(probe, {
+      timeoutMs: 60,
+      pollIntervalMs: 10,
+    });
+    assert.equal(result.settled, false);
+    assert.equal(result.pending.length, 1);
+    assert.equal(result.pending[0]!.url, 'https://example.com/api/slow');
+    assert.ok(result.waitedMs >= 50);
+  });
+
+  it('summarizes failed requests and page errors', async () => {
+    const failed = fakeRequest({
+      url: 'https://example.com/api/boom',
+      failure: 'net::ERR_FAILED',
+    });
+    const httpError = fakeRequest({
+      url: 'https://example.com/api/500',
+      status: 500,
+    });
+    const probe = scriptedProbe([
+      {
+        requests: [
+          {stableId: 3, request: failed},
+          {stableId: 4, request: httpError},
+        ],
+        pageErrors: ['TypeError: sign is not a function'],
+      },
+    ]);
+    const result = await observeActionWindow(probe, {timeoutMs: 300});
+    assert.equal(result.settled, true);
+    assert.equal(result.failed.length, 2);
+    assert.equal(result.failed[0]!.error, 'net::ERR_FAILED');
+    assert.equal(result.failed[1]!.error, 'HTTP 500');
+    assert.deepEqual(result.pageErrors, ['TypeError: sign is not a function']);
+  });
+
+  it('ignores resource types outside xhr/fetch/document', async () => {
+    const image = fakeRequest({
+      url: 'https://example.com/a.png',
+      resourceType: 'image',
+    });
+    const xhr = fakeRequest({url: 'https://example.com/api'});
+    const probe = scriptedProbe([
+      {
+        requests: [
+          {stableId: 5, request: image},
+          {stableId: 6, request: xhr},
+        ],
+      },
+    ]);
+    const result = await observeActionWindow(probe, {timeoutMs: 300});
+    assert.equal(result.requests.length, 1);
+    assert.equal(result.requests[0]!.id, 6);
+  });
+
+  it('waits for a request that only appears on a later poll', async () => {
+    const late = fakeRequest({
+      url: 'https://example.com/api/late',
+      responseDelayMs: 20,
+    });
+    const probe = scriptedProbe([
+      {requests: []},
+      {requests: [{stableId: 7, request: late}]},
+    ]);
+    const result = await observeActionWindow(probe, {
+      timeoutMs: 500,
+      pollIntervalMs: 10,
+    });
+    assert.equal(result.settled, true);
+    assert.equal(result.requests.length, 1);
+    assert.equal(result.requests[0]!.url, 'https://example.com/api/late');
+  });
+
+  it('picks only newly recorded collector entries for the action window', () => {
+    const before = [{stableId: 1}, {stableId: 2}];
+    const after = [{stableId: 1}, {stableId: 2}, {stableId: 3}];
+    assert.deepEqual(pickNewWindowEntries(before, after), [{stableId: 3}]);
+    assert.deepEqual(pickNewWindowEntries(after, after), []);
+  });
+
+  it('builds a stable observation payload and concise text lines', () => {
+    const observation = buildObservation({
+      waitedMs: 42,
+      settled: false,
+      requests: [
+        {
+          id: 1,
+          method: 'POST',
+          url: 'https://example.com/login',
+          resourceType: 'xhr',
+          status: 200,
+        },
+        {
+          id: 2,
+          method: 'GET',
+          url: 'https://example.com/api/slow',
+          resourceType: 'fetch',
+        },
+      ],
+      pending: [
+        {
+          id: 2,
+          method: 'GET',
+          url: 'https://example.com/api/slow',
+          resourceType: 'fetch',
+        },
+      ],
+      failed: [
+        {
+          id: 3,
+          method: 'GET',
+          url: 'https://example.com/api/500',
+          resourceType: 'xhr',
+          status: 500,
+          error: 'HTTP 500',
+        },
+      ],
+      pageErrors: ['boom'],
+      snapshot: {
+        status: 'delta',
+        baseRevision: 1,
+        added: 1,
+        removed: 0,
+        changed: 0,
+        entries: [],
+        lines: ['status=delta revision=2 base=1 +1 -0 ~0'],
+      },
+    });
+    assert.deepEqual(Object.keys(observation), [
+      'waitedMs',
+      'settled',
+      'requests',
+      'pending',
+      'failed',
+      'pageErrors',
+      'snapshot',
+    ]);
+    const lines = formatObservationLines(observation);
+    assert.equal(
+      lines[0],
+      'observation: waitedMs=42 settled=false requests=2 pending=1 failed=1 pageErrors=1',
+    );
+    assert.ok(lines.some(line => line.includes('(pending)')));
+    assert.ok(lines.some(line => line.includes('!HTTP 500')));
+    assert.ok(lines.some(line => line.includes('pageerror: boom')));
+    assert.ok(lines.some(line => line.includes('status=delta revision=2')));
+  });
+
+  it('omits snapshot from the payload when no snapshot was captured', () => {
+    const observation = buildObservation({
+      waitedMs: 0,
+      settled: true,
+      requests: [],
+      pending: [],
+      failed: [],
+      pageErrors: [],
+    });
+    assert.equal('snapshot' in observation, false);
+  });
+});

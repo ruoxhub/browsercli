@@ -21,6 +21,7 @@ import {
 } from '../formatters/hookFormatter.js';
 import {formatNetworkEnvelope} from '../formatters/networkFormatter.js';
 import {
+  formatSnapshotDelta,
   formatSnapshotInline,
   formatSnapshotSavedFile,
 } from '../formatters/snapshotFormatter.js';
@@ -40,9 +41,15 @@ import type {
   NetworkMethodResult,
   WebSocketFrame,
 } from '../modules/network/NetworkTypes.js';
+import {
+  buildObservation,
+  type ObservationPayload,
+} from '../modules/observation/actionObservation.js';
+import type {ReadbackWarning} from '../modules/snapshot/readback.js';
 import type {ConsoleMessage, Page} from '../third_party/index.js';
 import type {
   ImageContentData,
+  ObservationAttachOptions,
   Response,
   ResponseIntent,
   SnapshotParams,
@@ -133,6 +140,8 @@ export class ToolResponseAccumulator implements Response {
   private readonly images: ImageContentData[] = [];
   private snapshotParams?: SnapshotParams;
   private waitForResult?: WaitForEventsResult;
+  private observationOptions?: ObservationAttachOptions;
+  private readbackWarnings: ReadbackWarning[] = [];
   private readonly capturedConsoleErrors: string[] = [];
   private readonly cleanupCallbacks: Array<() => void> = [];
 
@@ -183,6 +192,22 @@ export class ToolResponseAccumulator implements Response {
 
   attachWaitForResult(result: WaitForEventsResult): void {
     this.waitForResult = result;
+  }
+
+  attachObservation(options?: ObservationAttachOptions): void {
+    this.observationOptions = options ?? {};
+  }
+
+  getObservationRequest(): ObservationAttachOptions | undefined {
+    return this.observationOptions;
+  }
+
+  attachReadbackWarnings(warnings: ReadbackWarning[]): void {
+    if (warnings.length > 0) this.readbackWarnings.push(...warnings);
+  }
+
+  getReadbackWarnings(): readonly ReadbackWarning[] {
+    return this.readbackWarnings;
   }
 
   getWaitForResult(): WaitForEventsResult | undefined {
@@ -244,6 +269,8 @@ export class ToolResponseAccumulator implements Response {
 
     const hasEnrichment =
       Boolean(this.snapshotParams) ||
+      Boolean(this.observationOptions) ||
+      this.readbackWarnings.length > 0 ||
       Boolean(
         this.waitForResult && Object.keys(this.waitForResult).length > 0,
       ) ||
@@ -270,6 +297,17 @@ export class ToolResponseAccumulator implements Response {
 
     if (this.capturedConsoleErrors.length > 0) {
       base.consoleErrors = [...this.capturedConsoleErrors];
+    }
+
+    if (this.observationOptions) {
+      base.observation = await this.materializeObservation(
+        this.observationOptions,
+        bp,
+      );
+    }
+
+    if (this.readbackWarnings.length > 0) {
+      base.warnings = this.readbackWarnings.map(warning => ({...warning}));
     }
 
     if (this.snapshotParams && bp) {
@@ -305,6 +343,36 @@ export class ToolResponseAccumulator implements Response {
     }
 
     this.structuredContent = base;
+  }
+
+  /**
+   * 物化 observation：动作窗口的请求/页面错误汇总 + 相对最新 revision 的快照 delta。
+   * 没有基线 revision 时 delta 为 `status=full, reason=no_baseline`；弹窗打开时跳过快照。
+   */
+  private async materializeObservation(
+    options: ObservationAttachOptions,
+    bp: BrowserPage | undefined,
+  ): Promise<ObservationPayload> {
+    const fromWait = this.waitForResult?.observation;
+    const observation = buildObservation({
+      waitedMs: fromWait?.waitedMs ?? 0,
+      settled: fromWait?.settled ?? true,
+      requests: fromWait?.requests ?? [],
+      pending: fromWait?.pending ?? [],
+      failed: fromWait?.failed ?? [],
+      pageErrors: fromWait?.pageErrors ?? this.waitForResult?.pageErrors ?? [],
+    });
+    if (!options.skipSnapshot && bp) {
+      try {
+        const snapshot = await bp.captureSnapshot({delta: true});
+        if (snapshot.delta) {
+          observation.snapshot = formatSnapshotDelta(snapshot.delta).payload;
+        }
+      } catch {
+        // 快照不可用（页面已关闭等）时仍汇报请求
+      }
+    }
+    return observation;
   }
 
   toJSON(): Record<string, unknown> {

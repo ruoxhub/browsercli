@@ -6,6 +6,12 @@
 
 import type {CDPSession, Dialog, Page} from '../../third_party/index.js';
 import {logger} from '../../utils/logger.js';
+import {
+  type ActionWindowProbe,
+  buildObservation,
+  type ObservationPayload,
+  observeActionWindow,
+} from '../observation/actionObservation.js';
 
 export type DialogAction = 'accept' | 'dismiss' | string;
 
@@ -28,6 +34,29 @@ export interface WaitForEventsOptions {
   waitForStableDom?: boolean;
   expectNavigationIn?: number;
   handleDialog?: DialogAction | Partial<Record<string, DialogAction>>;
+  /**
+   * 动作窗口观测（spec #29 增量 4）：只记录 `observe: true` 时窗口内新发起的
+   * xhr/fetch/document 请求，动作结束后最多再等 1.5s 让这些请求结束。
+   */
+  observe?: boolean;
+}
+
+export interface WaitForEventsResult {
+  /** Action 期间触发跳文档导航后的目标 URL。 */
+  navigatedToUrl?: string;
+  /** Action 期间是否自动处理了弹窗。 */
+  dialogHandled?: boolean;
+  /** Action 期间弹出且尚未处理的原生弹窗（alert/confirm/prompt/beforeunload）。 */
+  dialogOpened?: {
+    type: string;
+    message: string;
+  };
+  /** Action 期间打开的新弹窗页面数量。 */
+  openedPagesCount?: number;
+  /** Action 窗口内发生的页面 JS 错误（仅 observe 时采集）。 */
+  pageErrors?: string[];
+  /** Action 窗口内的请求观测结果（仅 observe 时采集）。 */
+  observation?: ObservationPayload;
 }
 
 export const PREDEFINED_NETWORK_MULTIPLIERS: Record<string, number> = {
@@ -67,17 +96,21 @@ export class WaitForHelper {
   #initialUrl: string;
   #loadedNewDocument = false;
   #openedPagesCount = 0;
+  #actionWindowProbe?: ActionWindowProbe;
+  #observation?: ObservationPayload;
 
   constructor(
     page: Page,
     cpuTimeoutMultiplier = 1,
     networkTimeoutMultiplier = 1,
+    actionWindowProbe?: ActionWindowProbe,
   ) {
     this.#stableDomTimeout = 3000 * cpuTimeoutMultiplier;
     this.#stableDomFor = 100 * cpuTimeoutMultiplier;
     this.#expectNavigationIn = 100 * cpuTimeoutMultiplier;
     this.#navigationTimeout = 3000 * networkTimeoutMultiplier;
     this.#page = page;
+    this.#actionWindowProbe = actionWindowProbe;
     this.#initialUrl = typeof page.url === 'function' ? page.url() : '';
   }
 
@@ -308,7 +341,6 @@ export class WaitForHelper {
       );
       // 防止因原生弹窗提前返回后，底层仍在挂起的 click/fill Promise 后续 reject 触发 UnhandledRejection
       void actionPromise.catch(() => undefined);
-
       try {
         await Promise.race([actionPromise, dialogInterruptPromise]);
       } catch (error) {
@@ -335,6 +367,15 @@ export class WaitForHelper {
       }
     };
 
+    const observe =
+      options?.observe === true && Boolean(this.#actionWindowProbe);
+    if (observe && this.#actionWindowProbe) {
+      try {
+        this.#actionWindowProbe.mark();
+      } catch (error) {
+        logger.debug('WaitForHelper observation mark error', error);
+      }
+    }
     const runPromise = run();
     void runPromise.catch(() => undefined);
 
@@ -370,6 +411,17 @@ export class WaitForHelper {
       }
     }
 
+    // 动作窗口观测：弹窗场景也汇报请求，只是不附快照 delta（由调用方处理）
+    if (observe && this.#actionWindowProbe) {
+      try {
+        this.#observation = buildObservation(
+          await observeActionWindow(this.#actionWindowProbe),
+        );
+      } catch (error) {
+        logger.debug('WaitForHelper observation error', error);
+      }
+    }
+
     return this.#getResult();
   }
 
@@ -384,6 +436,14 @@ export class WaitForHelper {
       ...(this.#dialogOpened ? {dialogOpened: this.#dialogOpened} : {}),
       ...(this.#openedPagesCount > 0
         ? {openedPagesCount: this.#openedPagesCount}
+        : {}),
+      ...(this.#observation
+        ? {
+            ...(this.#observation.pageErrors.length > 0
+              ? {pageErrors: [...this.#observation.pageErrors]}
+              : {}),
+            observation: this.#observation,
+          }
         : {}),
     };
   }

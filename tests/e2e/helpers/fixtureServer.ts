@@ -185,6 +185,47 @@ const HINT_HTML = `<!doctype html>
 </body>
 </html>`;
 
+const OBSERVE_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Observe Fixture</title></head>
+<body>
+  <h1>Observe Fixture</h1>
+  <button id="fire" onclick="fireRequests()">fire</button>
+  <div id="status">idle</div>
+  <form id="readback-form">
+    <input id="plain" name="plain" />
+    <input id="short" name="short" maxlength="4" />
+    <input id="masked" name="masked" />
+    <input id="pwd" name="pwd" type="password" />
+    <div id="rich" contenteditable="true"></div>
+  </form>
+  <script>
+    window.__fired = 0;
+    window.__masked = '';
+    function fireRequests() {
+      window.__fired += 1;
+      fetch('/api/sign?payload=observe').then(r => r.json()).then(() => {
+        document.getElementById('status').textContent = 'fast-done';
+      });
+      fetch('/api/slow?ms=2500').catch(() => undefined);
+      setTimeout(() => { throw new Error('observe fixture page error'); }, 10);
+      document.getElementById('status').textContent = 'fired';
+    }
+    document.getElementById('masked').addEventListener('input', event => {
+      const el = event.target;
+      window.__masked = el.value;
+      el.value = el.value.replace(/[0-9]/g, '*');
+    });
+    document.getElementById('masked').addEventListener('change', event => {
+      const el = event.target;
+      if (el.value !== window.__masked) {
+        el.value = window.__masked.replace(/[0-9]/g, '*');
+      }
+    });
+  </script>
+</body>
+</html>`;
+
 const OBFUSCATED_JS = `// Fixture script for debugger, collector, hooks, and network initiator tests
 window.DebugTarget = {
   version: '1.0.0',
@@ -363,6 +404,9 @@ export async function startFixtureServer(): Promise<FixtureServerHandle> {
         case '/hints':
           sendText(res, 200, 'text/html; charset=utf-8', HINT_HTML);
           return;
+        case '/observe':
+          sendText(res, 200, 'text/html; charset=utf-8', OBSERVE_HTML);
+          return;
         case '/debug-target':
           sendText(res, 200, 'text/html; charset=utf-8', DEBUG_TARGET_HTML);
           return;
@@ -398,6 +442,17 @@ export async function startFixtureServer(): Promise<FixtureServerHandle> {
               body,
               signature: `srv_${payload}`,
             }),
+          );
+          return;
+        }
+        case '/api/slow': {
+          const ms = Number(parsed.searchParams.get('ms') ?? '2500');
+          await new Promise(resolve => setTimeout(resolve, ms));
+          sendText(
+            res,
+            200,
+            'application/json; charset=utf-8',
+            JSON.stringify({ok: true, slow: ms}),
           );
           return;
         }
