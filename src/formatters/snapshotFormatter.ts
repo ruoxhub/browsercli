@@ -21,6 +21,8 @@ export interface FormattedSnapshotInline {
   revision: number;
   nodeCount: number;
   textOutline: string;
+  /** uid → hint（仅当快照存在 hint 时出现）。 */
+  hints?: Record<string, string>;
 }
 
 export interface FormattedSnapshotFile {
@@ -28,6 +30,19 @@ export interface FormattedSnapshotFile {
   revision: number;
   nodeCount: number;
   filePath: string;
+  /** uid → hint（仅当快照存在 hint 时出现）。 */
+  hints?: Record<string, string>;
+}
+
+/** 从快照中收集 uid → hint 映射；无 hint 时返回 undefined。 */
+export function collectSnapshotHints(
+  snapshot: TextSnapshotResult,
+): Record<string, string> | undefined {
+  const hints: Record<string, string> = {};
+  for (const [uid, node] of snapshot.idToNode) {
+    if (node.hint) hints[uid] = node.hint;
+  }
+  return Object.keys(hints).length > 0 ? hints : undefined;
 }
 
 export interface FormattedSnapshotDeltaPayload {
@@ -51,6 +66,7 @@ function formatFieldChange(field: DeltaFieldChange): string {
 export function formatDeltaEntryLine(entry: DeltaEntry): string {
   const parts = [`${entry.op} uid=${entry.uid}`, entry.role];
   if (entry.name) parts.push(`"${entry.name.replace(/\n+/g, ' ')}"`);
+  if (entry.hint) parts.push(`hint="${entry.hint}"`);
   if (entry.fields?.length) {
     parts.push(entry.fields.map(formatFieldChange).join(', '));
   }
@@ -103,12 +119,14 @@ export function formatSnapshotInline(snapshot: TextSnapshotResult): {
   payload: FormattedSnapshotInline;
   line: string;
 } {
+  const hints = collectSnapshotHints(snapshot);
   return {
     payload: {
       snapshotId: snapshot.snapshotId,
       revision: snapshot.revision,
       nodeCount: snapshot.nodeCount,
       textOutline: snapshot.formattedText,
+      ...(hints ? {hints} : {}),
     },
     line: `Snapshot ${snapshot.snapshotId} captured (${snapshot.nodeCount} nodes)`,
   };
@@ -118,12 +136,14 @@ export function formatSnapshotSavedFile(
   snapshot: TextSnapshotResult,
   filePath: string,
 ): {payload: FormattedSnapshotFile; line: string} {
+  const hints = collectSnapshotHints(snapshot);
   return {
     payload: {
       snapshotId: snapshot.snapshotId,
       revision: snapshot.revision,
       nodeCount: snapshot.nodeCount,
       filePath,
+      ...(hints ? {hints} : {}),
     },
     line: `Snapshot ${snapshot.snapshotId} (${snapshot.nodeCount} nodes) saved to ${filePath}`,
   };

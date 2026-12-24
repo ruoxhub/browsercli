@@ -6,6 +6,7 @@
 import type {CDPSession, Locator, Page} from 'patchright';
 
 import {withCdpSession} from '../browser/cdpUtils.js';
+import {readSnapshotGraph} from '../dom/SnapshotReader.js';
 import {renderVom, type VomNode} from '../dom/vom.js';
 
 import {
@@ -14,6 +15,7 @@ import {
   type DeltaEntry,
   type RevisionNode,
 } from './delta.js';
+import {deriveHints, findHintCandidates} from './hints.js';
 import {
   countSelectorInIsolatedWorld,
   queryAxCandidates,
@@ -56,6 +58,8 @@ export interface AXNode {
   /** 跨域 OOPIF 占位节点：未展开时的目标 url 与原因。 */
   oopifUrl?: string;
   oopifReason?: string;
+  /** 消歧线索（仅名称为空或 role+name 重复的可交互控件）：`k:v; k:v`。 */
+  hint?: string;
 }
 export interface SnapshotNode extends AXNode {
   id: string;
@@ -618,6 +622,7 @@ export class PageSnapshotManager {
     state.revision = revision;
 
     let axRoot: AXNode | null = null;
+    const hints = new Map<number, string>();
     if (
       typeof page.context === 'function' &&
       typeof page.context()?.newCDPSession === 'function'
@@ -651,6 +656,18 @@ export class PageSnapshotManager {
           maxDepth,
           {oopifByBackendId: oopif},
         );
+        // 仅当存在「名称为空 / role+name 重复」的可交互控件时，才额外读一次 DOMSnapshot
+        const candidates = findHintCandidates(tree);
+        if (candidates.length > 0) {
+          try {
+            const graph = await readSnapshotGraph(client);
+            for (const [id, hint] of deriveHints(candidates, graph)) {
+              hints.set(id, hint);
+            }
+          } catch {
+            // hint 是增强信息：读取失败不影响快照本身
+          }
+        }
         return {tree};
       });
       axRoot = captured.tree;
@@ -689,7 +706,15 @@ export class PageSnapshotManager {
       }
       while (usedUids.has(uid)) uid = `${revision}_${idCounter++}`;
       usedUids.add(uid);
-      const snap: SnapshotNode = {...rest, id: uid};
+      const hint =
+        typeof backendNodeId === 'number'
+          ? hints.get(backendNodeId)
+          : undefined;
+      const snap: SnapshotNode = {
+        ...rest,
+        id: uid,
+        ...(hint !== undefined ? {hint} : {}),
+      };
       idToNode.set(uid, snap);
       snap.children =
         node.children && depth < maxDepth
@@ -1102,6 +1127,7 @@ export class PageSnapshotManager {
       parts.push(`(checked=${String(node.checked)})`);
     if (verbose && node.description)
       parts.push(`description="${node.description}"`);
+    if (node.hint) parts.push(`hint="${node.hint}"`);
     const lines = [`${'  '.repeat(depth)}${parts.join(' ')}`];
     for (const child of node.children ?? [])
       lines.push(this.formatTree(child, verbose, depth + 1));

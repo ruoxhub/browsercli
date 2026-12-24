@@ -119,6 +119,9 @@ browsercli take_snapshot --mode vom                       # 视口遮挡剪枝�
 browsercli take_snapshot --verbose --filePath artifacts/snap.txt
 browsercli take_snapshot --delta                           # 相对上一 revision 的增量：+ 新增 / - 删除 / ~ 属性变化
 browsercli take_snapshot --delta --since 3                 # 指定基线 revision（每页仅保留最近 3 个）
+# 名称为空 / role+name 重复的可交互控件会带 hint 消歧：uid=1_9 button hint="icon:icon-trash; id:del-1; in:订单 #123"
+# 线索优先级：自身 testid/name/id → 后代 svg use 引用 / icon 类名 / 图片文件名 → 最近具名 row/listitem/article 祖先（in:）
+# 页面无可疑控件时不读 DOMSnapshot（零额外开销）；structuredContent.hints 同时给出 uid → hint
 browsercli query_dom "role=button[name=\"提交\"]" --all --limit 20
 browsercli get_dom_structure --maxDepth 4
 browsercli find_clickable_elements --filterText 登录

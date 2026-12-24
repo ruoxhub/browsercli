@@ -4,7 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {formatSnapshotDelta} from '../formatters/snapshotFormatter.js';
+import {
+  formatSnapshotDelta,
+  formatSnapshotInline,
+  formatSnapshotSavedFile,
+} from '../formatters/snapshotFormatter.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {
   readSnapshot,
@@ -614,7 +618,7 @@ export const revealInDevtools = definePageTool({
 export const takeSnapshot = definePageTool({
   name: 'take_snapshot',
   description:
-    '获取当前页面的紧凑无障碍语义快照（TextSnapshot）。为每个交互控件分配数字 UID（如 1_4），可直接用于 click、fill、hover 等操作，支持保存到文件以节省上下文。',
+    '获取当前页面的紧凑无障碍语义快照（TextSnapshot）。为每个交互控件分配数字 UID（如 1_4），可直接用于 click、fill、hover 等操作，支持保存到文件以节省上下文。名称为空或 role+name 重复的控件会附加 hint 消歧线索（如 hint="icon:icon-trash; in:订单 #123"）。',
   annotations: {
     title: '获取页面语义快照',
     category: ToolCategory.DOM,
@@ -714,22 +718,26 @@ export const takeSnapshot = definePageTool({
       if (filePath) {
         const data = new TextEncoder().encode(snapshot.formattedText);
         const {filename} = await ctx.saveFile(data, filePath);
+        const formatted = formatSnapshotSavedFile(snapshot, filename);
         response.setStructuredContent({
           success: true,
-          snapshotId: snapshot.snapshotId,
-          revision: snapshot.revision,
-          nodeCount: snapshot.nodeCount,
+          snapshotId: formatted.payload.snapshotId,
+          revision: formatted.payload.revision,
+          nodeCount: formatted.payload.nodeCount,
+          ...(formatted.payload.hints ? {hints: formatted.payload.hints} : {}),
           savedPath: filename,
           ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
         });
         return;
       }
 
+      const formatted = formatSnapshotInline(snapshot);
       response.setStructuredContent({
         success: true,
-        snapshotId: snapshot.snapshotId,
-        revision: snapshot.revision,
-        nodeCount: snapshot.nodeCount,
+        snapshotId: formatted.payload.snapshotId,
+        revision: formatted.payload.revision,
+        nodeCount: formatted.payload.nodeCount,
+        ...(formatted.payload.hints ? {hints: formatted.payload.hints} : {}),
         ...(deltaTextOutline !== undefined
           ? {textOutline: deltaTextOutline}
           : delta

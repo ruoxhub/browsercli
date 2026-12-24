@@ -56,7 +56,7 @@
 | `find_clickable_elements`    | DOM Runtime                                                        | Response only                            | -                                                    |
 | `get_dom_structure`          | DOM Runtime                                                        | Response only                            | -                                                    |
 | `query_dom`                  | DOM Runtime                                                        | Response only                            | -                                                    |
-| `take_snapshot`              | AX 树 / VOM 渲染 + 快照管理器 revision（每页最近 3 个）            | Response only（+ 可选 filePath）         | PageSnapshotManager revisions                        |
+| `take_snapshot`              | AX 树 / VOM 渲染 + 快照管理器 revision（每页最近 3 个）+ hint      | Response only（+ 可选 filePath）         | PageSnapshotManager revisions                        |
 | `list_frames`                | Frame 列表                                                         | selected frame                           | Runtime selectedFrame                                |
 | `select_frame`               | Frame 列表                                                         | selected frame                           | Runtime selectedFrame                                |
 | `create_hook`                | `window.__hookStore` + `runtime.hookManager`                       | `runtime.hookManager`（同步后）          | `__hookStore` / HookManager                          |

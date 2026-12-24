@@ -248,3 +248,54 @@ export async function readSnapshot(page: Page): Promise<SnapshotNode[]> {
   );
   return parseSnapshot(raw as unknown as RawSnapshot);
 }
+
+/**
+ * 保留父子索引的 DOM 快照图（供控件 hint 推导使用）。
+ * 与 `parseSnapshot` 共用同一份列式解析逻辑，只额外保留 `parentIndex` 关系。
+ */
+export interface SnapshotDomGraph {
+  nodes: SnapshotNode[];
+  parentByBackendNodeId: Map<number, number>;
+  childrenByBackendNodeId: Map<number, number[]>;
+}
+
+export function parseSnapshotGraph(raw: RawSnapshot): SnapshotDomGraph {
+  const nodes: SnapshotNode[] = [];
+  const parentByBackendNodeId = new Map<number, number>();
+  const childrenByBackendNodeId = new Map<number, number[]>();
+  (raw.documents ?? []).forEach(doc => {
+    const backendIds = doc.nodes?.backendNodeId ?? [];
+    const parentIdx = doc.nodes?.parentIndex ?? [];
+    // backendNodeId 顺序与列式数组一致：先建索引 → backendNodeId 的映射
+    const backendByIndex = new Map<number, number>();
+    for (let i = 0; i < backendIds.length; i++) {
+      const id = backendIds[i];
+      if (typeof id === 'number') backendByIndex.set(i, id);
+    }
+    for (let i = 0; i < backendIds.length; i++) {
+      const id = backendIds[i];
+      if (typeof id !== 'number') continue;
+      const parentId = backendByIndex.get(parentIdx[i] ?? -1);
+      if (parentId === undefined || parentId === id) continue;
+      parentByBackendNodeId.set(id, parentId);
+      const siblings = childrenByBackendNodeId.get(parentId);
+      if (siblings) siblings.push(id);
+      else childrenByBackendNodeId.set(parentId, [id]);
+    }
+  });
+  // 复用既有解析结果（节点字段与 flat 版本完全一致）
+  nodes.push(...parseSnapshot(raw));
+  return {nodes, parentByBackendNodeId, childrenByBackendNodeId};
+}
+
+/**
+ * 读取一次 DOMSnapshot 并保留父子索引；仅在存在 hint 候选时由快照管理器调用。
+ */
+export async function readSnapshotGraph(client: {
+  send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+}): Promise<SnapshotDomGraph> {
+  const raw = await client.send('DOMSnapshot.captureSnapshot', {
+    computedStyles: [...REQUIRED_COMPUTED_STYLES],
+  });
+  return parseSnapshotGraph(raw as unknown as RawSnapshot);
+}

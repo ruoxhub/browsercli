@@ -35,6 +35,7 @@ export const DELTA_COMPARE_FIELDS = [
   'required',
   'oopifUrl',
   'oopifReason',
+  'hint',
 ] as const;
 
 export type DeltaCompareField = (typeof DELTA_COMPARE_FIELDS)[number];
@@ -65,6 +66,8 @@ export interface RevisionNode {
   selected?: boolean;
   oopifUrl?: string;
   oopifReason?: string;
+  /** 控件消歧提示（仅歧义控件出现）。 */
+  hint?: string;
   /** 一行祖先路径，如 `WebArea "Page" > group "Form"`；根节点为空串。 */
   path: string;
 }
@@ -97,6 +100,7 @@ export interface RevisionTreeSource {
   selected?: boolean;
   oopifUrl?: string;
   oopifReason?: string;
+  hint?: string;
   children?: RevisionTreeSource[];
 }
 
@@ -115,6 +119,8 @@ export interface DeltaEntry {
   uid: string;
   role: string;
   name?: string;
+  /** 控件消歧提示（仅歧义控件出现）。 */
+  hint?: string;
   /** 一行祖先路径（不含自身）。 */
   path: string;
   /** 仅 changed 条目：发生变化的字段及前后值。 */
@@ -207,6 +213,7 @@ export function computeDelta(
         uid,
         role: node.role,
         ...(node.name !== undefined ? {name: node.name} : {}),
+        ...(node.hint !== undefined ? {hint: node.hint} : {}),
         path: node.path,
       });
       removed += 1;
@@ -221,6 +228,7 @@ export function computeDelta(
         uid,
         role: node.role,
         ...(node.name !== undefined ? {name: node.name} : {}),
+        ...(node.hint !== undefined ? {hint: node.hint} : {}),
         path: node.path,
       });
       added += 1;
@@ -234,6 +242,7 @@ export function computeDelta(
         uid,
         role: node.role,
         ...(node.name !== undefined ? {name: node.name} : {}),
+        ...(node.hint !== undefined ? {hint: node.hint} : {}),
         path: node.path,
         fields,
       });

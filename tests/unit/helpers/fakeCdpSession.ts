@@ -57,6 +57,8 @@ export interface FakeCdpSessionOptions {
   domTree?: Array<{backendNodeId: number; children?: unknown[]}>;
   /** iframe backendNodeId → src 属性值（OOPIF 占位 url）。 */
   iframeSrcs?: Record<number, string>;
+  /** `DOMSnapshot.captureSnapshot` 返回的列式快照（hint 推导用）。 */
+  domSnapshot?: unknown;
   /** 选择器 → 当前匹配数量（覆盖 locator.count 用的评估结果）。 */
   selectorCounts?: Record<string, number>;
 }
@@ -143,6 +145,8 @@ export function createFakeCdpSession(
       switch (method) {
         case 'Accessibility.getFullAXTree':
           return {nodes: axNodes.map(toCdpAxNode)};
+        case 'DOMSnapshot.captureSnapshot':
+          return options.domSnapshot ?? {strings: [], documents: []};
         case 'Page.getFrameTree':
           return {
             frameTree: {
