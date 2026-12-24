@@ -7,248 +7,496 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
 import {
-  PageSnapshotManager,
-  type AXNode,
-} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+  createFakeCdpPage,
+  createFakeCdpSession,
+} from '../../helpers/fakeCdpSession.js';
 
-function createMockPage(axTree: AXNode | null) {
-  const locatorsCalled: Array<{type: string; args: unknown[]}> = [];
-  return {
-    accessibility: {
-      snapshot: async (_options?: {interestingOnly?: boolean}) => {
-        return axTree;
-      },
+function axTreeWithButtons() {
+  return [
+    {
+      nodeId: '1',
+      role: 'RootWebArea',
+      name: 'Test Page',
+      backendDOMNodeId: 10,
+      childIds: ['2', '3', '4'],
     },
-    getByRole: (role: string, options?: {name?: string | RegExp}) => {
-      locatorsCalled.push({type: 'getByRole', args: [role, options]});
-      return {
-        role,
-        options,
-        click: async () => undefined,
-        fill: async () => undefined,
-      };
+    {
+      nodeId: '2',
+      parentId: '1',
+      role: 'heading',
+      name: 'Welcome',
+      backendDOMNodeId: 20,
     },
-    getByText: (text: string | RegExp) => {
-      locatorsCalled.push({type: 'getByText', args: [text]});
-      return {
-        text,
-        click: async () => undefined,
-        fill: async () => undefined,
-      };
+    {
+      nodeId: '3',
+      parentId: '1',
+      role: 'textbox',
+      name: 'Username',
+      value: 'admin',
+      backendDOMNodeId: 30,
     },
-    locator: (selector: string) => {
-      locatorsCalled.push({type: 'locator', args: [selector]});
-      return {
-        selector,
-        click: async () => undefined,
-        fill: async () => undefined,
-      };
+    {
+      nodeId: '4',
+      parentId: '1',
+      role: 'button',
+      name: 'Submit',
+      backendDOMNodeId: 40,
     },
-    locatorsCalled,
-  };
+  ];
+}
+
+function fakePageFor(tree = axTreeWithButtons()) {
+  const session = createFakeCdpSession({
+    axNodes: tree,
+    selectors: {10: '#root', 20: 'h1', 30: '#user', 40: '#submit'},
+  });
+  return {session, page: createFakeCdpPage(session)};
 }
 
 describe('PageSnapshotManager', () => {
-  it('captures accessibility tree and formats with UIDs and roles', async () => {
-    const mockTree: AXNode = {
-      role: 'RootWebArea',
-      name: 'Test Page',
-      children: [
-        {
-          role: 'heading',
-          name: 'Welcome',
-          level: 1,
-        },
-        {
-          role: 'textbox',
-          name: 'Username',
-          value: 'admin',
-          focused: true,
-        },
-        {
-          role: 'button',
-          name: 'Submit',
-          disabled: false,
-        },
-      ],
-    };
-
+  it('captures AX tree from CDP getFullAXTree and formats with stable uids and roles', async () => {
+    const {session, page} = fakePageFor();
     const manager = new PageSnapshotManager();
-    const page = createMockPage(mockTree);
 
-    const result = await manager.capture(page as any);
+    const result = await manager.capture(page);
 
-    assert.ok(result.snapshotId.length > 0);
-    assert.strictEqual(result.nodeCount, 4);
+    assert.ok(session.methods().includes('Accessibility.getFullAXTree'));
+    assert.equal(result.snapshotId, '1');
+    assert.equal(result.nodeCount, 4);
     assert.ok(result.formattedText.includes('uid='));
     assert.ok(result.formattedText.includes('RootWebArea "Test Page"'));
     assert.ok(result.formattedText.includes('button "Submit"'));
     assert.ok(result.formattedText.includes('textbox "Username"'));
 
-    // Check UIDs are mapped
     const buttonUid = Array.from(result.idToNode.entries()).find(
       ([_, node]) => node.role === 'button',
     )?.[0];
-    assert.ok(buttonUid);
+    assert.equal(buttonUid, '1_3');
+    // 保留 backendDOMNodeId 绑定
+    assert.equal(result.idToNode.get(buttonUid!)?.backendDOMNodeId, 40);
 
-    // Resolve locator by UID
-    const locator = manager.getLocatorByUid(page as any, buttonUid);
-    assert.ok(locator);
+    const locator = await manager.getLocatorByUid(page, buttonUid!);
+    assert.equal(
+      (locator as unknown as {selector: string}).selector,
+      '#submit',
+    );
+  });
+
+  it('keeps the same uid for the same node across snapshots and prefixes new nodes with the new revision', async () => {
+    const firstTree = [
+      {
+        nodeId: '1',
+        role: 'RootWebArea',
+        name: 'Page',
+        backendDOMNodeId: 10,
+        childIds: ['2'],
+      },
+      {
+        nodeId: '2',
+        parentId: '1',
+        role: 'button',
+        name: 'Save',
+        backendDOMNodeId: 40,
+      },
+    ];
+    const session = createFakeCdpSession({
+      axNodes: firstTree,
+      selectors: {10: '#root', 40: '#save', 50: '#cancel'},
+    });
+    const page = createFakeCdpPage(session);
+    const manager = new PageSnapshotManager();
+
+    const first = await manager.capture(page);
+    const saveUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.name === 'Save',
+    )?.[0];
+    assert.equal(saveUid, '1_1');
+
+    // 第二份快照：同一节点（backendDOMNodeId 40）出现，且新增一个节点 50
+    session.setAxNodes([
+      {
+        nodeId: '1',
+        role: 'RootWebArea',
+        name: 'Page',
+        backendDOMNodeId: 10,
+        childIds: ['2', '3'],
+      },
+      {
+        nodeId: '2',
+        parentId: '1',
+        role: 'button',
+        name: 'Save',
+        backendDOMNodeId: 40,
+      },
+      {
+        nodeId: '3',
+        parentId: '1',
+        role: 'button',
+        name: 'Cancel',
+        backendDOMNodeId: 50,
+      },
+    ]);
+    const second = await manager.capture(page);
+
+    assert.equal(second.snapshotId, '2');
+    const saveUidAfter = Array.from(second.idToNode.entries()).find(
+      ([_, n]) => n.name === 'Save',
+    )?.[0];
+    assert.equal(saveUidAfter, saveUid, 'existing node keeps its uid');
+    const cancelUid = Array.from(second.idToNode.entries()).find(
+      ([_, n]) => n.name === 'Cancel',
+    )?.[0];
+    assert.ok(
+      cancelUid?.startsWith('2_'),
+      'new node uses the current revision',
+    );
   });
 
   it('throws helpful self-healing error when snapshot not taken or UID does not exist', async () => {
     const manager = new PageSnapshotManager();
-    const page = createMockPage({role: 'button', name: 'OK'});
+    const {page} = fakePageFor();
 
-    // Case 1: no snapshot captured yet
-    assert.throws(
-      () => {
-        manager.getLocatorByUid(page as any, 'invalid_uid');
-      },
-      {
-        message: /No snapshot found for the page/,
-      },
-    );
+    await assert.rejects(() => manager.getLocatorByUid(page, 'invalid_uid'), {
+      message: /No snapshot found for the page/,
+    });
 
-    // Case 2: snapshot captured, but UID not in it
-    await manager.capture(page as any);
-    assert.throws(
-      () => {
-        manager.getLocatorByUid(page as any, 'invalid_uid');
-      },
-      {
-        message: /Element uid "invalid_uid" not found/,
-      },
-    );
-  });
-
-  it('clears snapshots on demand or page reset', async () => {
-    const manager = new PageSnapshotManager();
-    const page = createMockPage({role: 'button', name: 'OK'});
-
-    const result = await manager.capture(page as any);
-    const uid = Array.from(result.idToNode.keys())[0];
-    assert.ok(manager.getLocatorByUid(page as any, uid));
-
-    manager.clear(page as any);
-
-    assert.throws(() => {
-      manager.getLocatorByUid(page as any, uid);
+    await manager.capture(page);
+    await assert.rejects(() => manager.getLocatorByUid(page, 'invalid_uid'), {
+      message: /Element uid "invalid_uid" not found/,
     });
   });
 
-  it('falls back to CDP Accessibility.getFullAXTree when page.accessibility is undefined (patchright v1.59+)', async () => {
-    const locatorsCalled: Array<{type: string; args: unknown[]}> = [];
-    let detached = false;
-    const mockCdpSession = {
-      send: async (method: string) => {
-        if (method === 'Accessibility.getFullAXTree') {
-          return {
-            nodes: [
-              {
-                nodeId: '1',
-                ignored: false,
-                role: {type: 'role', value: 'RootWebArea'},
-                name: {type: 'computedString', value: 'CDP Page'},
-                childIds: ['2'],
-              },
-              {
-                nodeId: '2',
-                parentId: '1',
-                ignored: true,
-                role: {type: 'internalRole', value: 'none'},
-                childIds: ['3', '4', '5'],
-              },
-              {
-                nodeId: '3',
-                parentId: '2',
-                ignored: false,
-                role: {type: 'role', value: 'heading'},
-                name: {type: 'computedString', value: 'Welcome'},
-                properties: [{name: 'level', value: {type: 'integer', value: 1}}],
-                childIds: ['6'],
-              },
-              {
-                nodeId: '6',
-                parentId: '3',
-                ignored: false,
-                role: {type: 'role', value: 'StaticText'},
-                name: {type: 'computedString', value: 'Welcome'},
-                childIds: [],
-              },
-              {
-                nodeId: '4',
-                parentId: '2',
-                ignored: false,
-                role: {type: 'role', value: 'button'},
-                name: {type: 'computedString', value: 'Submit'},
-                childIds: ['7'],
-              },
-              {
-                nodeId: '7',
-                parentId: '4',
-                ignored: false,
-                role: {type: 'role', value: 'StaticText'},
-                name: {type: 'computedString', value: 'Submit'},
-                childIds: [],
-              },
-              {
-                nodeId: '5',
-                parentId: '2',
-                ignored: false,
-                role: {type: 'role', value: 'textbox'},
-                name: {type: 'computedString', value: 'Email'},
-                value: {type: 'string', value: 'alice@example.com'},
-                properties: [
-                  {name: 'focused', value: {type: 'boolean', value: true}},
-                ],
-                childIds: [],
-              },
-            ],
-          };
-        }
-        return {};
-      },
-      detach: async () => {
-        detached = true;
-      },
-    };
-
-    const pageWithoutAccessibility = {
-      context: () => ({
-        newCDPSession: async () => mockCdpSession,
-      }),
-      getByRole: (role: string, options?: {name?: string | RegExp}) => {
-        locatorsCalled.push({type: 'getByRole', args: [role, options]});
-        return {role, options};
-      },
-      getByText: (text: string) => ({text}),
-      locator: (selector: string) => ({selector}),
-    };
-
+  it('clears snapshots on demand', async () => {
     const manager = new PageSnapshotManager();
-    const result = await manager.capture(pageWithoutAccessibility as any);
+    const {page} = fakePageFor();
 
-    assert.equal(detached, true);
-    assert.equal(result.root.name, 'CDP Page');
-    assert.equal(result.nodeCount, 4);
-    assert.ok(result.formattedText.includes('heading "Welcome" (level=1)'));
-    assert.ok(result.formattedText.includes('button "Submit"'));
-    assert.ok(
-      result.formattedText.includes(
-        'textbox "Email" value="alice@example.com" (focused)',
-      ),
-    );
-    assert.equal(result.formattedText.includes('Empty Document'), false);
+    const result = await manager.capture(page);
+    const uid = Array.from(result.idToNode.keys())[0]!;
+    assert.ok(await manager.getLocatorByUid(page, uid));
 
-    const buttonUid = Array.from(result.idToNode.entries()).find(
-      ([_, node]) => node.role === 'button',
-    )?.[0];
-    assert.ok(buttonUid);
-    manager.getLocatorByUid(pageWithoutAccessibility as any, buttonUid);
-    assert.equal(locatorsCalled[0]?.type, 'getByRole');
-    assert.equal(locatorsCalled[0]?.args[0], 'button');
+    manager.clear(page);
+
+    await assert.rejects(() => manager.getLocatorByUid(page, uid));
   });
 
+  it('invalidates old uids after main-frame navigation', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const result = await manager.capture(page);
+    const uid = Array.from(result.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    // 真实导航会替换文档（loaderId 变化）
+    session.setLoaderId('loader-2');
+    await manager.notifyMainFrameNavigated(page);
+
+    await assert.rejects(
+      () => manager.getLocatorByUid(page, uid),
+      (err: unknown) =>
+        err instanceof ToolError &&
+        err.code === ErrorCodes.UID_STALE &&
+        /因导航失效/.test(err.message),
+    );
+  });
+
+  it('keeps uids valid for same-document navigation (hash / pushState)', async () => {
+    const manager = new PageSnapshotManager();
+    const {page} = fakePageFor();
+    const first = await manager.capture(page);
+    const uid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    // 同文档导航不替换文档：loaderId 不变
+    await manager.notifyMainFrameNavigated(page);
+
+    const locator = await manager.getLocatorByUid(page, uid);
+    assert.equal(
+      (locator as unknown as {selector: string}).selector,
+      '#submit',
+    );
+  });
+
+  it('detects document replacement via loaderId change as a navigation', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const first = await manager.capture(page);
+    const uid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    session.setLoaderId('loader-2');
+    const second = await manager.capture(page);
+
+    // 新文档重新分配 uid（revision 2）
+    assert.equal(second.snapshotId, '2');
+    await assert.rejects(
+      () => manager.getLocatorByUid(page, uid),
+      (err: unknown) =>
+        err instanceof ToolError && err.code === ErrorCodes.UID_STALE,
+    );
+  });
+
+  it('falls back to role+name when the bound node is gone and exactly one candidate exists', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const first = await manager.capture(page);
+    const buttonUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    // 节点 40 已脱离 DOM（无选择器），但 role+name 唯一匹配到新节点 60
+    session.setSelectors({60: '#submit-new'});
+    session.setAxCandidates([
+      {role: 'button', name: 'Submit', backendDOMNodeId: 60},
+    ]);
+
+    const locator = await manager.getLocatorByUid(page, buttonUid);
+    assert.equal(
+      (locator as unknown as {selector: string}).selector,
+      '#submit-new',
+    );
+  });
+
+  it('reports UID_STALE when the bound node is gone and no role+name candidate exists', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const first = await manager.capture(page);
+    const buttonUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    session.setSelectors({});
+    session.setAxCandidates([]);
+
+    await assert.rejects(
+      () => manager.getLocatorByUid(page, buttonUid),
+      (err: unknown) =>
+        err instanceof ToolError && err.code === ErrorCodes.UID_STALE,
+    );
+  });
+
+  it('reports UID_AMBIGUOUS with candidatesCount when role+name matches several elements', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const first = await manager.capture(page);
+    const buttonUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    session.setSelectors({});
+    session.setAxCandidates([
+      {role: 'button', name: 'Submit', backendDOMNodeId: 60},
+      {role: 'button', name: 'Submit', backendDOMNodeId: 61},
+      {role: 'button', name: 'Submit', backendDOMNodeId: 62},
+    ]);
+
+    await assert.rejects(
+      () => manager.getLocatorByUid(page, buttonUid),
+      (err: unknown) =>
+        err instanceof ToolError &&
+        err.code === ErrorCodes.UID_AMBIGUOUS &&
+        err.context?.candidatesCount === 3,
+    );
+  });
+
+  it('renders cross-origin OOPIF as a placeholder node without expanding it', async () => {
+    const manager = new PageSnapshotManager();
+    const session = createFakeCdpSession({
+      axNodes: [
+        {
+          nodeId: '1',
+          role: 'RootWebArea',
+          name: 'Page',
+          backendDOMNodeId: 10,
+          childIds: ['2'],
+        },
+        {
+          nodeId: '2',
+          parentId: '1',
+          role: 'Iframe',
+          name: 'login-frame',
+          backendDOMNodeId: 70,
+        },
+      ],
+      // iframe 节点 70 属于主 frame 之外的 frame，且该 frame 不在主会话 frame 树中
+      nodeFrames: {10: 'main-frame', 70: 'oopif-frame'},
+      selectors: {10: '#root'},
+    });
+    const page = createFakeCdpPage(session);
+
+    const result = await manager.capture(page);
+    const iframeUid = Array.from(result.idToNode.entries()).find(
+      ([_, n]) => n.role === 'iframe',
+    )?.[0];
+    assert.ok(iframeUid, 'placeholder node exists');
+    const placeholder = result.idToNode.get(iframeUid!)!;
+    assert.equal(placeholder.oopifUrl, 'about:blank');
+    assert.ok(placeholder.oopifReason);
+    assert.ok(
+      result.formattedText.includes('iframe (oopif, not expanded) url='),
+    );
+    assert.equal(result.formattedText.includes('f0:'), false);
+  });
+
+  it('keeps VOM uids stable across snapshots for the same element', async () => {
+    const manager = new PageSnapshotManager();
+    const page = {
+      evaluate: async () => ({
+        viewport: {width: 800, height: 600},
+        nodes: [
+          {
+            id: 1,
+            parentId: null,
+            tag: 'button',
+            role: 'button',
+            name: 'Save',
+            selector: '#save',
+            paintOrder: 1,
+            position: 'static',
+            pointerEvents: 'auto',
+            clickable: true,
+            referenceable: true,
+            rect: {x: 0, y: 0, w: 100, h: 40},
+          },
+        ],
+      }),
+    };
+
+    const first = await manager.capture(page as any, {mode: 'vom'});
+    const firstUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.name === 'Save',
+    )?.[0];
+    assert.ok(firstUid);
+
+    const second = await manager.capture(page as any, {mode: 'vom'});
+    const secondUid = Array.from(second.idToNode.entries()).find(
+      ([_, n]) => n.name === 'Save',
+    )?.[0];
+    assert.equal(secondUid, firstUid, 'VOM uid stays stable across snapshots');
+  });
+
+  it('keeps same-process iframe content in the AX tree without OOPIF placeholder', async () => {
+    const manager = new PageSnapshotManager();
+    const session = createFakeCdpSession({
+      axNodes: [
+        {
+          nodeId: '1',
+          role: 'RootWebArea',
+          name: 'Page',
+          backendDOMNodeId: 10,
+          frameId: 'main-frame',
+          childIds: ['2', '3'],
+        },
+        {
+          nodeId: '2',
+          parentId: '1',
+          role: 'Iframe',
+          name: 'inline-frame',
+          backendDOMNodeId: 70,
+        },
+        {
+          nodeId: '3',
+          parentId: '1',
+          role: 'button',
+          name: 'Inner Button',
+          backendDOMNodeId: 80,
+          frameId: 'child-frame',
+        },
+      ],
+      childFrames: [{id: 'child-frame', url: 'https://example.test/inner'}],
+      nodeFrames: {10: 'main-frame', 70: 'child-frame', 80: 'child-frame'},
+      selectors: {10: '#root', 70: 'iframe', 80: '#inner'},
+    });
+    const page = createFakeCdpPage(session);
+
+    const result = await manager.capture(page);
+    assert.ok(result.formattedText.includes('button "Inner Button"'));
+    assert.equal(result.formattedText.includes('oopif, not expanded'), false);
+  });
+
+  it('does not call Accessibility.queryAXTree when the bound node resolves uniquely', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const first = await manager.capture(page);
+    const buttonUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    session.clearCalls();
+    const locator = await manager.getLocatorByUid(page, buttonUid);
+    assert.equal(
+      (locator as unknown as {selector: string}).selector,
+      '#submit',
+    );
+    assert.equal(
+      session.methods().includes('Accessibility.queryAXTree'),
+      false,
+      'no fallback candidate query when the bound node resolves',
+    );
+    assert.equal(
+      session.methods().includes('DOM.setAttributeValue'),
+      false,
+      'uid resolution never writes DOM attributes',
+    );
+    // 所有 Runtime 调用都必须限定在隔离 world 上下文内
+    for (const call of session.calls) {
+      if (call.method === 'Runtime.evaluate') {
+        assert.equal(
+          typeof call.params?.contextId,
+          'number',
+          'Runtime.evaluate must target the isolated world',
+        );
+      }
+    }
+  });
+
+  it('binds VOM uids to real DOM nodes (backendNodeId) when CDP is available', async () => {
+    const manager = new PageSnapshotManager();
+    const session = createFakeCdpSession({
+      domTree: [{backendNodeId: 40}, {backendNodeId: 41}],
+      selectors: {40: '#save'},
+    });
+    const page = createFakeCdpPage(session, {
+      evaluate: async () => ({
+        viewport: {width: 800, height: 600},
+        nodes: [
+          {
+            id: 1,
+            parentId: null,
+            tag: 'button',
+            role: 'button',
+            name: 'Save',
+            selector: '#save',
+            paintOrder: 1,
+            position: 'static',
+            pointerEvents: 'auto',
+            clickable: true,
+            referenceable: true,
+            rect: {x: 0, y: 0, w: 100, h: 40},
+          },
+        ],
+      }),
+    });
+
+    const first = await manager.capture(page, {mode: 'vom'});
+    const firstUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.name === 'Save',
+    )?.[0];
+    assert.ok(firstUid);
+    assert.ok(
+      session.methods().includes('DOM.getDocument'),
+      'VOM binding resolves backendNodeIds from the DOM tree',
+    );
+
+    const second = await manager.capture(page, {mode: 'vom'});
+    const secondUid = Array.from(second.idToNode.entries()).find(
+      ([_, n]) => n.name === 'Save',
+    )?.[0];
+    assert.equal(secondUid, firstUid);
+  });
 });

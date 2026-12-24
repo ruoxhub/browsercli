@@ -48,7 +48,7 @@ export interface ScriptDebuggerLike {
 export interface ScriptPageServices {
   ensureDebugger?(): Promise<ScriptDebuggerLike>;
   getSelectedFrameOrNull(): Frame | null;
-  getLocatorByUid(uid: string): Locator;
+  getLocatorByUid(uid: string): Promise<Locator>;
 }
 
 export type ScriptSaveFileFn = (
@@ -471,7 +471,7 @@ export async function runOnFrame(
   try {
     if (request.uidArgs?.length) {
       for (const uid of request.uidArgs) {
-        const locator = ctx.getLocatorByUid(uid);
+        const locator = await ctx.getLocatorByUid(uid);
         const handle = await locator.elementHandle();
         if (!handle) {
           throw createToolError(

@@ -131,7 +131,7 @@ export const takeScreenshot = definePageTool({
 
       const target =
         uid || selector
-          ? resolveTargetLocator(request.page, {
+          ? await resolveTargetLocator(request.page, {
               uid,
               selector,
               toolName: 'take_screenshot',

@@ -3,10 +3,22 @@
  * Copyright 2026 Browser-CLI
  * SPDX-License-Identifier: Apache-2.0
  */
-import type {Locator, Page} from 'patchright';
+import type {CDPSession, Locator, Page} from 'patchright';
 
 import {withCdpSession} from '../browser/cdpUtils.js';
 import {renderVom, type VomNode} from '../dom/vom.js';
+
+import {
+  countSelectorInIsolatedWorld,
+  queryAxCandidates,
+  readFrameTree,
+  resolveBackendNodeIdsByIndex,
+  resolveFrameByCdpId,
+  resolveNodeUniqueSelector,
+  uidAmbiguousError,
+  uidMissingStaleError,
+  uidNavigationStaleError,
+} from './uidResolver.js';
 
 export interface AXNode {
   role: string;
@@ -31,11 +43,19 @@ export interface AXNode {
   required?: boolean;
   selected?: boolean;
   children?: AXNode[];
+  /** CDP 后端节点 ID：uid 绑定与稳定化的基础。 */
+  backendDOMNodeId?: number;
+  /** CDP frameId：节点所属文档的 frame（用于隔离 world 解析）。 */
+  frameId?: string;
+  /** 跨域 OOPIF 占位节点：未展开时的目标 url 与原因。 */
+  oopifUrl?: string;
+  oopifReason?: string;
 }
 export interface SnapshotNode extends AXNode {
   id: string;
   children?: SnapshotNode[];
 }
+
 export interface TextSnapshotResult {
   snapshotId: string;
   root: SnapshotNode;
@@ -78,7 +98,7 @@ interface CdpAXValue {
   type?: string;
   value?: unknown;
 }
-interface CdpAXNode {
+export interface CdpAXNode {
   nodeId: string;
   ignored?: boolean;
   role?: CdpAXValue;
@@ -88,6 +108,20 @@ interface CdpAXNode {
   properties?: Array<{name: string; value?: CdpAXValue}>;
   parentId?: string;
   childIds?: string[];
+  backendDOMNodeId?: number;
+  frameId?: string;
+}
+
+/** 一次 AX 抓取的上下文：跨域 OOPIF 占位节点注入。 */
+export interface AxCaptureContext {
+  oopifByBackendId?: ReadonlyMap<number, string>;
+}
+
+export const OOPIF_PLACEHOLDER_LABEL = 'iframe (oopif, not expanded)';
+
+/** 生成跨域 OOPIF 占位节点文本（不实现 fN: 前缀展开）。 */
+export function formatOopifPlaceholder(url: string): string {
+  return `${OOPIF_PLACEHOLDER_LABEL} url=${url}`;
 }
 
 const UNINTERESTING_ROLES = new Set([
@@ -157,10 +191,14 @@ function mapCdpProperties(raw: CdpAXNode): Partial<AXNode> {
   return out;
 }
 
+/**
+ * 构建带 backendDOMNodeId 的 AX 树：保留节点绑定信息，并在跨域 OOPIF 位置注入占位节点。
+ */
 export function buildAxTreeFromCdpNodes(
   nodes: readonly CdpAXNode[],
   interestingOnly: boolean,
   maxDepth = 30,
+  capture: AxCaptureContext = {},
 ): AXNode | null {
   if (!Array.isArray(nodes) || nodes.length === 0) return null;
   const byId = new Map(nodes.map(n => [n.nodeId, n]));
@@ -180,12 +218,37 @@ export function buildAxTreeFromCdpNodes(
     const vr = raw.value?.value,
       value = typeof vr === 'string' || typeof vr === 'number' ? vr : undefined;
     const props = mapCdpProperties(raw);
+    const backendId =
+      typeof raw.backendDOMNodeId === 'number' && raw.backendDOMNodeId > 0
+        ? raw.backendDOMNodeId
+        : undefined;
+    const frameId = raw.frameId;
     const children: AXNode[] = [];
     if (Array.isArray(raw.childIds) && depth < maxDepth) {
       for (const cid of raw.childIds) {
         const c = byId.get(cid);
         if (c) children.push(...convert(c, depth + 1, name ?? parentName));
       }
+    }
+    const oopifUrl = backendId
+      ? capture.oopifByBackendId?.get(backendId)
+      : undefined;
+    const selfNode: AXNode = {
+      role,
+      ...(name !== undefined ? {name} : {}),
+      ...(value !== undefined ? {value} : {}),
+      ...(description !== undefined ? {description} : {}),
+      ...props,
+      ...(backendId !== undefined ? {backendDOMNodeId: backendId} : {}),
+      ...(frameId !== undefined ? {frameId} : {}),
+      ...(children.length ? {children} : {}),
+    };
+    if (oopifUrl !== undefined) {
+      selfNode.role = 'iframe';
+      selfNode.oopifUrl = oopifUrl;
+      selfNode.oopifReason = 'cross-origin OOPIF is not expanded';
+      delete selfNode.children;
+      return [selfNode];
     }
     if (interestingOnly && raw !== rootRaw) {
       if (raw.ignored || UNINTERESTING_ROLES.has(role)) return children;
@@ -200,27 +263,193 @@ export function buildAxTreeFromCdpNodes(
       )
         return children;
     }
-    return [
-      {
-        role,
-        ...(name !== undefined ? {name} : {}),
-        ...(value !== undefined ? {value} : {}),
-        ...(description !== undefined ? {description} : {}),
-        ...props,
-        ...(children.length ? {children} : {}),
-      },
-    ];
+    return [selfNode];
   };
   return convert(rootRaw, 0)[0] ?? null;
 }
 
+/**
+ * 通过 backendNodeId 在隔离 world 计算唯一选择器并返回 frame 级 Locator。
+ * 选择器唯一性已在隔离 world 内校验（querySelectorAll === 1），无需主 world 参与。
+ */
+async function locateBackendNode(
+  client: CDPSession,
+  page: Page,
+  backendNodeId: number,
+  frameIdHint?: string,
+): Promise<Locator | null> {
+  const selectorInfo = await resolveNodeUniqueSelector(
+    client,
+    backendNodeId,
+    frameIdHint,
+  );
+  if (!selectorInfo) return null;
+  const frame = await resolveFrameByCdpId(page, client, selectorInfo.frameId);
+  const locator = frame
+    ? frame.locator(selectorInfo.selector)
+    : page.locator(selectorInfo.selector);
+  // Playwright 的 CSS 引擎会穿透 open shadow root，唯一性以 locator 计数为准
+  const count = await locator.count().catch(() => 0);
+  return count === 1 ? locator : null;
+}
+
+/**
+ * 找出跨域 OOPIF 占位：`Accessibility.getFullAXTree` 只覆盖当前 target（主进程）的文档。
+ * iframe 元素的内容 frame 若不在本会话的 frame 树中，说明它是跨进程 OOPIF，用占位节点代替
+ * （不展开、不加 fN: 前缀）。
+ */
+async function detectOopifPlaceholders(
+  client: CDPSession,
+  frameTree: {orderedFrameIds: string[]; urls: Map<string, string>},
+  rawNodes: readonly CdpAXNode[],
+): Promise<Map<number, string> | undefined> {
+  const sameProcessFrames = new Set(frameTree.orderedFrameIds);
+  const result = new Map<number, string>();
+  for (const raw of rawNodes) {
+    const role = (cdpStr(raw.role) ?? '').toLowerCase();
+    if (role !== 'iframe' && role !== 'iframeelement') continue;
+    const backendId = raw.backendDOMNodeId;
+    if (typeof backendId !== 'number' || backendId <= 0) continue;
+    let contentFrameId: string | undefined;
+    let src: string | undefined;
+    try {
+      const described = (await client.send('DOM.describeNode', {
+        backendNodeId: backendId,
+        depth: 0,
+      })) as {node?: {frameId?: string; attributes?: string[]}};
+      contentFrameId = described?.node?.frameId;
+      const attrs = described?.node?.attributes ?? [];
+      for (let i = 0; i + 1 < attrs.length; i += 2) {
+        if (attrs[i] === 'src') src = attrs[i + 1];
+      }
+    } catch {
+      continue;
+    }
+    if (!contentFrameId || sameProcessFrames.has(contentFrameId)) continue;
+    result.set(
+      backendId,
+      frameTree.urls.get(contentFrameId) ?? src ?? 'about:blank',
+    );
+  }
+  return result.size > 0 ? result : undefined;
+}
+
+export interface UidBinding {
+  uid: string;
+  /** 绑定的 CDP backendDOMNodeId；VOM 绑定（无后端 ID）为 0。 */
+  backendNodeId: number;
+  role: string;
+  name?: string;
+  /** 首次分配 uid 时的 revision（uid 的 N 前缀）。 */
+  firstRevision: number;
+  /** 绑定产生时的导航代次：代次变化即失效。 */
+  generation: number;
+  /** VOM 模式记录的稳定键选择器（隔离 world 校验唯一性）。 */
+  selector?: string;
+  /** AX 节点所属 CDP frameId。 */
+  frameId?: string;
+}
+
+export interface PageSnapshotState {
+  revision: number;
+  /** 导航代次：主 frame 导航或文档替换时递增，旧代次 uid 一律失效。 */
+  navigationGeneration: number;
+  /** backendNodeId → uid 绑定（导航时清空）。 */
+  bindings: Map<number, UidBinding>;
+  /** 当前代次的 uid → 绑定。 */
+  uidToBinding: Map<string, UidBinding>;
+  /** 已被导航作废的 uid（有界，仅用于报「因导航失效」）。 */
+  invalidatedUids: Set<string>;
+  /** VOM 稳定键 → uid。 */
+  vomKeys: Map<string, string>;
+  nextVomCounter: number;
+  snapshot?: TextSnapshotResult;
+  lastLoaderId?: string;
+}
+
+/** 保留的作废 uid 上限（够覆盖一次导航后的重试窗口，同时限制内存增长）。 */
+const MAX_INVALIDATED_UIDS = 4096;
+
+const SNAPSHOT_STATE_DEFAULT = (): PageSnapshotState => ({
+  revision: 0,
+  navigationGeneration: 0,
+  bindings: new Map(),
+  uidToBinding: new Map(),
+  invalidatedUids: new Set(),
+  vomKeys: new Map(),
+  nextVomCounter: 0,
+});
+
 export class PageSnapshotManager {
-  private nextSnapshotId = 1;
-  private readonly pageSnapshots = new WeakMap<object, TextSnapshotResult>();
-  private readonly nodeLocators = new WeakMap<
-    object,
-    Map<string, {selector?: string}>
-  >();
+  private readonly states = new WeakMap<object, PageSnapshotState>();
+
+  private stateFor(page: Page): PageSnapshotState {
+    const key = page as unknown as object;
+    let state = this.states.get(key);
+    if (!state) {
+      state = SNAPSHOT_STATE_DEFAULT();
+      this.states.set(key, state);
+    }
+    return state;
+  }
+
+  /**
+   * 记录一次主 frame 导航 / 文档替换：清空 uid 绑定并递增导航代次。
+   * 供 BrowserPage 在 `framenavigated`（主 frame）时调用。
+   */
+  invalidateForNavigation(page: Page): void {
+    if (!page || typeof page !== 'object') return;
+    this.resetGeneration(this.stateFor(page));
+  }
+
+  /**
+   * 主 frame 发生 `framenavigated` 时的真实失效判定。
+   *
+   * Playwright 对同文档导航（hash 变更、pushState）也会发 `framenavigated`，直接用事件失效
+   * 会误伤 SPA 路由。这里比对 CDP 的 `loaderId`：只有文档被替换才作废旧 uid。
+   */
+  async notifyMainFrameNavigated(page: Page): Promise<void> {
+    if (!page || typeof page !== 'object') return;
+    const state = this.states.get(page as unknown as object);
+    if (!state) return;
+    let loaderId: string | undefined;
+    try {
+      loaderId = await withCdpSession(
+        page,
+        async client => (await readFrameTree(client)).loaderId,
+      );
+    } catch {
+      // 无 CDP 能力（测试替身）时退化为直接失效
+      this.resetGeneration(state);
+      state.lastLoaderId = undefined;
+      return;
+    }
+    if (
+      loaderId !== undefined &&
+      state.lastLoaderId !== undefined &&
+      loaderId === state.lastLoaderId
+    ) {
+      return;
+    }
+    this.resetGeneration(state);
+    state.lastLoaderId = loaderId;
+  }
+
+  private resetGeneration(state: PageSnapshotState): void {
+    state.navigationGeneration += 1;
+    for (const uid of state.uidToBinding.keys()) state.invalidatedUids.add(uid);
+    // 只保留最近一代作废 uid，避免长期累积
+    if (state.invalidatedUids.size > MAX_INVALIDATED_UIDS) {
+      state.invalidatedUids = new Set(
+        [...state.invalidatedUids].slice(-MAX_INVALIDATED_UIDS),
+      );
+    }
+    state.bindings.clear();
+    state.uidToBinding.clear();
+    state.vomKeys.clear();
+    state.nextVomCounter = 0;
+    state.snapshot = undefined;
+  }
 
   async capture(
     page: Page,
@@ -237,38 +466,82 @@ export class PageSnapshotManager {
   ): Promise<TextSnapshotResult> {
     const interestingOnly = options.interestingOnly ?? !options.verbose,
       maxDepth = options.maxDepth ?? 30;
-    const acc = (
-      page as Page & {
-        accessibility?: {
-          snapshot(o?: {interestingOnly?: boolean}): Promise<AXNode | null>;
-        };
-      }
-    ).accessibility;
+    const state = this.stateFor(page);
+    const revision = state.revision + 1;
+    state.revision = revision;
+
     let axRoot: AXNode | null = null;
-    if (typeof acc?.snapshot === 'function') {
-      axRoot = await acc.snapshot({interestingOnly});
-    } else if (
+    if (
       typeof page.context === 'function' &&
       typeof page.context()?.newCDPSession === 'function'
     ) {
-      axRoot = await withCdpSession(page, async client =>
-        buildAxTreeFromCdpNodes(
+      const captured = await withCdpSession(page, async client => {
+        const frameTree = await readFrameTree(client);
+        // 主 frame 文档替换（loaderId 变化）视为导航：清空绑定并递增代次
+        if (
+          frameTree.loaderId !== undefined &&
+          state.lastLoaderId !== undefined &&
+          frameTree.loaderId !== state.lastLoaderId
+        ) {
+          this.resetGeneration(state);
+        }
+        if (frameTree.loaderId !== undefined)
+          state.lastLoaderId = frameTree.loaderId;
+        const rawNodes =
           (
             (await client.send('Accessibility.getFullAXTree')) as {
               nodes?: CdpAXNode[];
             }
-          )?.nodes ?? [],
+          )?.nodes ?? [];
+        const oopif = await detectOopifPlaceholders(
+          client,
+          frameTree,
+          rawNodes,
+        );
+        const tree = buildAxTreeFromCdpNodes(
+          rawNodes,
           interestingOnly,
           maxDepth,
-        ),
-      );
+          {oopifByBackendId: oopif},
+        );
+        return {tree};
+      });
+      axRoot = captured.tree;
     }
-    const snapshotId = String(this.nextSnapshotId++),
+
+    const snapshotId = String(revision),
       idToNode = new Map<string, SnapshotNode>();
     let idCounter = 0;
+    const usedUids = new Set<string>();
     const assign = (node: AXNode, depth: number): SnapshotNode => {
-      const uid = `${snapshotId}_${idCounter++}`;
       const {children: _c, ...rest} = node;
+      let uid: string | undefined;
+      const backendNodeId = node.backendDOMNodeId;
+      if (typeof backendNodeId === 'number' && backendNodeId > 0) {
+        const existing = state.bindings.get(backendNodeId);
+        if (existing) {
+          uid = existing.uid;
+          existing.role = node.role;
+          if (node.name !== undefined) existing.name = node.name;
+        } else {
+          uid = `${revision}_${idCounter++}`;
+          const binding: UidBinding = {
+            uid,
+            backendNodeId,
+            role: node.role,
+            ...(node.name !== undefined ? {name: node.name} : {}),
+            ...(node.frameId !== undefined ? {frameId: node.frameId} : {}),
+            firstRevision: revision,
+            generation: state.navigationGeneration,
+          };
+          state.bindings.set(backendNodeId, binding);
+          state.uidToBinding.set(uid, binding);
+        }
+      } else {
+        uid = `${revision}_${idCounter++}`;
+      }
+      while (usedUids.has(uid)) uid = `${revision}_${idCounter++}`;
+      usedUids.add(uid);
       const snap: SnapshotNode = {...rest, id: uid};
       idToNode.set(uid, snap);
       snap.children =
@@ -288,7 +561,7 @@ export class PageSnapshotManager {
       formattedText: this.formatTree(root, options.verbose ?? false),
       nodeCount: idToNode.size,
     };
-    if (page && typeof page === 'object') this.pageSnapshots.set(page, result);
+    if (page && typeof page === 'object') state.snapshot = result;
     return result;
   }
 
@@ -296,7 +569,10 @@ export class PageSnapshotManager {
     page: Page,
     options: SnapshotOptions = {},
   ): Promise<TextSnapshotResult> {
-    const snapshotId = String(this.nextSnapshotId++);
+    const state = this.stateFor(page);
+    const revision = state.revision + 1;
+    state.revision = revision;
+    const snapshotId = String(revision);
     const evaluated = await page.evaluate(
       (): {
         viewport: {width: number; height: number};
@@ -399,19 +675,51 @@ export class PageSnapshotManager {
       {viewport: evaluated.viewport, nodes: evaluated.nodes as VomNode[]},
       {maxDepth: options.maxDepth},
     );
-    const idToNode = new Map<string, SnapshotNode>(),
-      locatorMap = new Map<string, {selector?: string}>();
+    // VOM uid 绑定真实 DOM 节点：用隔离 world 把元素序号换成 backendNodeId
+    const backendByRawId = new Map<number, number>();
+    if (
+      typeof page.context === 'function' &&
+      typeof page.context()?.newCDPSession === 'function' &&
+      vomResult.refs.length > 0
+    ) {
+      await withCdpSession(page, async client => {
+        const byIndex = await resolveBackendNodeIdsByIndex(client);
+        for (const ref of vomResult.refs) {
+          // VOM 的元素序号是 1-based（`document.querySelectorAll('*')` 下标 + 1）
+          const backendNodeId = byIndex.get(ref.backendNodeId - 1);
+          if (backendNodeId !== undefined) {
+            backendByRawId.set(ref.backendNodeId, backendNodeId);
+          }
+        }
+      });
+    }
+    const idToNode = new Map<string, SnapshotNode>();
+    const rootUid = this.bindVomNode(
+      state,
+      revision,
+      {role: 'WebArea', name: 'VOM Scene'},
+      undefined,
+    );
     const root: SnapshotNode = {
-      id: `${snapshotId}_0`,
+      id: rootUid,
       role: 'WebArea',
       name: 'VOM Scene',
       children: [],
     };
-    idToNode.set(root.id, root);
-    let uidCounter = 1;
+    idToNode.set(rootUid, root);
     for (const ref of vomResult.refs) {
-      const raw = rawById.get(ref.backendNodeId),
-        uid = `${snapshotId}_${uidCounter++}`;
+      const raw = rawById.get(ref.backendNodeId);
+      const backendNodeId = backendByRawId.get(ref.backendNodeId);
+      const uid = this.bindVomNode(
+        state,
+        revision,
+        {
+          role: raw?.role ?? ref.role ?? 'generic',
+          ...((raw?.name ?? ref.name) ? {name: raw?.name ?? ref.name} : {}),
+        },
+        raw?.selector,
+        backendNodeId,
+      );
       const snap: SnapshotNode = {
         id: uid,
         role: raw?.role ?? ref.role,
@@ -423,7 +731,6 @@ export class PageSnapshotManager {
       };
       idToNode.set(uid, snap);
       root.children!.push(snap);
-      locatorMap.set(uid, {selector: raw?.selector});
     }
     const result: TextSnapshotResult = {
       snapshotId,
@@ -432,51 +739,199 @@ export class PageSnapshotManager {
       formattedText: vomResult.text,
       nodeCount: idToNode.size,
     };
-    if (page && typeof page === 'object') {
-      this.pageSnapshots.set(page, result);
-      this.nodeLocators.set(page, locatorMap);
-    }
+    if (page && typeof page === 'object') state.snapshot = result;
     return result;
+  }
+
+  /**
+   * VOM 节点绑定：以 `selector`（或 role+name）作为稳定键复用 uid，
+   * 使同一真实 DOM 节点跨快照保持同一 uid。
+   */
+  private bindVomNode(
+    state: PageSnapshotState,
+    revision: number,
+    node: {role: string; name?: string},
+    selector?: string,
+    backendNodeId?: number,
+  ): string {
+    if (typeof backendNodeId === 'number' && backendNodeId > 0) {
+      const existing = state.bindings.get(backendNodeId);
+      if (existing) {
+        existing.role = node.role;
+        if (node.name !== undefined) existing.name = node.name;
+        if (selector !== undefined) existing.selector = selector;
+        return existing.uid;
+      }
+      const uid = `${revision}_${state.nextVomCounter}`;
+      state.nextVomCounter += 1;
+      const binding: UidBinding = {
+        uid,
+        backendNodeId,
+        role: node.role,
+        ...(node.name !== undefined ? {name: node.name} : {}),
+        ...(selector !== undefined ? {selector} : {}),
+        firstRevision: revision,
+        generation: state.navigationGeneration,
+      };
+      state.bindings.set(backendNodeId, binding);
+      state.uidToBinding.set(uid, binding);
+      if (selector) state.vomKeys.set(`selector:${selector}`, uid);
+      return uid;
+    }
+    const key = selector
+      ? `selector:${selector}`
+      : `ax:${node.role}:${node.name ?? ''}`;
+    const existingUid = state.vomKeys.get(key);
+    if (existingUid) {
+      const existing = state.uidToBinding.get(existingUid);
+      if (existing) {
+        existing.role = node.role;
+        if (node.name !== undefined) existing.name = node.name;
+        if (selector !== undefined) existing.selector = selector;
+      }
+      return existingUid;
+    }
+    const uid = `${revision}_${state.nextVomCounter}`;
+    state.nextVomCounter += 1;
+    state.vomKeys.set(key, uid);
+    const binding: UidBinding = {
+      uid,
+      backendNodeId: 0,
+      role: node.role,
+      ...(node.name !== undefined ? {name: node.name} : {}),
+      ...(selector !== undefined ? {selector} : {}),
+      firstRevision: revision,
+      generation: state.navigationGeneration,
+    };
+    state.uidToBinding.set(uid, binding);
+    return uid;
   }
 
   getSnapshot(page: Page): TextSnapshotResult | undefined {
     return page && typeof page === 'object'
-      ? this.pageSnapshots.get(page)
+      ? this.states.get(page as unknown as object)?.snapshot
       : undefined;
   }
 
-  getLocatorByUid(page: Page, uid: string): Locator {
-    const snapshot = this.getSnapshot(page);
-    if (!snapshot)
+  /**
+   * 解析 uid → 当前可用的 Locator。
+   *
+   * 流程：绑定节点 → 隔离 world 计算唯一选择器 → frame 级 Locator 并校验唯一性；
+   * 节点已失效或选择器不唯一时，按记录的 role+name 重新匹配（唯一→使用，零→失效，多→歧义）。
+   */
+  async getLocatorByUid(page: Page, uid: string): Promise<Locator> {
+    const state =
+      page && typeof page === 'object'
+        ? this.states.get(page as unknown as object)
+        : undefined;
+    if (!state) {
       throw new Error(
         'No snapshot found for the page. Please run take_snapshot first to capture page elements.',
       );
-    const node = snapshot.idToNode.get(uid);
-    if (!node)
+    }
+    const binding = state.uidToBinding.get(uid);
+    if (!binding && state.invalidatedUids.has(uid)) {
+      throw uidNavigationStaleError(uid);
+    }
+    if (binding && binding.generation !== state.navigationGeneration) {
+      throw uidNavigationStaleError(uid);
+    }
+    const snapshot = state.snapshot;
+    const node = snapshot?.idToNode.get(uid);
+    if (!binding && !node) {
+      if (!snapshot) {
+        throw new Error(
+          'No snapshot found for the page. Please run take_snapshot first to capture page elements.',
+        );
+      }
       throw new Error(
         `Element uid "${uid}" not found in page snapshot. The page content may have changed. Please run take_snapshot to refresh.`,
       );
-    const selector = this.nodeLocators.get(page)?.get(uid)?.selector;
-    if (selector) return page.locator(selector);
-    const lower = node.role?.toLowerCase() as
+    }
+    const role = binding?.role ?? node?.role;
+    const name =
+      binding?.name ?? (node?.name ? String(node.name).trim() : undefined);
+
+    if (
+      typeof page.context === 'function' &&
+      typeof page.context()?.newCDPSession === 'function'
+    ) {
+      const backendNodeId = binding?.backendNodeId;
+      const resolved = await withCdpSession(page, async client => {
+        // 1. VOM 绑定：先在隔离 world 校验记录的选择器仍唯一
+        if (binding?.selector) {
+          const count = await countSelectorInIsolatedWorld(
+            client,
+            binding.selector,
+          );
+          if (count === 1) return {locator: page.locator(binding.selector)};
+        }
+        // 2. AX 绑定：通过 backendNodeId 在隔离 world 计算当下唯一选择器
+        if (typeof backendNodeId === 'number' && backendNodeId > 0) {
+          const located = await locateBackendNode(
+            client,
+            page,
+            backendNodeId,
+            binding?.frameId,
+          );
+          if (located) return {locator: located};
+        }
+        // 3. 回退：按记录的 role+name 重新匹配（唯一候选 → 使用）
+        const candidates = await queryAxCandidates(client, role, name);
+        if (candidates.length === 1) {
+          const candidate = candidates[0]!;
+          const located = await locateBackendNode(
+            client,
+            page,
+            candidate.backendNodeId,
+            candidate.frameId,
+          );
+          if (located) return {locator: located};
+          return {
+            locator: this.roleNameLocator(page, role, name),
+          };
+        }
+        return {candidatesCount: candidates.length};
+      });
+      if (resolved.locator) return resolved.locator;
+      const candidatesCount =
+        'candidatesCount' in resolved ? (resolved.candidatesCount ?? 0) : 0;
+      if (candidatesCount > 1) {
+        throw uidAmbiguousError(uid, candidatesCount, role, name);
+      }
+      throw uidMissingStaleError(uid, role, name);
+    }
+
+    // 无 CDP 能力时（测试替身 / 降级）：直接用记录的 role+name 构造定位器
+    return this.roleNameLocator(page, role, name);
+  }
+
+  private roleNameLocator(
+    page: Page,
+    role: string | undefined,
+    name: string | undefined,
+  ): Locator {
+    const lower = role?.toLowerCase() as
       | Parameters<Page['getByRole']>[0]
       | undefined;
-    const role = lower && VALID_ROLES.has(lower) ? lower : undefined;
-    const name = node.name ? String(node.name).trim() : undefined;
-    if (role && name) return page.getByRole(role, {name, exact: false});
-    if (role) return page.getByRole(role);
+    const validRole = lower && VALID_ROLES.has(lower) ? lower : undefined;
+    if (validRole && name)
+      return page.getByRole(validRole, {name, exact: false});
+    if (validRole) return page.getByRole(validRole);
     if (name) return page.getByText(name, {exact: false});
     return page.locator(`[aria-label="${name ?? ''}"]`);
   }
 
   clear(page?: Page): void {
     if (page && typeof page === 'object') {
-      this.pageSnapshots.delete(page);
-      this.nodeLocators.delete(page);
+      this.states.delete(page as unknown as object);
     }
   }
 
   private formatTree(node: SnapshotNode, verbose: boolean, depth = 0): string {
+    if (node.oopifReason) {
+      return `${'  '.repeat(depth)}uid=${node.id} ${formatOopifPlaceholder(node.oopifUrl ?? 'about:blank')} (reason: ${node.oopifReason})`;
+    }
     const parts = [`uid=${node.id}`];
     if (node.role) parts.push(node.role);
     if (node.name) parts.push(`"${node.name.replace(/\n+/g, ' ')}"`);

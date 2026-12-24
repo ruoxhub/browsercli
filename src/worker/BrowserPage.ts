@@ -125,6 +125,8 @@ export class BrowserPage implements ContextPage {
     this.dialog = dialog;
   };
 
+  private readonly navigationHandler?: (frame: Frame) => void;
+
   constructor(id: string, rawPage: Page, deps: BrowserPageDeps) {
     this.id = id;
     this.rawPage = rawPage;
@@ -138,6 +140,15 @@ export class BrowserPage implements ContextPage {
       rawPage.once('close', () => {
         void this.dispose();
       });
+    }
+    if (typeof rawPage.on === 'function') {
+      this.navigationHandler = (frame: Frame) => {
+        // 仅主 frame 导航可能使 uid 失效；同进程子 frame 导航不影响主文档绑定。
+        if (typeof rawPage.mainFrame !== 'function') return;
+        if (frame !== rawPage.mainFrame()) return;
+        void this.snapshotManager.notifyMainFrameNavigated(this.rawPage);
+      };
+      rawPage.on('framenavigated', this.navigationHandler);
     }
   }
 
@@ -187,8 +198,8 @@ export class BrowserPage implements ContextPage {
     }
   }
 
-  getLocatorByUid(uid: string): Locator {
-    return this.snapshotManager.getLocatorByUid(this.rawPage, uid);
+  async getLocatorByUid(uid: string): Promise<Locator> {
+    return await this.snapshotManager.getLocatorByUid(this.rawPage, uid);
   }
 
   selectFrame(frame: Frame | null): void {
@@ -573,6 +584,13 @@ export class BrowserPage implements ContextPage {
     this.disposed = true;
 
     this.detachDialogListener();
+    if (this.navigationHandler && typeof this.rawPage.off === 'function') {
+      try {
+        this.rawPage.off('framenavigated', this.navigationHandler);
+      } catch {
+        // 页面已关闭
+      }
+    }
     this.dialog = undefined;
     this.selectedFrame = null;
 

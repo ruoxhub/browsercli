@@ -27,22 +27,27 @@ export function createScenarioAdapter(page: ContextPage): ScenarioAdapter {
     },
 
     resolveLocator(locator) {
-      const {locator: resolved} = resolveTargetLocator(page, {
-        uid: locator.uid,
-        selector: locator.selector,
-        toolName: 'run_scenario',
-      });
+      const target = () =>
+        resolveTargetLocator(page, {
+          uid: locator.uid,
+          selector: locator.selector,
+          toolName: 'run_scenario',
+        });
       return {
         async click() {
+          const {locator: resolved} = await target();
           await resolved.click();
         },
         async fill(value: string) {
+          const {locator: resolved} = await target();
           await resolved.fill(value);
         },
         async press(key: string) {
+          const {locator: resolved} = await target();
           await resolved.press(key);
         },
         async waitFor(options) {
+          const {locator: resolved} = await target();
           await resolved.waitFor(options);
         },
       };

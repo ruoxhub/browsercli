@@ -293,11 +293,14 @@ export const listEventListenersTool = definePageTool({
       );
     }
     const rawPage = request.page.rawPage;
-    const {locator, targetDescription} = resolveTargetLocator(request.page, {
-      uid,
-      selector,
-      toolName,
-    });
+    const {locator, targetDescription} = await resolveTargetLocator(
+      request.page,
+      {
+        uid,
+        selector,
+        toolName,
+      },
+    );
     let handle;
     try {
       handle = await locator.elementHandle({timeout: 5000});

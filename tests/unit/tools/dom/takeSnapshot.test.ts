@@ -4,16 +4,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  createFakeResponse,
-  createFakeToolContext,
-} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
-const globalPageSnapshotManager = new PageSnapshotManager();
 import {takeSnapshot} from '../../../../src/tools/dom.js';
+import {
+  createFakeResponse,
+  createFakeToolContext,
+} from '../../helpers/fakeBrowserFixtures.js';
+import {createFakeCdpSession} from '../../helpers/fakeCdpSession.js';
+
+const globalPageSnapshotManager = new PageSnapshotManager();
 
 function createMockContext(mockPage: any) {
   return createFakeToolContext({
@@ -33,17 +35,34 @@ function captureResponse() {
 
 describe('takeSnapshot tool', () => {
   it('captures accessibility tree, returns formatted tree and stores in snapshot manager', async () => {
-    const mockPage = {
-      accessibility: {
-        snapshot: async () => ({
+    const cdpSession = createFakeCdpSession({
+      axNodes: [
+        {
+          nodeId: '1',
           role: 'RootWebArea',
           name: 'Home',
-          children: [
-            {role: 'button', name: 'Login'},
-            {role: 'textbox', name: 'Search'},
-          ],
-        }),
-      },
+          backendDOMNodeId: 10,
+          childIds: ['2', '3'],
+        },
+        {
+          nodeId: '2',
+          parentId: '1',
+          role: 'button',
+          name: 'Login',
+          backendDOMNodeId: 20,
+        },
+        {
+          nodeId: '3',
+          parentId: '1',
+          role: 'textbox',
+          name: 'Search',
+          backendDOMNodeId: 30,
+        },
+      ],
+      selectors: {10: '#root', 20: '#login', 30: '#search'},
+    });
+    const mockPage = {
+      context: () => ({newCDPSession: async () => cdpSession}),
     };
 
     const context = createMockContext(mockPage);

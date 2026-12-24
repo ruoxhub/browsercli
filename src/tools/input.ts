@@ -262,7 +262,7 @@ export const click = definePageTool({
           response,
           () =>
             withDebuggerTrapBypass(request.page, async () => {
-              const {locator, targetDescription} = resolveTargetLocator(
+              const {locator, targetDescription} = await resolveTargetLocator(
                 request.page,
                 {
                   uid,
@@ -432,10 +432,13 @@ export const clickAt = definePageTool({
           }
 
           if (uid) {
-            const {locator, targetDescription} = resolveTargetLocator(ctx, {
-              uid,
-              toolName: 'click_at',
-            });
+            const {locator, targetDescription} = await resolveTargetLocator(
+              ctx,
+              {
+                uid,
+                toolName: 'click_at',
+              },
+            );
             const page = ctx.rawPage;
             if (!page) {
               throw createToolError(
@@ -592,12 +595,12 @@ export const drag = definePageTool({
         ctx,
         response,
         async () => {
-          const fromTarget = resolveTargetLocator(ctx, {
+          const fromTarget = await resolveTargetLocator(ctx, {
             uid: fromUid,
             selector: fromSelector,
             toolName: 'drag',
           });
-          const toTarget = resolveTargetLocator(ctx, {
+          const toTarget = await resolveTargetLocator(ctx, {
             uid: toUid,
             selector: toSelector,
             toolName: 'drag',
@@ -714,7 +717,7 @@ export const fill = definePageTool({
           response,
           () =>
             withDebuggerTrapBypass(request.page, async () => {
-              const {locator, targetDescription} = resolveTargetLocator(
+              const {locator, targetDescription} = await resolveTargetLocator(
                 request.page,
                 {
                   uid,
@@ -825,7 +828,7 @@ export const fillForm = definePageTool({
         () =>
           withDebuggerTrapBypass(ctx, async () => {
             for (const element of elements) {
-              const {locator} = resolveTargetLocator(ctx, {
+              const {locator} = await resolveTargetLocator(ctx, {
                 uid: element.uid,
                 selector: element.selector,
                 toolName: 'fill_form',
@@ -901,7 +904,7 @@ export const hover = definePageTool({
         request.page,
         response,
         async () => {
-          const {locator, targetDescription} = resolveTargetLocator(
+          const {locator, targetDescription} = await resolveTargetLocator(
             request.page,
             {
               uid,
@@ -1079,7 +1082,7 @@ export const uploadFile = definePageTool({
     const setFilesArg =
       resolvedFiles.length === 1 ? resolvedFiles[0] : resolvedFiles;
     const filesLabel = resolvedFiles.join(', ');
-    const {locator: loc, targetDescription} = resolveTargetLocator(ctx, {
+    const {locator: loc, targetDescription} = await resolveTargetLocator(ctx, {
       uid,
       selector,
       toolName: 'upload_file',
