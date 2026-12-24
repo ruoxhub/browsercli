@@ -161,6 +161,45 @@ describe('all-tools contract (Layer 1)', () => {
     );
   });
 
+  it('declares observe alongside includeSnapshot on every interactive tool', async () => {
+    const INTERACTIVE_WITH_OBSERVE = [
+      'click',
+      'click_at',
+      'drag',
+      'fill',
+      'fill_form',
+      'hover',
+      'press_key',
+      'upload_file',
+    ] as const;
+
+    const argNames = new Map<string, Set<string>>();
+    for (const entry of fullEntries) {
+      const meta = await loadToolMeta(entry);
+      if (!meta) continue;
+      argNames.set(meta.name, new Set(Object.keys(meta.argSpecs ?? {})));
+    }
+
+    for (const toolName of INTERACTIVE_WITH_OBSERVE) {
+      const names = argNames.get(toolName);
+      assert.ok(names, `tool ${toolName} is not registered`);
+      assert.ok(
+        names.has('includeSnapshot'),
+        `${toolName} must declare includeSnapshot`,
+      );
+      assert.ok(
+        names.has('observe'),
+        `${toolName} must declare the observe param (spec #29 increment 4)`,
+      );
+    }
+
+    // take_snapshot keeps its delta/since contract and gains no observe param.
+    const snapshotArgs = argNames.get('take_snapshot');
+    assert.ok(snapshotArgs?.has('delta'), 'take_snapshot must declare delta');
+    assert.ok(snapshotArgs?.has('since'), 'take_snapshot must declare since');
+    assert.equal(snapshotArgs?.has('observe'), false);
+  });
+
   it('does not expose any of the 26 pruned tools in workflow or full profile', async () => {
     const PRUNED_TOOLS = [
       'get_devtools_comments',

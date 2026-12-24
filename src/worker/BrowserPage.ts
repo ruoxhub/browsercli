@@ -60,6 +60,7 @@ import type {
   RequestInitiator,
   WebSocketData,
 } from '../modules/network/NetworkTypes.js';
+import type {ActionWindowProbe} from '../modules/observation/actionObservation.js';
 import type {
   ExtendedSnapshotOptions,
   PageSnapshotManager,
@@ -296,8 +297,54 @@ export class BrowserPage implements ContextPage {
       this.rawPage,
       this.cpuThrottlingRate,
       getNetworkMultiplierFromString(this.networkConditions),
+      this.createActionWindowProbe(),
     );
     return await helper.waitForEventsAfterAction(action, options);
+  }
+
+  /**
+   * 动作窗口观测探针：复用常驻 request / console 采集器订阅，只做稳定 ID 增量对比。
+   * 不新增任何监听器或 CDP 调用（spec #29 增量 4）。
+   */
+  private createActionWindowProbe(): ActionWindowProbe {
+    const requests = this.collectors;
+    let requestBaseline = new Set<number>();
+    let consoleBaseline = new Set<number>();
+    return {
+      mark: () => {
+        requestBaseline = new Set(
+          requests.getTrackedRequests(this.rawPage).map(t => t.stableId),
+        );
+        consoleBaseline = new Set(
+          requests.getTrackedConsoleMessages(this.rawPage).map(t => t.stableId),
+        );
+      },
+      collect: () => {
+        const windowRequests = requests
+          .getTrackedRequests(this.rawPage)
+          .filter(t => !requestBaseline.has(t.stableId));
+        const pageErrors: string[] = [];
+        for (const item of requests.getTrackedConsoleMessages(this.rawPage)) {
+          if (consoleBaseline.has(item.stableId)) continue;
+          const raw: unknown = item.message;
+          const message = raw as {
+            type?: () => string;
+            text?: () => string;
+            message?: string;
+          };
+          const isError =
+            raw instanceof Error ||
+            (typeof message?.type === 'function' && message.type() === 'error');
+          if (!isError) continue;
+          const text =
+            typeof message.text === 'function'
+              ? message.text()
+              : (message.message ?? String(raw));
+          if (text) pageErrors.push(text);
+        }
+        return {requests: windowRequests, pageErrors};
+      },
+    };
   }
 
   async waitForTextOnPage(params: {

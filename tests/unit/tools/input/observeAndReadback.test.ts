@@ -1,0 +1,584 @@
+/**
+ * @license
+ * Copyright 2026 Browser-CLI
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import type {WaitForEventsResult} from '../../../../src/modules/browser/WaitForHelper.js';
+import {
+  click,
+  clickAt,
+  drag,
+  fill,
+  fillForm,
+  hover,
+  pressKey,
+  uploadFile,
+} from '../../../../src/tools/input.js';
+import {ToolResponseAccumulator} from '../../../../src/worker/ToolResponse.js';
+
+/** 观察 observe 参数是否透传给等待助手，并返回可控的 wait 结果。 */
+function makeContext(waitResult: WaitForEventsResult | undefined) {
+  const calls: Array<{observe?: boolean}> = [];
+  return {
+    calls,
+    context: {
+      waitForEventsAfterAction: async (
+        action: (signal: AbortSignal) => Promise<unknown>,
+        options?: {observe?: boolean},
+      ) => {
+        calls.push({
+          ...(options?.observe !== undefined ? {observe: options.observe} : {}),
+        });
+        await action(new AbortController().signal);
+        return waitResult;
+      },
+    },
+  };
+}
+
+const OBSERVED_WAIT_RESULT: WaitForEventsResult = {
+  observation: {
+    waitedMs: 120,
+    settled: true,
+    requests: [
+      {
+        id: 1,
+        method: 'POST',
+        url: 'https://example.com/api/submit',
+        resourceType: 'xhr',
+        status: 200,
+      },
+    ],
+    pending: [],
+    failed: [],
+    pageErrors: [],
+  },
+};
+
+/** 无选中页面的 SessionContext 桩（materialize 只用 getSelectedBrowserPage）。 */
+const EMPTY_SESSION = {getSelectedBrowserPage: () => undefined};
+
+const INTERACTIVE_TOOLS = [
+  'click',
+  'click_at',
+  'drag',
+  'fill',
+  'fill_form',
+  'hover',
+  'press_key',
+  'upload_file',
+] as const;
+
+describe('interactive tools --observe parameter', () => {
+  it('declares a boolean observe parameter on every includeSnapshot tool', () => {
+    const tools = {
+      click,
+      clickAt,
+      drag,
+      fill,
+      fillForm,
+      hover,
+      pressKey,
+      uploadFile,
+    };
+    for (const name of INTERACTIVE_TOOLS) {
+      const tool =
+        tools[
+          {
+            click: 'click',
+            click_at: 'clickAt',
+            drag: 'drag',
+            fill: 'fill',
+            fill_form: 'fillForm',
+            hover: 'hover',
+            press_key: 'pressKey',
+            upload_file: 'uploadFile',
+          }[name] as keyof typeof tools
+        ];
+      const schema = tool.schema as Record<string, unknown>;
+      assert.ok('observe' in schema, `${name} is missing the observe param`);
+      assert.ok(
+        'includeSnapshot' in schema,
+        `${name} is missing includeSnapshot`,
+      );
+    }
+  });
+
+  it('forwards observe to waitForEventsAfterAction for click', async () => {
+    const {calls, context} = makeContext(OBSERVED_WAIT_RESULT);
+    const response = new ToolResponseAccumulator();
+    await click.handler(
+      {params: {selector: '#submit', observe: true}},
+      response,
+      {
+        ...context,
+        getSelectedFrame: () => ({
+          locator: () => ({click: async () => undefined}),
+        }),
+        getDebuggerContext: async () => ({isPaused: () => false}),
+      } as never,
+    );
+    assert.deepEqual(calls, [{observe: true}]);
+    assert.deepEqual(response.getObservationRequest(), {skipSnapshot: false});
+    assert.deepEqual(response.getWaitForResult(), OBSERVED_WAIT_RESULT);
+  });
+
+  it('does not enable observation when observe is not set', async () => {
+    const {calls, context} = makeContext(undefined);
+    const response = new ToolResponseAccumulator();
+    await click.handler({params: {selector: '#submit'}}, response, {
+      ...context,
+      getSelectedFrame: () => ({
+        locator: () => ({click: async () => undefined}),
+      }),
+      getDebuggerContext: async () => ({isPaused: () => false}),
+    } as never);
+    assert.deepEqual(calls, [{}]);
+    assert.equal(response.getObservationRequest(), undefined);
+  });
+
+  it('skips the snapshot delta part when a dialog opened during the action', async () => {
+    const {context} = makeContext({
+      dialogOpened: {type: 'alert', message: 'hi'},
+      observation: OBSERVED_WAIT_RESULT.observation,
+    });
+    const response = new ToolResponseAccumulator();
+    await click.handler(
+      {params: {selector: '#submit', observe: true}},
+      response,
+      {
+        ...context,
+        getSelectedFrame: () => ({
+          locator: () => ({click: async () => undefined}),
+        }),
+        getDebuggerContext: async () => ({isPaused: () => false}),
+      } as never,
+    );
+    assert.deepEqual(response.getObservationRequest(), {skipSnapshot: true});
+  });
+
+  it('reports requests even when a dialog opened', async () => {
+    const response = new ToolResponseAccumulator();
+    response.attachWaitForResult({
+      dialogOpened: {type: 'alert', message: 'hi'},
+      observation: OBSERVED_WAIT_RESULT.observation,
+    });
+    response.attachObservation({skipSnapshot: true});
+    // 无 BrowserPage：跳过快照，但仍汇总请求
+    await response.materialize(EMPTY_SESSION as never, undefined);
+    const content = response.getStructuredContent() as {
+      observation?: {requests: unknown[]; snapshot?: unknown};
+    };
+    assert.equal(content.observation?.requests.length, 1);
+    assert.equal(content.observation?.snapshot, undefined);
+  });
+
+  it('materializes observation with a snapshot delta from the latest revision', async () => {
+    const response = new ToolResponseAccumulator();
+    response.attachWaitForResult(OBSERVED_WAIT_RESULT);
+    response.attachObservation({});
+    const capturedOptions: unknown[] = [];
+    const fakePage = {
+      captureSnapshot: async (options?: unknown) => {
+        capturedOptions.push(options);
+        return {
+          snapshotId: '2',
+          revision: 2,
+          root: {role: 'WebArea', name: 'doc', id: '2_0'},
+          idToNode: new Map(),
+          formattedText: '',
+          nodeCount: 1,
+          delta: {
+            status: 'delta',
+            baseRevision: 1,
+            revision: 2,
+            added: 1,
+            removed: 0,
+            changed: 0,
+            entries: [
+              {
+                op: '+',
+                uid: '2_1',
+                role: 'button',
+                name: '提交',
+                path: 'WebArea',
+              },
+            ],
+          },
+        };
+      },
+    };
+    await response.materialize(EMPTY_SESSION as never, fakePage as never);
+    assert.deepEqual(capturedOptions, [{delta: true}]);
+    const content = response.getStructuredContent() as {
+      observation: {
+        waitedMs: number;
+        settled: boolean;
+        requests: unknown[];
+        pending: unknown[];
+        failed: unknown[];
+        pageErrors: unknown[];
+        snapshot: {status: string; lines: string[]; entries: unknown[]};
+      };
+    };
+    assert.equal(content.observation.waitedMs, 120);
+    assert.equal(content.observation.settled, true);
+    assert.equal(content.observation.snapshot.status, 'delta');
+    assert.equal(content.observation.snapshot.entries.length, 1);
+    assert.ok(
+      content.observation.snapshot.lines.some(line =>
+        line.startsWith('+ uid=2_1'),
+      ),
+    );
+  });
+
+  it('marks no_baseline when the page has no previous revision', async () => {
+    const response = new ToolResponseAccumulator();
+    response.attachWaitForResult(OBSERVED_WAIT_RESULT);
+    response.attachObservation({});
+    const fakePage = {
+      captureSnapshot: async () => ({
+        snapshotId: '1',
+        revision: 1,
+        root: {role: 'WebArea', name: 'doc', id: '1_0'},
+        idToNode: new Map(),
+        formattedText: '',
+        nodeCount: 1,
+        delta: {
+          status: 'full',
+          reason: 'no_baseline',
+          revision: 1,
+          added: 0,
+          removed: 0,
+          changed: 0,
+          entries: [],
+        },
+      }),
+    };
+    await response.materialize(EMPTY_SESSION as never, fakePage as never);
+    const content = response.getStructuredContent() as {
+      observation: {snapshot: {status: string; reason?: string}};
+    };
+    assert.equal(content.observation.snapshot.status, 'full');
+    assert.equal(content.observation.snapshot.reason, 'no_baseline');
+  });
+
+  it('still reports requests when the snapshot cannot be captured', async () => {
+    const response = new ToolResponseAccumulator();
+    response.attachWaitForResult(OBSERVED_WAIT_RESULT);
+    response.attachObservation({});
+    const fakePage = {
+      captureSnapshot: async () => {
+        throw new Error('page closed');
+      },
+    };
+    await response.materialize(EMPTY_SESSION as never, fakePage as never);
+    const content = response.getStructuredContent() as {
+      observation: {requests: unknown[]; snapshot?: unknown};
+    };
+    assert.equal(content.observation.requests.length, 1);
+    assert.equal(content.observation.snapshot, undefined);
+  });
+
+  it('surfaces page errors and failed requests in the observation payload', async () => {
+    const response = new ToolResponseAccumulator();
+    response.attachWaitForResult({
+      pageErrors: ['TypeError: boom'],
+      observation: {
+        waitedMs: 1500,
+        settled: false,
+        requests: [
+          {
+            id: 1,
+            method: 'GET',
+            url: 'https://example.com/api/slow',
+            resourceType: 'fetch',
+          },
+          {
+            id: 2,
+            method: 'GET',
+            url: 'https://example.com/api/500',
+            resourceType: 'xhr',
+            status: 500,
+            error: 'HTTP 500',
+          },
+        ],
+        pending: [
+          {
+            id: 1,
+            method: 'GET',
+            url: 'https://example.com/api/slow',
+            resourceType: 'fetch',
+          },
+        ],
+        failed: [
+          {
+            id: 2,
+            method: 'GET',
+            url: 'https://example.com/api/500',
+            resourceType: 'xhr',
+            status: 500,
+            error: 'HTTP 500',
+          },
+        ],
+        pageErrors: ['TypeError: boom'],
+      },
+    });
+    response.attachObservation({skipSnapshot: true});
+    await response.materialize(EMPTY_SESSION as never, undefined);
+    const content = response.getStructuredContent() as {
+      observation: {
+        waitedMs: number;
+        settled: boolean;
+        pending: unknown[];
+        failed: unknown[];
+        pageErrors: string[];
+      };
+    };
+    assert.equal(content.observation.waitedMs, 1500);
+    assert.equal(content.observation.settled, false);
+    assert.equal(content.observation.pending.length, 1);
+    assert.equal(content.observation.failed.length, 1);
+    assert.deepEqual(content.observation.pageErrors, ['TypeError: boom']);
+  });
+});
+
+describe('fill / fill_form / select read-back warnings', () => {
+  function fillFrame(probeResult: unknown, options?: {counts?: number[]}) {
+    const counts = options?.counts ?? [1];
+    let countCall = 0;
+    const locator = {
+      count: async () => counts[Math.min(countCall++, counts.length - 1)]!,
+      first: () => ({
+        evaluate: async (fn: unknown) => {
+          const fnText = String(fn);
+          // 填充前的类型探测（isSelect/isToggle）
+          if (fnText.includes('isSelect')) {
+            return {isSelect: true, isToggle: false};
+          }
+          // 敏感字段探测：与回读探针的字段类型保持一致
+          if (fnText.includes('probeFieldMeta')) {
+            const probe = probeResult as {type?: string} | undefined;
+            return {
+              type: probe?.type ?? 'text',
+              name: 'nick',
+              id: '',
+              autocomplete: '',
+            };
+          }
+          // 回读探针
+          return probeResult;
+        },
+      }),
+      fill: async () => undefined,
+      selectOption: async () => undefined,
+    };
+    const frame = {
+      locator: () => locator,
+      page: () => {
+        throw new Error('page() must not be used');
+      },
+    };
+    return {frame};
+  }
+
+  it('reports no warning when the read-back value matches', async () => {
+    const {frame} = fillFrame({kind: 'text', value: 'alice'});
+    const response = new ToolResponseAccumulator();
+    await fill.handler(
+      {params: {selector: '#name', value: 'alice'}},
+      response,
+      {getSelectedFrame: () => frame} as never,
+    );
+    assert.deepEqual(response.getReadbackWarnings(), []);
+    assert.equal(
+      (response.getStructuredContent() as {success: boolean}).success,
+      true,
+    );
+  });
+
+  it('reports value_truncated for a maxlength-clipped fill without changing success', async () => {
+    const {frame} = fillFrame({kind: 'text', value: 'abcdef', maxLength: 6});
+    const response = new ToolResponseAccumulator();
+    await fill.handler(
+      {params: {selector: '#name', value: 'abcdefghij'}},
+      response,
+      {getSelectedFrame: () => frame} as never,
+    );
+    assert.deepEqual(response.getReadbackWarnings(), [
+      {
+        code: 'value_truncated',
+        target: '#name',
+        expected: 'abcdefghij',
+        actual: 'abcdef',
+      },
+    ]);
+    await response.materialize(EMPTY_SESSION as never, undefined);
+    const content = response.getStructuredContent() as {
+      success: boolean;
+      warnings?: unknown[];
+    };
+    assert.equal(content.success, true);
+    assert.equal(content.warnings?.length, 1);
+  });
+
+  it('reports value_rewritten for a mask-rewritten value', async () => {
+    const {frame} = fillFrame({kind: 'text', value: '138****8000'});
+    const response = new ToolResponseAccumulator();
+    const locator = (frame as {locator: (s: string) => unknown}).locator(
+      '#phone',
+    );
+    await fill.handler({params: {uid: '1_4', value: '13800138000'}}, response, {
+      getLocatorByUid: async () => locator,
+    } as never);
+    assert.deepEqual(response.getReadbackWarnings(), [
+      {
+        code: 'value_rewritten',
+        uid: '1_4',
+        target: 'uid=1_4',
+        expected: '13800138000',
+        actual: '138****8000',
+      },
+    ]);
+  });
+
+  it('redacts password fields to lengths only', async () => {
+    const {frame} = fillFrame({kind: 'text', value: 'hunt', type: 'password'});
+    const response = new ToolResponseAccumulator();
+    await fill.handler(
+      {params: {selector: '#pwd', value: 'hunter2'}},
+      response,
+      {getSelectedFrame: () => frame} as never,
+    );
+    const warnings = response.getReadbackWarnings();
+    assert.deepEqual(warnings, [
+      {
+        code: 'value_rewritten',
+        target: '#pwd',
+        expected: 7,
+        actual: 4,
+      },
+    ]);
+    assert.equal(JSON.stringify(warnings).includes('hunter2'), false);
+  });
+
+  it('reports element_detached when the element vanished after fill', async () => {
+    const {frame} = fillFrame(undefined, {counts: [1, 0]});
+    const response = new ToolResponseAccumulator();
+    await fill.handler(
+      {params: {selector: '#name', value: 'alice'}},
+      response,
+      {getSelectedFrame: () => frame} as never,
+    );
+    assert.deepEqual(response.getReadbackWarnings(), [
+      {
+        code: 'element_detached',
+        target: '#name',
+        expected: 'alice',
+        actual: null,
+      },
+    ]);
+  });
+
+  it('reports navigated when the action window navigated', async () => {
+    const {frame} = fillFrame({kind: 'text', value: 'alice'});
+    const {context} = makeContext({navigatedToUrl: 'https://example.com/next'});
+    const response = new ToolResponseAccumulator();
+    await fill.handler(
+      {params: {selector: '#name', value: 'alice'}},
+      response,
+      {
+        ...context,
+        getSelectedFrame: () => frame,
+      } as never,
+    );
+    assert.deepEqual(response.getReadbackWarnings(), [
+      {
+        code: 'navigated',
+        target: '#name',
+        expected: 'alice',
+        actual: null,
+      },
+    ]);
+  });
+
+  it('accepts the selected option label as a match for select', async () => {
+    const {frame} = fillFrame({
+      kind: 'select',
+      value: 'cn',
+      alternates: ['中国'],
+    });
+    const response = new ToolResponseAccumulator();
+    await fill.handler(
+      {params: {selector: '#country', value: '中国'}},
+      response,
+      {getSelectedFrame: () => frame} as never,
+    );
+    assert.deepEqual(response.getReadbackWarnings(), []);
+  });
+
+  it('read-backs every field of fill_form and names the offending uid', async () => {
+    const probes: Record<string, unknown> = {
+      '#ok': {kind: 'text', value: 'alice'},
+      '#nick': {kind: 'text', value: 'abc', maxLength: 3},
+    };
+    const frame = {
+      locator: (selector: string) => ({
+        count: async () => 1,
+        first: () => ({
+          evaluate: async (fn: unknown) => {
+            const fnText = String(fn);
+            if (fnText.includes('isSelect')) return false;
+            if (fnText.includes('probeFieldMeta')) {
+              return {type: 'text', name: '', id: '', autocomplete: ''};
+            }
+            return probes[selector];
+          },
+        }),
+        fill: async () => undefined,
+        selectOption: async () => undefined,
+      }),
+      page: () => {
+        throw new Error('page() must not be used');
+      },
+    };
+    const response = new ToolResponseAccumulator();
+    await fillForm.handler(
+      {
+        params: {
+          elements: [
+            {selector: '#ok', value: 'alice'},
+            {selector: '#nick', value: 'abcdef'},
+          ],
+        },
+      },
+      response,
+      {getSelectedFrame: () => frame} as never,
+    );
+    assert.deepEqual(response.getReadbackWarnings(), [
+      {
+        code: 'value_truncated',
+        target: '#nick',
+        expected: 'abcdef',
+        actual: 'abc',
+      },
+    ]);
+  });
+
+  it('does not read back on click', async () => {
+    const response = new ToolResponseAccumulator();
+    const {context} = makeContext(OBSERVED_WAIT_RESULT);
+    await click.handler({params: {selector: '#submit'}}, response, {
+      ...context,
+      getSelectedFrame: () => ({
+        locator: () => ({click: async () => undefined}),
+      }),
+      getDebuggerContext: async () => ({isPaused: () => false}),
+    } as never);
+    assert.deepEqual(response.getReadbackWarnings(), []);
+  });
+});

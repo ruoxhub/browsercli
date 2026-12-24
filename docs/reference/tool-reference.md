@@ -1040,6 +1040,7 @@
 - `selector`
 - `dblClick`
 - `includeSnapshot`
+- `observe`
 - `timeoutMs`
 - `pageId`
 
@@ -1055,6 +1056,7 @@
 - `selector`
 - `dblClick`
 - `includeSnapshot`
+- `observe`
 - `pageId`
 
 ### `drag` — 拖拽元素
@@ -1068,6 +1070,7 @@
 - `fromSelector`
 - `toSelector`
 - `includeSnapshot`
+- `observe`
 - `pageId`
 
 ### `fill` — 填充输入
@@ -1080,6 +1083,7 @@
 - `selector`
 - `value`
 - `includeSnapshot`
+- `observe`
 - `timeoutMs`
 - `pageId`
 
@@ -1091,6 +1095,7 @@
 
 - `elements`
 - `includeSnapshot`
+- `observe`
 - `timeoutMs`
 - `pageId`
 
@@ -1113,6 +1118,7 @@
 - `uid`
 - `selector`
 - `includeSnapshot`
+- `observe`
 - `pageId`
 
 ### `press_key` — 按键
@@ -1123,6 +1129,7 @@
 
 - `key`
 - `includeSnapshot`
+- `observe`
 - `pageId`
 
 ### `scroll_by` — scroll_by
@@ -1146,6 +1153,7 @@
 - `filePath`
 - `filePaths`
 - `includeSnapshot`
+- `observe`
 - `pageId`
 
 ### `wait_for_element` — wait_for_element

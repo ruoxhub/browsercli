@@ -46,6 +46,7 @@ import type {
   ExtendedSnapshotOptions,
   TextSnapshotResult,
 } from '../modules/snapshot/PageSnapshotManager.js';
+import type {ReadbackWarning} from '../modules/snapshot/readback.js';
 import type {WasmCollector} from '../modules/wasm/WasmCollector.js';
 import {zod} from '../third_party/index.js';
 import type {
@@ -78,6 +79,11 @@ export type ToolConcurrency = 'exclusive' | 'page' | 'none';
  * - `'stateless'`: 离线/无浏览器依赖工具
  */
 export type ToolScope = 'page' | 'browser' | 'stateless';
+
+export interface ObservationAttachOptions {
+  /** 弹窗打开时跳过快照 delta 部分（仍汇报请求）。 */
+  skipSnapshot?: boolean;
+}
 
 export interface SnapshotParams {
   verbose?: boolean;
@@ -368,6 +374,12 @@ export interface Response {
   setListExtensions?(): void;
   includeSnapshot?(params?: SnapshotParams): void;
   attachWaitForResult?(result: WaitForEventsResult): void;
+  /** 读取已附加的等待结果（回读判定需要 navigatedToUrl）。 */
+  getWaitForResult?(): WaitForEventsResult | undefined;
+  /** 动作后观测（`--observe`）：materialize 阶段组装 observation 负载。 */
+  attachObservation?(options?: ObservationAttachOptions): void;
+  /** 回读 warning（fill/fill_form/select）：不改 success，仅随响应汇报。 */
+  attachReadbackWarnings?(warnings: ReadbackWarning[]): void;
   includeConsoleErrorsFrom?(page: Page): void;
   attachImage(value: ImageContentData): void;
 }

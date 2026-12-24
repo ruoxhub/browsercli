@@ -128,11 +128,21 @@ browsercli find_clickable_elements --filterText 登录
 browsercli reveal_in_devtools "#captcha" --durationMs 3000  # 高亮元素
 browsercli click 1_4                                      # 单击
 browsercli click 1_4 --dblClick --includeSnapshot         # 双击并返回新快照
+browsercli click 1_4 --observe                            # 动作后观测：同一次调用返回快照 delta + 请求/页面错误汇总
+# --observe 覆盖所有支持 --includeSnapshot 的交互工具（click/click_at/drag/fill/fill_form/hover/press_key/upload_file）
+# observation = {waitedMs, settled, requests[], pending[], failed[], pageErrors[], snapshot(delta)}
+# 动作结束后最多再等 1.5s 让窗口内 xhr/fetch/document 请求结束：结束→requests，超时→pending，失败→failed
+# 快照以页面最新 revision 为基线；没有基线时返回 status=full reason=no_baseline（不做动作前快照）
+# 弹窗打开时跳过快照部分，但仍汇报请求
 browsercli click "text=登录"                              # 定位器点击
 browsercli click_at 320 480                               # CDP 坐标点击（适用于 Canvas / 拦截场景）
 browsercli hover 1_4
 browsercli fill 1_5 "user@example.com"                    # 输入框/下拉框；复选框传 "true"/"false"
 browsercli fill_form '[{"uid":"1_5","value":"alice"},{"uid":"1_6","value":"secret"}]'
+# fill / fill_form / select 动作后会回读实际值，不一致时返回 warnings（不改 success）：
+#   {code, uid, expected, actual}，code ∈ value_truncated（被 maxlength 截断）/ value_rewritten（mask 或页面 JS 改写）
+#   / element_detached（元素已脱离）/ navigated（动作窗口内发生导航）；password 等敏感字段只给长度
+# contenteditable 按文本内容回读；click 不做回读
 browsercli press_key Enter
 browsercli press_key "Control+A" --includeSnapshot
 browsercli drag 1_7 1_9                                   # 拖拽（亦可 --fromSelector/--toSelector）

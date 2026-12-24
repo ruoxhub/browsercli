@@ -143,6 +143,15 @@ export class CollectorContextProvider {
     return found?.stableId ?? -1;
   }
 
+  /**
+   * 返回页面当前导航段内已记录的请求（含稳定 ID），供动作窗口观测增量对比。
+   * 只读：不触发任何额外 CDP 调用。
+   */
+  getTrackedRequests(page: Page | null): TrackedRequest[] {
+    if (!page) return [];
+    return this._networkCollector.getData(page, false);
+  }
+
   // ─── Console 数据查询 ────────────────────────────────
 
   async ensureConsoleEnabled(page: Page | null): Promise<void> {
@@ -188,6 +197,15 @@ export class CollectorContextProvider {
       (t: TrackedConsoleMessage) => t.message === message,
     );
     return found?.stableId ?? -1;
+  }
+
+  /**
+   * 返回页面当前导航段内已记录的 console / pageerror 条目（含稳定 ID），
+   * 供动作窗口观测增量对比。只读：不触发任何额外 CDP 调用。
+   */
+  getTrackedConsoleMessages(page: Page | null): TrackedConsoleMessage[] {
+    if (!page) return [];
+    return this._consoleCollector.getData(page, false);
   }
 
   // ─── WebSocket 数据查询 ──────────────────────────────
