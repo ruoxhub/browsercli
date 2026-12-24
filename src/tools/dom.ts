@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {formatSnapshotDelta} from '../formatters/snapshotFormatter.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {
   readSnapshot,
@@ -646,6 +647,20 @@ export const takeSnapshot = definePageTool({
       .describe(
         '可选：将快照文本保存到指定文件路径，而非全部内联输出到响应中。',
       ),
+    delta: zod
+      .boolean()
+      .optional()
+      .describe(
+        '是否只返回相对基线 revision 的增量（+ 新增 / - 删除 / ~ 属性变化，附一行祖先路径）。默认 false；仅 ax 模式支持。',
+      ),
+    since: zod
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        '指定比较基线的 revision 编号（取自之前的 take_snapshot 返回）；缺省使用页面最新 revision。需同时开启 delta。',
+      ),
   },
   handler: async (request, response, context) => {
     const {
@@ -653,11 +668,27 @@ export const takeSnapshot = definePageTool({
       verbose = false,
       interestingOnly = true,
       filePath,
+      delta = false,
+      since,
     } = request.params;
     if (!request.page.rawPage) {
       throw createToolError(ErrorCodes.PAGE_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
         toolName: 'take_snapshot',
       });
+    }
+    if (delta && mode === 'vom') {
+      throw createToolError(
+        ErrorCodes.VALIDATION,
+        'take_snapshot --delta 目前仅支持 ax 模式；vom 模式暂不支持 delta。',
+        {toolName: 'take_snapshot'},
+      );
+    }
+    if (since !== undefined && !delta) {
+      throw createToolError(
+        ErrorCodes.VALIDATION,
+        'take_snapshot --since 需要同时开启 --delta。',
+        {toolName: 'take_snapshot'},
+      );
     }
     const ctx = context;
     try {
@@ -665,7 +696,20 @@ export const takeSnapshot = definePageTool({
         mode,
         verbose,
         interestingOnly,
+        ...(delta ? {delta, since} : {}),
       });
+
+      const deltaPayload = snapshot.delta
+        ? formatSnapshotDelta(snapshot.delta)
+        : undefined;
+      // delta 模式下的文本大纲：delta 用 +/-/~ 行，full 用完整大纲，unchanged 无大纲
+      const deltaTextOutline = deltaPayload
+        ? snapshot.delta?.status === 'full'
+          ? snapshot.formattedText
+          : snapshot.delta?.status === 'unchanged'
+            ? undefined
+            : deltaPayload.lines.join('\n')
+        : undefined;
 
       if (filePath) {
         const data = new TextEncoder().encode(snapshot.formattedText);
@@ -673,8 +717,10 @@ export const takeSnapshot = definePageTool({
         response.setStructuredContent({
           success: true,
           snapshotId: snapshot.snapshotId,
+          revision: snapshot.revision,
           nodeCount: snapshot.nodeCount,
           savedPath: filename,
+          ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
         });
         return;
       }
@@ -682,8 +728,14 @@ export const takeSnapshot = definePageTool({
       response.setStructuredContent({
         success: true,
         snapshotId: snapshot.snapshotId,
+        revision: snapshot.revision,
         nodeCount: snapshot.nodeCount,
-        textOutline: snapshot.formattedText,
+        ...(deltaTextOutline !== undefined
+          ? {textOutline: deltaTextOutline}
+          : delta
+            ? {}
+            : {textOutline: snapshot.formattedText}),
+        ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
       });
     } catch (error) {
       throw createToolError(

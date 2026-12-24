@@ -1230,6 +1230,8 @@
 - `verbose`
 - `interestingOnly`
 - `filePath`
+- `delta`
+- `since`
 - `pageId`
 
 ## Screenshot

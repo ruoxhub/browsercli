@@ -9,6 +9,12 @@ import {withCdpSession} from '../browser/cdpUtils.js';
 import {renderVom, type VomNode} from '../dom/vom.js';
 
 import {
+  computeDelta,
+  flattenRevisionNodeSet,
+  type DeltaEntry,
+  type RevisionNode,
+} from './delta.js';
+import {
   countSelectorInIsolatedWorld,
   queryAxCandidates,
   readFrameTree,
@@ -56,12 +62,38 @@ export interface SnapshotNode extends AXNode {
   children?: SnapshotNode[];
 }
 
+export type SnapshotDeltaStatus = 'full' | 'unchanged' | 'delta';
+export type SnapshotDeltaReason =
+  | 'no_baseline'
+  | 'baseline_evicted'
+  | 'navigated'
+  | 'delta_too_large';
+
+/** `take_snapshot --delta` 的增量结果（相对某个基线 revision）。 */
+export interface SnapshotDeltaResult {
+  status: SnapshotDeltaStatus;
+  /** 仅 status=full 时出现。 */
+  reason?: SnapshotDeltaReason;
+  /** 基线 revision（status=delta/unchanged 时出现）。 */
+  baseRevision?: number;
+  /** 本次快照的 revision。 */
+  revision: number;
+  entries: DeltaEntry[];
+  added: number;
+  removed: number;
+  changed: number;
+}
+
 export interface TextSnapshotResult {
   snapshotId: string;
+  /** 本次快照的 revision（每次快照递增）。 */
+  revision: number;
   root: SnapshotNode;
   idToNode: Map<string, SnapshotNode>;
   formattedText: string;
   nodeCount: number;
+  /** 仅当请求 delta 时出现。 */
+  delta?: SnapshotDeltaResult;
 }
 export interface SnapshotOptions {
   interestingOnly?: boolean;
@@ -71,6 +103,10 @@ export interface SnapshotOptions {
 export type SnapshotMode = 'ax' | 'vom';
 export interface ExtendedSnapshotOptions extends SnapshotOptions {
   mode?: SnapshotMode;
+  /** 只返回相对基线的 delta（仅 AX 模式）。 */
+  delta?: boolean;
+  /** 指定比较基线 revision；缺省为页面最新 revision。 */
+  since?: number;
 }
 
 export interface InPageVomRawNode {
@@ -365,7 +401,20 @@ export interface PageSnapshotState {
   nextVomCounter: number;
   snapshot?: TextSnapshotResult;
   lastLoaderId?: string;
+  /** 最近 3 个 revision 的节点集合（按 uid 索引，最新在末尾）。 */
+  revisions: RevisionRecord[];
+  /** 最近一次因导航清空 revision 时的 revision 号（用于报告 navigated）。 */
+  navigatedAtRevision?: number;
 }
+
+export interface RevisionRecord {
+  revision: number;
+  generation: number;
+  nodes: Map<string, RevisionNode>;
+}
+
+/** 每页保留的 revision 上限。 */
+export const MAX_RETAINED_REVISIONS = 3;
 
 /** 保留的作废 uid 上限（够覆盖一次导航后的重试窗口，同时限制内存增长）。 */
 const MAX_INVALIDATED_UIDS = 4096;
@@ -378,6 +427,7 @@ const SNAPSHOT_STATE_DEFAULT = (): PageSnapshotState => ({
   invalidatedUids: new Set(),
   vomKeys: new Map(),
   nextVomCounter: 0,
+  revisions: [],
 });
 
 export class PageSnapshotManager {
@@ -444,11 +494,108 @@ export class PageSnapshotManager {
         [...state.invalidatedUids].slice(-MAX_INVALIDATED_UIDS),
       );
     }
+    if (state.revisions.length > 0) {
+      state.navigatedAtRevision = state.revision;
+    }
+    state.revisions = [];
     state.bindings.clear();
     state.uidToBinding.clear();
     state.vomKeys.clear();
     state.nextVomCounter = 0;
     state.snapshot = undefined;
+  }
+
+  private recordRevision(
+    state: PageSnapshotState,
+    revision: number,
+    root: SnapshotNode,
+  ): Map<string, RevisionNode> {
+    const nodes = flattenRevisionNodeSet(root);
+    state.revisions.push({
+      revision,
+      generation: state.navigationGeneration,
+      nodes,
+    });
+    while (state.revisions.length > MAX_RETAINED_REVISIONS) {
+      state.revisions.shift();
+    }
+    return nodes;
+  }
+
+  /**
+   * 解析 delta 基线并计算增量；基线不可用时退回 full 并给出原因。
+   */
+  private resolveDelta(
+    state: PageSnapshotState,
+    revision: number,
+    root: SnapshotNode,
+    since: number | undefined,
+  ): SnapshotDeltaResult {
+    const currentNodes = flattenRevisionNodeSet(root);
+    const fullLineCount = currentNodes.size;
+    const fullWithReason = (
+      reason: SnapshotDeltaReason,
+    ): SnapshotDeltaResult => ({
+      status: 'full',
+      reason,
+      revision,
+      entries: [],
+      added: 0,
+      removed: 0,
+      changed: 0,
+    });
+
+    let baseline: RevisionRecord | undefined;
+    if (since === undefined) {
+      baseline = state.revisions[state.revisions.length - 1];
+    } else {
+      baseline = state.revisions.find(r => r.revision === since);
+    }
+
+    if (!baseline) {
+      if (state.revisions.length === 0) {
+        if (
+          state.navigatedAtRevision !== undefined &&
+          (since === undefined || since <= state.navigatedAtRevision)
+        ) {
+          return fullWithReason('navigated');
+        }
+        return fullWithReason('no_baseline');
+      }
+      const oldest = state.revisions[0]!.revision;
+      if (
+        state.navigatedAtRevision !== undefined &&
+        since !== undefined &&
+        since <= state.navigatedAtRevision &&
+        since < oldest
+      ) {
+        return fullWithReason('navigated');
+      }
+      if (since !== undefined && since < oldest) {
+        return fullWithReason('baseline_evicted');
+      }
+      return fullWithReason('no_baseline');
+    }
+
+    if (baseline.generation !== state.navigationGeneration) {
+      return fullWithReason('navigated');
+    }
+
+    const computed = computeDelta(baseline.nodes, currentNodes, {
+      fullLineCount,
+    });
+    if (computed.status === 'too_large') {
+      return fullWithReason('delta_too_large');
+    }
+    return {
+      status: computed.status,
+      baseRevision: baseline.revision,
+      revision,
+      entries: computed.entries,
+      added: computed.added,
+      removed: computed.removed,
+      changed: computed.changed,
+    };
   }
 
   async capture(
@@ -462,7 +609,7 @@ export class PageSnapshotManager {
 
   private async captureAx(
     page: Page,
-    options: SnapshotOptions = {},
+    options: ExtendedSnapshotOptions = {},
   ): Promise<TextSnapshotResult> {
     const interestingOnly = options.interestingOnly ?? !options.verbose,
       maxDepth = options.maxDepth ?? 30;
@@ -556,12 +703,20 @@ export class PageSnapshotManager {
     );
     const result: TextSnapshotResult = {
       snapshotId,
+      revision,
       root,
       idToNode,
       formattedText: this.formatTree(root, options.verbose ?? false),
       nodeCount: idToNode.size,
     };
-    if (page && typeof page === 'object') state.snapshot = result;
+    if (page && typeof page === 'object') {
+      if (options.delta) {
+        // 基线必须取自「本次之前」的 revision，因此先计算 delta 再落盘本次 revision
+        result.delta = this.resolveDelta(state, revision, root, options.since);
+      }
+      this.recordRevision(state, revision, root);
+      state.snapshot = result;
+    }
     return result;
   }
 
@@ -734,12 +889,16 @@ export class PageSnapshotManager {
     }
     const result: TextSnapshotResult = {
       snapshotId,
+      revision,
       root,
       idToNode,
       formattedText: vomResult.text,
       nodeCount: idToNode.size,
     };
-    if (page && typeof page === 'object') state.snapshot = result;
+    if (page && typeof page === 'object') {
+      // VOM 暂不参与 revision/delta（spec #29 增量 2：仅 AX 模式支持 delta）
+      state.snapshot = result;
+    }
     return result;
   }
 

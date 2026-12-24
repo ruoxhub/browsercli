@@ -10,18 +10,93 @@
  * 供 DeclarativeResponse.materialize() 与快照工具共用。
  */
 
-import type {TextSnapshotResult} from '../modules/snapshot/PageSnapshotManager.js';
+import type {DeltaEntry, DeltaFieldChange} from '../modules/snapshot/delta.js';
+import type {
+  SnapshotDeltaResult,
+  TextSnapshotResult,
+} from '../modules/snapshot/PageSnapshotManager.js';
 
 export interface FormattedSnapshotInline {
   snapshotId: string;
+  revision: number;
   nodeCount: number;
   textOutline: string;
 }
 
 export interface FormattedSnapshotFile {
   snapshotId: string;
+  revision: number;
   nodeCount: number;
   filePath: string;
+}
+
+export interface FormattedSnapshotDeltaPayload {
+  status: SnapshotDeltaResult['status'];
+  reason?: SnapshotDeltaResult['reason'];
+  baseRevision?: number;
+  added: number;
+  removed: number;
+  changed: number;
+  entries: DeltaEntry[];
+  /** 简洁文本行（`+`/`-`/`~` 前缀），与 entries 一一对应。 */
+  lines: string[];
+}
+
+function formatFieldChange(field: DeltaFieldChange): string {
+  const show = (v: unknown) => (v === undefined ? '∅' : JSON.stringify(v));
+  return `${field.field}: ${show(field.before)} -> ${show(field.after)}`;
+}
+
+/** 单条 delta 条目的简洁文本行（`+`/`-`/`~` 前缀 + 一行祖先路径）。 */
+export function formatDeltaEntryLine(entry: DeltaEntry): string {
+  const parts = [`${entry.op} uid=${entry.uid}`, entry.role];
+  if (entry.name) parts.push(`"${entry.name.replace(/\n+/g, ' ')}"`);
+  if (entry.fields?.length) {
+    parts.push(entry.fields.map(formatFieldChange).join(', '));
+  }
+  parts.push(`(path: ${entry.path || 'root'})`);
+  return parts.join(' ');
+}
+
+/** 把 delta 结果渲染为文本行数组。 */
+export function formatSnapshotDeltaLines(delta: SnapshotDeltaResult): string[] {
+  if (delta.status === 'full') {
+    return [
+      `status=full reason=${delta.reason ?? 'no_baseline'} revision=${delta.revision}`,
+    ];
+  }
+  if (delta.status === 'unchanged') {
+    return [
+      `status=unchanged revision=${delta.revision} base=${delta.baseRevision ?? '-'}`,
+    ];
+  }
+  return [
+    `status=delta revision=${delta.revision} base=${delta.baseRevision ?? '-'} +${delta.added} -${delta.removed} ~${delta.changed}`,
+    ...delta.entries.map(formatDeltaEntryLine),
+  ];
+}
+
+/**
+ * 将 delta 结果物化为 structuredContent 片段 + 简洁文本行（ADR-0010）。
+ */
+export function formatSnapshotDelta(delta: SnapshotDeltaResult): {
+  payload: FormattedSnapshotDeltaPayload;
+  lines: string[];
+} {
+  const lines = formatSnapshotDeltaLines(delta);
+  const payload: FormattedSnapshotDeltaPayload = {
+    status: delta.status,
+    ...(delta.reason !== undefined ? {reason: delta.reason} : {}),
+    ...(delta.baseRevision !== undefined
+      ? {baseRevision: delta.baseRevision}
+      : {}),
+    added: delta.added,
+    removed: delta.removed,
+    changed: delta.changed,
+    entries: delta.entries,
+    lines,
+  };
+  return {payload, lines};
 }
 
 export function formatSnapshotInline(snapshot: TextSnapshotResult): {
@@ -31,6 +106,7 @@ export function formatSnapshotInline(snapshot: TextSnapshotResult): {
   return {
     payload: {
       snapshotId: snapshot.snapshotId,
+      revision: snapshot.revision,
       nodeCount: snapshot.nodeCount,
       textOutline: snapshot.formattedText,
     },
@@ -45,6 +121,7 @@ export function formatSnapshotSavedFile(
   return {
     payload: {
       snapshotId: snapshot.snapshotId,
+      revision: snapshot.revision,
       nodeCount: snapshot.nodeCount,
       filePath,
     },

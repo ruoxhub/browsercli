@@ -114,9 +114,11 @@ browsercli resize_page 1920 1080
 ## DOM 观察与交互（uid 来自 take_snapshot）
 
 ```bash
-browsercli take_snapshot                                  # 无障碍语义快照，拿 uid
+browsercli take_snapshot                                  # 无障碍语义快照，拿 uid（返回 revision）
 browsercli take_snapshot --mode vom                       # 视口遮挡剪枝，只保留可见交互层
 browsercli take_snapshot --verbose --filePath artifacts/snap.txt
+browsercli take_snapshot --delta                           # 相对上一 revision 的增量：+ 新增 / - 删除 / ~ 属性变化
+browsercli take_snapshot --delta --since 3                 # 指定基线 revision（每页仅保留最近 3 个）
 browsercli query_dom "role=button[name=\"提交\"]" --all --limit 20
 browsercli get_dom_structure --maxDepth 4
 browsercli find_clickable_elements --filterText 登录
