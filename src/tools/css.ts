@@ -89,7 +89,7 @@ export const getCssStyles = definePageTool({
       );
     }
 
-    const {locator, targetDescription} = resolveTargetLocator(ctx, {
+    const {locator, targetDescription} = await resolveTargetLocator(ctx, {
       uid,
       selector,
       toolName: 'get_css_styles',

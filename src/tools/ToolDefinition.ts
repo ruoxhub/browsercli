@@ -99,7 +99,7 @@ export interface ContextPage {
   readonly rawPage: Page;
   isClosed(): boolean;
   getSelectedFrameOrNull(): Frame | null;
-  getLocatorByUid(uid: string): Locator;
+  getLocatorByUid(uid: string): Promise<Locator>;
   recordHealthy(): void;
   selectFrame(frame: Frame | null): void;
   selectFrameByIdx(idx: number): Frame | null;

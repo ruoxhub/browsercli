@@ -52,6 +52,30 @@ export function classifyElementError(error: unknown): ClassifiedElementError {
   const errorName = readErrorName(error);
   const rawMessage = error instanceof Error ? error.message : String(error);
 
+  // 0. uid 解析错误（快照管理器抛出，保留候选数量上下文）
+  if (error instanceof ToolError) {
+    if (error.code === ErrorCodes.UID_AMBIGUOUS) {
+      const candidates = error.context?.candidatesCount;
+      return {
+        kind: 'permanent',
+        code: ErrorCodes.UID_AMBIGUOUS,
+        message: error.message,
+        suggestion: '重新运行 take_snapshot 获取唯一 uid 后再操作',
+        ...(typeof candidates === 'number'
+          ? {candidatesCount: candidates}
+          : {}),
+      };
+    }
+    if (error.code === ErrorCodes.UID_STALE) {
+      return {
+        kind: 'permanent',
+        code: ErrorCodes.UID_STALE,
+        message: error.message,
+        suggestion: 'uid 已失效（导航或元素消失），请重新运行 take_snapshot',
+      };
+    }
+  }
+
   // 1. 超时 / 0 匹配：优先比对稳定类名 Error.name === 'TimeoutError'，正则兜底
   if (
     errorName === 'TimeoutError' ||
@@ -149,15 +173,15 @@ export interface ResolveTargetOptions {
 /**
  * 解析交互目标定位器（支持 uid 与 selector 双模）。
  */
-export function resolveTargetLocator(
+export async function resolveTargetLocator(
   context: ContextPage,
   options: ResolveTargetOptions,
-): {locator: Locator; targetDescription: string} {
+): Promise<{locator: Locator; targetDescription: string}> {
   const {uid, selector, toolName = 'element_action'} = options;
 
   if (uid) {
     return {
-      locator: context.getLocatorByUid(uid),
+      locator: await context.getLocatorByUid(uid),
       targetDescription: `uid=${uid}`,
     };
   }

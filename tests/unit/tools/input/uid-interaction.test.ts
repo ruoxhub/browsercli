@@ -4,25 +4,28 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+import {click} from '../../../../src/tools/input.js';
+import {fill} from '../../../../src/tools/input.js';
+import {hover} from '../../../../src/tools/input.js';
 import {
   createFakeBrowserPage,
   createFakeFrame,
   createFakeResponse,
   createFakeToolContext,
 } from '../../helpers/fakeBrowserFixtures.js';
-import assert from 'node:assert/strict';
-import {describe, it} from 'node:test';
+import {createFakeCdpSession} from '../../helpers/fakeCdpSession.js';
 
-import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
 const globalPageSnapshotManager = new PageSnapshotManager();
-import {click} from '../../../../src/tools/input.js';
-import {fill} from '../../../../src/tools/input.js';
-import {hover} from '../../../../src/tools/input.js';
 
 function createMockPageAndFrame() {
   const actions: Array<{action: string; target: string; value?: unknown}> = [];
 
   const mockLocator = (targetName: string) => ({
+    count: async () => 1,
     click: async (opts?: unknown) => {
       actions.push({action: 'click', target: targetName, value: opts});
     },
@@ -40,17 +43,34 @@ function createMockPageAndFrame() {
     }),
   });
 
-  const mockPage = createFakeBrowserPage({
-    accessibility: {
-      snapshot: async () => ({
+  const cdpSession = createFakeCdpSession({
+    axNodes: [
+      {
+        nodeId: '1',
         role: 'RootWebArea',
         name: 'App',
-        children: [
-          {role: 'button', name: 'Submit'},
-          {role: 'textbox', name: 'Email'},
-        ],
-      }),
-    },
+        backendDOMNodeId: 10,
+        childIds: ['2', '3'],
+      },
+      {
+        nodeId: '2',
+        parentId: '1',
+        role: 'button',
+        name: 'Submit',
+        backendDOMNodeId: 20,
+      },
+      {
+        nodeId: '3',
+        parentId: '1',
+        role: 'textbox',
+        name: 'Email',
+        backendDOMNodeId: 30,
+      },
+    ],
+    selectors: {10: '#app', 20: '#submit', 30: '#email'},
+  });
+  const mockPage = createFakeBrowserPage({
+    context: () => ({newCDPSession: async () => cdpSession}),
     getByRole: (role: string, opts?: {name?: string}) =>
       mockLocator(`role=${role},name=${opts?.name}`),
     getByText: (text: string) => mockLocator(`text=${text}`),
@@ -65,8 +85,8 @@ function createMockPageAndFrame() {
   const mockContext = createFakeToolContext({
     page: mockPage,
     frame: mockFrame,
-    getLocatorByUid: (uid: string) =>
-      globalPageSnapshotManager.getLocatorByUid(mockPage as any, uid),
+    getLocatorByUid: async (uid: string) =>
+      await globalPageSnapshotManager.getLocatorByUid(mockPage as any, uid),
   });
   return {mockPage, mockFrame, mockContext, actions};
 }
