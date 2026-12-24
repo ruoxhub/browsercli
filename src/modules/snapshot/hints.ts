@@ -10,21 +10,14 @@
  * 不依赖 page / CDP / formatter，可在任意层单测。
  */
 
+import {TESTID_ATTRS} from './uidResolver.js';
+
 /** 需要消歧的可交互角色。 */
 export const HINT_INTERACTIVE_ROLES = new Set(
   'button link menuitem menuitemcheckbox menuitemradio option radio checkbox tab textbox combobox slider spinbutton searchbox switch'.split(
     ' ',
   ),
 );
-
-/** 节点自身标识属性（按优先级）。 */
-const TESTID_ATTRS = [
-  'data-testid',
-  'data-test-id',
-  'data-test',
-  'data-cy',
-  'data-qa',
-] as const;
 
 /** 祖先行容器：标签名或 role 命中即视为「所在行」。 */
 const ROW_TAGS = new Set(['li', 'tr', 'article']);
@@ -142,9 +135,9 @@ function ownClues(node: HintDomNode): Clue[] {
     }
   }
   const id = attrs.id?.trim();
-  if (id) clues.push({key: 'id', value: id});
   const name = attrs.name?.trim();
   if (name) clues.push({key: 'name', value: name});
+  if (id) clues.push({key: 'id', value: id});
   return clues;
 }
 

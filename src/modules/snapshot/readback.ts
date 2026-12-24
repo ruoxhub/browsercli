@@ -20,14 +20,34 @@ export type ReadbackWarningCode =
 
 export interface ReadbackWarning {
   code: ReadbackWarningCode;
-  /** 定位到的 uid（使用 selector 定位时省略）。 */
-  uid?: string;
+  /** 定位到的 uid；使用 selector 定位时为 null（保持字段始终存在）。 */
+  uid: string | null;
   /** 目标描述：`uid=1_4` 或选择器文本。 */
   target: string;
   /** 期望值；敏感字段为字符长度。 */
   expected: string | number;
   /** 回读到的实际值；敏感字段为字符长度，无法读取时为 null。 */
   actual: string | number | null;
+}
+
+const READBACK_WARNING_CODES = new Set<string>([
+  'value_truncated',
+  'value_rewritten',
+  'element_detached',
+  'navigated',
+]);
+
+/** structuredContent.warnings 条目的形状守卫（替代盲 cast）。 */
+export function isReadbackWarning(value: unknown): value is ReadbackWarning {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Partial<ReadbackWarning>;
+  return (
+    typeof candidate.code === 'string' &&
+    READBACK_WARNING_CODES.has(candidate.code) &&
+    typeof candidate.target === 'string'
+  );
 }
 
 /** 在隔离 world 中回读到的控件状态（由 `probeReadbackValue` 产出）。 */
@@ -150,11 +170,11 @@ function redact(value: string, sensitive: boolean): string | number {
 export function decideReadbackWarning(
   input: ReadbackDecisionInput,
 ): ReadbackWarning | undefined {
-  const {uid, target, expected, probe, navigated, detached} = input;
+  const {target, expected, probe, navigated, detached} = input;
   const sensitive =
     input.sensitive ?? (probe ? isSensitiveField(probe) : false);
   const base = {
-    ...(uid !== undefined ? {uid} : {}),
+    uid: input.uid ?? null,
     target,
   };
   const redactedExpected = redact(expected, sensitive);
@@ -202,27 +222,28 @@ export function decideReadbackWarning(
   };
 }
 
-/** 回读 warning 的简洁文本行（ADR-0010：与 structuredContent 同源）。 */
-export function formatReadbackWarningLines(
-  warnings: readonly ReadbackWarning[],
-): string[] {
-  return warnings.map(warning => {
-    const parts = [`warning: ${warning.code}`];
-    if (warning.uid !== undefined) parts.push(`uid=${warning.uid}`);
-    else parts.push(`target=${warning.target}`);
-    parts.push(`expected=${JSON.stringify(warning.expected)}`);
-    parts.push(`actual=${JSON.stringify(warning.actual)}`);
-    return parts.join(' ');
-  });
-}
-
 /** 回读所需的最小 Locator 接口（便于单测注入伪定位器）。 */
 export interface ReadbackLocator {
   count?(): Promise<number>;
-  first?(): {
-    evaluate?(fn: (el: Element) => unknown): Promise<unknown>;
-  };
-  evaluate?(fn: (el: Element) => unknown): Promise<unknown>;
+  first?(): ReadbackLocator;
+  /**
+   * 与 Playwright `Locator.evaluate` 同形：第三参数 `isolatedContext` 必须为 true，
+   * 回读探针只在隔离 world 中执行，页面 JS 无法观测（spec #29 用户故事 32）。
+   */
+  evaluate?(
+    fn: (el: Element) => unknown,
+    options?: {timeout?: number},
+    isolatedContext?: boolean,
+  ): Promise<unknown>;
+}
+
+/** 在隔离 world 中求值：显式传 `isolatedContext: true`，不依赖框架默认值。 */
+async function evaluateIsolated(
+  target: ReadbackLocator,
+  fn: (el: Element) => unknown,
+): Promise<unknown> {
+  if (typeof target.evaluate !== 'function') return undefined;
+  return await target.evaluate(fn, undefined, true);
 }
 
 export type ReadbackOutcome =
@@ -249,7 +270,7 @@ export async function readBackLocator(
     const target =
       typeof locator.first === 'function' ? locator.first() : locator;
     if (typeof target.evaluate !== 'function') return {status: 'unknown'};
-    const raw = await target.evaluate(probeReadbackValue as never);
+    const raw = await evaluateIsolated(target, probeReadbackValue);
     if (!raw || typeof raw !== 'object') return {status: 'unknown'};
     const probe = raw as ReadbackProbe;
     if (typeof probe.value !== 'string') return {status: 'unknown'};
@@ -298,7 +319,7 @@ export async function probeLocatorSensitivity(
     const target =
       typeof locator.first === 'function' ? locator.first() : locator;
     if (typeof target.evaluate !== 'function') return false;
-    const raw = await target.evaluate(probeFieldMeta as never);
+    const raw = await evaluateIsolated(target, probeFieldMeta);
     if (!raw || typeof raw !== 'object') return false;
     return isSensitiveField(raw as Record<string, string | undefined>);
   } catch {

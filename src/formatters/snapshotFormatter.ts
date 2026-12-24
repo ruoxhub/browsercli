@@ -10,7 +10,11 @@
  * 供 DeclarativeResponse.materialize() 与快照工具共用。
  */
 
-import type {DeltaEntry, DeltaFieldChange} from '../modules/snapshot/delta.js';
+import type {
+  DeltaEntry,
+  DeltaFieldChange,
+  SnapshotDeltaPayload,
+} from '../modules/snapshot/delta.js';
 import type {
   SnapshotDeltaResult,
   TextSnapshotResult,
@@ -45,17 +49,11 @@ export function collectSnapshotHints(
   return Object.keys(hints).length > 0 ? hints : undefined;
 }
 
-export interface FormattedSnapshotDeltaPayload {
-  status: SnapshotDeltaResult['status'];
-  reason?: SnapshotDeltaResult['reason'];
-  baseRevision?: number;
-  added: number;
-  removed: number;
-  changed: number;
-  entries: DeltaEntry[];
-  /** 简洁文本行（`+`/`-`/`~` 前缀），与 entries 一一对应。 */
-  lines: string[];
-}
+/**
+ * `take_snapshot --delta` / `--observe` 的 delta 负载。
+ * 结构与 modules 层共享（`SnapshotDeltaPayload`），此处仅保留历史导出名。
+ */
+export type FormattedSnapshotDeltaPayload = SnapshotDeltaPayload;
 
 function formatFieldChange(field: DeltaFieldChange): string {
   const show = (v: unknown) => (v === undefined ? '∅' : JSON.stringify(v));
@@ -146,5 +144,65 @@ export function formatSnapshotSavedFile(
       ...(hints ? {hints} : {}),
     },
     line: `Snapshot ${snapshot.snapshotId} (${snapshot.nodeCount} nodes) saved to ${filePath}`,
+  };
+}
+
+/** `take_snapshot` 的 structuredContent 负载（inline / saved 两种形态）。 */
+export interface SnapshotResultPayload {
+  success: true;
+  snapshotId: string;
+  revision: number;
+  nodeCount: number;
+  hints?: Record<string, string>;
+  /** 保存到文件时出现（不内联大纲）。 */
+  savedPath?: string;
+  /** 内联大纲：delta 模式为 `+`/`-`/`~` 行，unchanged 无大纲，非 delta 为完整大纲。 */
+  textOutline?: string;
+  /** 仅当请求 delta 时出现。 */
+  delta?: FormattedSnapshotDeltaPayload;
+}
+
+/**
+ * 将一次快照捕获物化为 `take_snapshot` 的 structuredContent（ADR-0010）。
+ *
+ * 四向决策（delta/full/unchanged/非 delta）与 filePath/inline 分支全部在此收束，
+ * 工具处理器只需保存文件然后调用一次 `setStructuredContent`。
+ */
+export function formatSnapshotResult(
+  snapshot: TextSnapshotResult,
+  options: {delta?: boolean; filePath?: string} = {},
+): {payload: SnapshotResultPayload; delta?: FormattedSnapshotDeltaPayload} {
+  const deltaPayload = snapshot.delta
+    ? formatSnapshotDelta(snapshot.delta)
+    : undefined;
+  const hints = collectSnapshotHints(snapshot);
+  const base = {
+    success: true as const,
+    snapshotId: snapshot.snapshotId,
+    revision: snapshot.revision,
+    nodeCount: snapshot.nodeCount,
+    ...(hints ? {hints} : {}),
+    ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
+  };
+  if (options.filePath) {
+    return {
+      payload: {...base, savedPath: options.filePath},
+      ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
+    };
+  }
+  // delta 模式下的文本大纲：delta 用 +/-/~ 行，full 用完整大纲，unchanged 无大纲
+  let textOutline: string | undefined;
+  if (deltaPayload) {
+    if (snapshot.delta?.status === 'full') {
+      textOutline = snapshot.formattedText;
+    } else if (snapshot.delta?.status === 'delta') {
+      textOutline = deltaPayload.lines.join('\n');
+    }
+  } else if (!options.delta) {
+    textOutline = snapshot.formattedText;
+  }
+  return {
+    payload: {...base, ...(textOutline !== undefined ? {textOutline} : {})},
+    ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
   };
 }

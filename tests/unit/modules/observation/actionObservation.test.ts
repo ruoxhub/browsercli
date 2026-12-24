@@ -7,15 +7,14 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import {formatObservationLines} from '../../../../src/formatters/observationFormatter.js';
 import {
   buildObservation,
-  formatObservationLines,
   isObservedResourceType,
   OBSERVATION_SETTLE_TIMEOUT_MS,
   type ActionWindowProbe,
   type ObservedRequestLike,
   observeActionWindow,
-  pickNewWindowEntries,
 } from '../../../../src/modules/observation/actionObservation.js';
 
 function fakeRequest(options: {
@@ -183,13 +182,6 @@ describe('action observation (pure)', () => {
     assert.equal(result.requests[0]!.url, 'https://example.com/api/late');
   });
 
-  it('picks only newly recorded collector entries for the action window', () => {
-    const before = [{stableId: 1}, {stableId: 2}];
-    const after = [{stableId: 1}, {stableId: 2}, {stableId: 3}];
-    assert.deepEqual(pickNewWindowEntries(before, after), [{stableId: 3}]);
-    assert.deepEqual(pickNewWindowEntries(after, after), []);
-  });
-
   it('builds a stable observation payload and concise text lines', () => {
     const observation = buildObservation({
       waitedMs: 42,
@@ -256,6 +248,32 @@ describe('action observation (pure)', () => {
     assert.ok(lines.some(line => line.includes('!HTTP 500')));
     assert.ok(lines.some(line => line.includes('pageerror: boom')));
     assert.ok(lines.some(line => line.includes('status=delta revision=2')));
+  });
+
+  it('keeps requests and page errors seen before a navigation inside the window', async () => {
+    // 模拟动作窗口内发生导航：第一次 collect 只看到导航前的条目，
+    // 之后 PageCollector 开了新桶，旧条目从“当前桶”里消失。
+    const beforeNav = fakeRequest({url: 'https://example.com/api/before'});
+    const afterNav = fakeRequest({url: 'https://example.com/api/after'});
+    const probe = scriptedProbe([
+      {
+        requests: [{stableId: 1, request: beforeNav}],
+        pageErrors: ['TypeError: pre-nav'],
+      },
+      {
+        requests: [{stableId: 2, request: afterNav}],
+        pageErrors: [],
+      },
+    ]);
+    const result = await observeActionWindow(probe, {
+      timeoutMs: 300,
+      pollIntervalMs: 10,
+    });
+    assert.deepEqual(result.requests.map(r => r.url).sort(), [
+      'https://example.com/api/after',
+      'https://example.com/api/before',
+    ]);
+    assert.deepEqual(result.pageErrors, ['TypeError: pre-nav']);
   });
 
   it('omits snapshot from the payload when no snapshot was captured', () => {

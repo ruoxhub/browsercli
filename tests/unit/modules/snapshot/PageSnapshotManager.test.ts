@@ -262,6 +262,74 @@ describe('PageSnapshotManager', () => {
     );
   });
 
+  it('verifies the role+name fallback locator matches exactly one element', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const first = await manager.capture(page);
+    const buttonUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    // 节点 40 已脱离 DOM，role+name 唯一候选 60，但隔离 world 算不出唯一选择器
+    session.setSelectors({});
+    session.setAxCandidates([
+      {role: 'button', name: 'Submit', backendDOMNodeId: 60},
+    ]);
+    const baseLocator = page.locator.bind(page);
+    const counts: number[] = [];
+    page.locator = (selector: string) => {
+      const base = baseLocator(selector) as {count: () => Promise<number>};
+      return {
+        ...base,
+        count: async () => {
+          // 第一次调用（locateBackendNode）失败，第二次是回退定位器校验
+          counts.push(1);
+          return 2;
+        },
+      };
+    };
+    page.getByRole = (role: string, opts?: {name?: string}) => ({
+      role,
+      opts,
+      count: async () => 2,
+    });
+
+    await assert.rejects(
+      () => manager.getLocatorByUid(page, buttonUid),
+      (err: unknown) =>
+        err instanceof ToolError &&
+        err.code === ErrorCodes.UID_AMBIGUOUS &&
+        err.context?.candidatesCount === 2,
+    );
+  });
+
+  it('reports UID_STALE with reason=detached when the fallback locator matches nothing', async () => {
+    const manager = new PageSnapshotManager();
+    const {session, page} = fakePageFor();
+    const first = await manager.capture(page);
+    const buttonUid = Array.from(first.idToNode.entries()).find(
+      ([_, n]) => n.role === 'button',
+    )?.[0];
+
+    session.setSelectors({});
+    session.setAxCandidates([
+      {role: 'button', name: 'Submit', backendDOMNodeId: 60},
+    ]);
+    page.getByRole = (role: string, opts?: {name?: string}) => ({
+      role,
+      opts,
+      count: async () => 0,
+    });
+
+    await assert.rejects(
+      () => manager.getLocatorByUid(page, buttonUid),
+      (err: unknown) =>
+        err instanceof ToolError &&
+        err.code === ErrorCodes.UID_STALE &&
+        err.context?.reason === 'detached',
+    );
+  });
+
   it('reports UID_STALE when the bound node is gone and no role+name candidate exists', async () => {
     const manager = new PageSnapshotManager();
     const {session, page} = fakePageFor();
@@ -276,7 +344,9 @@ describe('PageSnapshotManager', () => {
     await assert.rejects(
       () => manager.getLocatorByUid(page, buttonUid),
       (err: unknown) =>
-        err instanceof ToolError && err.code === ErrorCodes.UID_STALE,
+        err instanceof ToolError &&
+        err.code === ErrorCodes.UID_STALE &&
+        err.context?.reason === 'detached',
     );
   });
 

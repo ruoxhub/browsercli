@@ -267,6 +267,54 @@ describe('interactive tools --observe parameter', () => {
     assert.equal(content.observation.snapshot.reason, 'no_baseline');
   });
 
+  it('captures once when includeSnapshot and observe are both requested', async () => {
+    const response = new ToolResponseAccumulator();
+    response.attachWaitForResult(OBSERVED_WAIT_RESULT);
+    response.attachObservation({});
+    response.includeSnapshot();
+    const capturedOptions: unknown[] = [];
+    const fakePage = {
+      captureSnapshot: async (options?: unknown) => {
+        capturedOptions.push(options);
+        return {
+          snapshotId: '2',
+          revision: 2,
+          root: {role: 'WebArea', name: 'doc', id: '2_0'},
+          idToNode: new Map(),
+          formattedText: 'uid=2_0 WebArea "doc"',
+          nodeCount: 1,
+          delta: {
+            status: 'delta',
+            baseRevision: 1,
+            revision: 2,
+            added: 1,
+            removed: 0,
+            changed: 0,
+            entries: [
+              {
+                op: '+',
+                uid: '2_1',
+                role: 'button',
+                name: '提交',
+                path: 'WebArea',
+              },
+            ],
+          },
+        };
+      },
+    };
+    await response.materialize(EMPTY_SESSION as never, fakePage as never);
+    assert.equal(capturedOptions.length, 1, 'snapshot is captured once');
+    const content = response.getStructuredContent() as {
+      snapshot: {revision: number; textOutline: string};
+      observation: {snapshot: {status: string; baseRevision?: number}};
+    };
+    assert.equal(content.snapshot.revision, 2);
+    assert.equal(content.snapshot.textOutline, 'uid=2_0 WebArea "doc"');
+    assert.equal(content.observation.snapshot.status, 'delta');
+    assert.equal(content.observation.snapshot.baseRevision, 1);
+  });
+
   it('still reports requests when the snapshot cannot be captured', async () => {
     const response = new ToolResponseAccumulator();
     response.attachWaitForResult(OBSERVED_WAIT_RESULT);
@@ -412,6 +460,7 @@ describe('fill / fill_form / select read-back warnings', () => {
     assert.deepEqual(response.getReadbackWarnings(), [
       {
         code: 'value_truncated',
+        uid: null,
         target: '#name',
         expected: 'abcdefghij',
         actual: 'abcdef',
@@ -458,6 +507,7 @@ describe('fill / fill_form / select read-back warnings', () => {
     assert.deepEqual(warnings, [
       {
         code: 'value_rewritten',
+        uid: null,
         target: '#pwd',
         expected: 7,
         actual: 4,
@@ -477,6 +527,7 @@ describe('fill / fill_form / select read-back warnings', () => {
     assert.deepEqual(response.getReadbackWarnings(), [
       {
         code: 'element_detached',
+        uid: null,
         target: '#name',
         expected: 'alice',
         actual: null,
@@ -484,9 +535,12 @@ describe('fill / fill_form / select read-back warnings', () => {
     ]);
   });
 
-  it('reports navigated when the action window navigated', async () => {
+  it('reports navigated when the action window replaced the document', async () => {
     const {frame} = fillFrame({kind: 'text', value: 'alice'});
-    const {context} = makeContext({navigatedToUrl: 'https://example.com/next'});
+    const {context} = makeContext({
+      navigatedToUrl: 'https://example.com/next',
+      documentNavigated: true,
+    });
     const response = new ToolResponseAccumulator();
     await fill.handler(
       {params: {selector: '#name', value: 'alice'}},
@@ -499,11 +553,26 @@ describe('fill / fill_form / select read-back warnings', () => {
     assert.deepEqual(response.getReadbackWarnings(), [
       {
         code: 'navigated',
+        uid: null,
         target: '#name',
         expected: 'alice',
         actual: null,
       },
     ]);
+  });
+
+  it('does not warn navigated for same-document navigations (hash / pushState)', async () => {
+    const {frame} = fillFrame({kind: 'text', value: 'alice'});
+    const {context} = makeContext({
+      navigatedToUrl: 'https://example.com/#next',
+    });
+    const response = new ToolResponseAccumulator();
+    await fill.handler(
+      {params: {selector: '#name', value: 'alice'}},
+      response,
+      {...context, getSelectedFrame: () => frame} as never,
+    );
+    assert.deepEqual(response.getReadbackWarnings(), []);
   });
 
   it('accepts the selected option label as a match for select', async () => {
@@ -562,6 +631,7 @@ describe('fill / fill_form / select read-back warnings', () => {
     assert.deepEqual(response.getReadbackWarnings(), [
       {
         code: 'value_truncated',
+        uid: null,
         target: '#nick',
         expected: 'abcdef',
         actual: 'abc',

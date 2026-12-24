@@ -15,6 +15,10 @@ import {
   type HintDomGraph,
   type HintDomNode,
 } from '../../../../src/modules/snapshot/hints.js';
+import {
+  COMPUTE_UNIQUE_SELECTOR_FUNCTION,
+  TESTID_ATTRS,
+} from '../../../../src/modules/snapshot/uidResolver.js';
 
 function node(
   backendNodeId: number,
@@ -99,7 +103,9 @@ describe('deriveHint', () => {
   it('prefers own testid/name/id over descendant and ancestor clues', () => {
     const g = graph(
       [
-        node(40, 'button', {attributes: {'data-testid': 'del-123'}}),
+        node(40, 'button', {
+          attributes: {'data-testid': 'del-123', name: 'delete', id: 'del-1'},
+        }),
         node(50, 'svg'),
         node(51, 'use', {attributes: {href: '#icon-trash'}}),
         node(60, 'li', {attributes: {class: 'row'}, text: 'Order #123'}),
@@ -107,7 +113,19 @@ describe('deriveHint', () => {
       {40: 60, 50: 40, 51: 50},
     );
     const hint = deriveHint(40, g);
-    assert.equal(hint, 'testid:del-123; icon:icon-trash; in:Order #123');
+    // spec 顺序：testid → name → id
+    assert.equal(
+      hint,
+      'testid:del-123; name:delete; id:del-1; icon:icon-trash; in:Order #123',
+    );
+  });
+
+  it('orders own clues as testid then name then id', () => {
+    const g = graph(
+      [node(40, 'button', {attributes: {id: 'del-1', name: 'delete'}})],
+      {},
+    );
+    assert.equal(deriveHint(40, g), 'name:delete; id:del-1');
   });
 
   it('falls back to icon class names and image file names', () => {
@@ -174,6 +192,19 @@ describe('deriveHint', () => {
       {},
     );
     assert.equal(deriveHint(40, g), "testid:a'b,c");
+  });
+});
+
+describe('TESTID_ATTRS single source', () => {
+  it('hints and the isolated-world selector share one attribute list', () => {
+    assert.deepEqual(
+      [...TESTID_ATTRS],
+      ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'],
+    );
+    assert.ok(
+      COMPUTE_UNIQUE_SELECTOR_FUNCTION.includes(JSON.stringify(TESTID_ATTRS)),
+      'COMPUTE_UNIQUE_SELECTOR_FUNCTION must interpolate TESTID_ATTRS',
+    );
   });
 });
 

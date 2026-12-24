@@ -21,6 +21,17 @@ import {
 export const ISOLATED_WORLD_NAME = 'browsercli_uid_isolated_world';
 
 /**
+ * 节点自身标识属性（按优先级）。uid 选择器计算与 hint 推导共用同一份清单。
+ */
+export const TESTID_ATTRS = [
+  'data-testid',
+  'data-test-id',
+  'data-test',
+  'data-cy',
+  'data-qa',
+] as const;
+
+/**
  * 在隔离 world 中执行的唯一选择器计算函数（`this` 为已解析的 DOM 元素）。
  *
  * 优先级：`#id` → testid 类属性 → 逐级缩短的结构路径（`tag:nth-of-type(n)`）。
@@ -42,7 +53,7 @@ export const COMPUTE_UNIQUE_SELECTOR_FUNCTION = `function () {
     var idSel = '#' + esc(id);
     if (unique(idSel)) return idSel;
   }
-  var testAttrs = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
+  var testAttrs = ${JSON.stringify(TESTID_ATTRS)};
   for (var i = 0; i < testAttrs.length; i++) {
     var attr = testAttrs[i];
     var value = el.getAttribute && el.getAttribute(attr);
@@ -347,7 +358,7 @@ export function uidNavigationStaleError(uid: string): ToolError {
   );
 }
 
-export function uidMissingStaleError(
+export function uidDetachedError(
   uid: string,
   role?: string,
   name?: string,
@@ -357,8 +368,13 @@ export function uidMissingStaleError(
     .join(' ');
   return createToolError(
     ErrorCodes.UID_STALE,
-    `Element uid "${uid}" 已失效：绑定的节点已从 DOM 移除，且按 role+name 重新匹配未找到候选${target ? `（${target}）` : ''}。请重新运行 take_snapshot。`,
-    {uid, reason: 'missing', ...(role ? {role} : {}), ...(name ? {name} : {})},
+    `Element uid "${uid}" 已失效：绑定的节点已从 DOM 移除（detached），且按 role+name 重新匹配未找到候选${target ? `（${target}）` : ''}。请重新运行 take_snapshot。`,
+    {
+      uid,
+      reason: 'detached',
+      ...(role ? {role} : {}),
+      ...(name ? {name} : {}),
+    },
   );
 }
 

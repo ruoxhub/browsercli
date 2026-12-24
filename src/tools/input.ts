@@ -12,6 +12,7 @@ import type {WaitForEventsOptions} from '../modules/browser/WaitForHelper.js';
 import {
   checkReadback,
   probeLocatorSensitivity,
+  type ReadbackLocator,
   type ReadbackWarning,
 } from '../modules/snapshot/readback.js';
 import {zod} from '../third_party/index.js';
@@ -162,6 +163,8 @@ export async function fillElement(
 export interface InputActionOptions {
   includeSnapshot?: boolean;
   observe?: boolean;
+  /** 回读判定需要区分文档替换与同文档导航（仅 fill/fill_form/select 需要）。 */
+  trackDocumentNavigation?: boolean;
   waitOptions?: WaitForEventsOptions;
 }
 
@@ -183,9 +186,13 @@ export async function runInputAction<T>(
     if (typeof context.waitForEventsAfterAction !== 'function') {
       result = await action();
     } else {
-      const waitOptions = options.observe
-        ? {...options.waitOptions, observe: true}
-        : options.waitOptions;
+      const waitOptions = {
+        ...options.waitOptions,
+        ...(options.observe ? {observe: true} : {}),
+        ...(options.trackDocumentNavigation
+          ? {trackDocumentNavigation: true}
+          : {}),
+      };
       const waitResult = await context.waitForEventsAfterAction(async () => {
         result = await action();
       }, waitOptions);
@@ -214,10 +221,12 @@ export async function runInputAction<T>(
   return result;
 }
 
-/** 动作窗口内是否发生了主 frame 导航（回读判定用）。 */
+/**
+ * 动作窗口内是否发生了主 frame 文档替换（回读判定用）。
+ * 同文档导航（hash / pushState）不使回读失效，因此不再直接看 `navigatedToUrl`。
+ */
 function actionNavigated(response: Response): boolean {
-  const waitResult = response.getWaitForResult?.();
-  return Boolean(waitResult?.navigatedToUrl);
+  return response.wasDocumentNavigated?.() === true;
 }
 
 /**
@@ -226,7 +235,7 @@ function actionNavigated(response: Response): boolean {
  */
 async function collectReadbackWarning(params: {
   response: Response;
-  locator: unknown;
+  locator: ReadbackLocator;
   uid?: string;
   target: string;
   expected: string;
@@ -234,9 +243,8 @@ async function collectReadbackWarning(params: {
 }): Promise<ReadbackWarning | undefined> {
   const {response, locator, uid, target, expected, sensitive} = params;
   if (!response.attachReadbackWarnings) return undefined;
-  if (!locator || typeof locator !== 'object') return undefined;
   return await checkReadback({
-    locator: locator as never,
+    locator,
     ...(uid !== undefined ? {uid} : {}),
     target,
     expected,
@@ -244,6 +252,14 @@ async function collectReadbackWarning(params: {
     ...(sensitive !== undefined ? {sensitive} : {}),
   });
 }
+
+/** 动作后观测的 observe 参数定义（各交互工具共用，避免重复声明）。 */
+const observeSchema = zod
+  .boolean()
+  .optional()
+  .describe(
+    '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
+  );
 
 // ─── click.ts ────────────────────────────────────────────
 
@@ -287,12 +303,7 @@ export const click = definePageTool({
       .boolean()
       .optional()
       .describe('点击完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
     timeoutMs: browserTimeoutSchema('页面操作超时（毫秒，默认 10000）。'),
   },
   handler: async (request, response) => {
@@ -422,12 +433,7 @@ export const clickAt = definePageTool({
       .boolean()
       .optional()
       .describe('点击完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
   },
   handler: async (request, response) => {
     const {
@@ -633,12 +639,7 @@ export const drag = definePageTool({
       .boolean()
       .optional()
       .describe('拖拽完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
   },
   handler: async (request, response) => {
     const {fromUid, toUid, fromSelector, toSelector, includeSnapshot, observe} =
@@ -769,12 +770,7 @@ export const fill = definePageTool({
       .boolean()
       .optional()
       .describe('填充完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
     timeoutMs: browserTimeoutSchema('单次页面操作超时（毫秒，默认 10000）。'),
   },
   handler: async (request, response) => {
@@ -798,11 +794,11 @@ export const fill = definePageTool({
                 },
               );
               resolvedDescription = targetDescription;
-              const sensitive = await probeLocatorSensitivity(locator as never);
+              const sensitive = await probeLocatorSensitivity(locator);
               const result = await fillTargetLocator(locator, value, timeoutMs);
               return {...result, targetDescription, locator, sensitive};
             }),
-          {includeSnapshot, observe},
+          {includeSnapshot, observe, trackDocumentNavigation: true},
         );
 
       if (!found) {
@@ -885,12 +881,7 @@ export const fillForm = definePageTool({
       .boolean()
       .optional()
       .describe('填充完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
     timeoutMs: browserTimeoutSchema(
       '每个元素的单次页面操作超时（毫秒，默认 10000）。',
     ),
@@ -910,7 +901,7 @@ export const fillForm = definePageTool({
     const total = elements.length;
     let filled = 0;
     const targets: Array<{
-      locator: unknown;
+      locator: ReadbackLocator;
       uid?: string;
       target: string;
       value: string;
@@ -932,7 +923,7 @@ export const fillForm = definePageTool({
                   toolName: 'fill_form',
                 },
               );
-              const sensitive = await probeLocatorSensitivity(locator as never);
+              const sensitive = await probeLocatorSensitivity(locator);
               const result = await fillTargetLocator(
                 locator,
                 element.value,
@@ -950,7 +941,7 @@ export const fillForm = definePageTool({
               }
             }
           }),
-        {includeSnapshot, observe},
+        {includeSnapshot, observe, trackDocumentNavigation: true},
       );
 
       // 逐字段回读，warning 指明具体 uid（不改 success）
@@ -1018,12 +1009,7 @@ export const hover = definePageTool({
       .boolean()
       .optional()
       .describe('悬停完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
   },
   handler: async (request, response) => {
     const {uid, selector, includeSnapshot, observe} = request.params;
@@ -1090,12 +1076,7 @@ export const pressKey = definePageTool({
       .boolean()
       .optional()
       .describe('按键完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
   },
   handler: async (request, response) => {
     const {key, includeSnapshot, observe} = request.params;
@@ -1189,12 +1170,7 @@ export const uploadFile = definePageTool({
       .boolean()
       .optional()
       .describe('上传完成后是否附带最新页面无障碍树快照（默认 false）。'),
-    observe: zod
-      .boolean()
-      .optional()
-      .describe(
-        '动作后观测：返回本次动作引发的快照 delta（相对页面最新 revision）、请求与页面错误汇总（最多再等 1.5s 让请求结束）。默认 false。',
-      ),
+    observe: observeSchema,
   },
   handler: async (request, response) => {
     const {uid, selector, filePath, filePaths, includeSnapshot, observe} =

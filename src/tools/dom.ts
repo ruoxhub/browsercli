@@ -4,11 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  formatSnapshotDelta,
-  formatSnapshotInline,
-  formatSnapshotSavedFile,
-} from '../formatters/snapshotFormatter.js';
+import {formatSnapshotResult} from '../formatters/snapshotFormatter.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {
   readSnapshot,
@@ -703,48 +699,17 @@ export const takeSnapshot = definePageTool({
         ...(delta ? {delta, since} : {}),
       });
 
-      const deltaPayload = snapshot.delta
-        ? formatSnapshotDelta(snapshot.delta)
-        : undefined;
-      // delta 模式下的文本大纲：delta 用 +/-/~ 行，full 用完整大纲，unchanged 无大纲
-      const deltaTextOutline = deltaPayload
-        ? snapshot.delta?.status === 'full'
-          ? snapshot.formattedText
-          : snapshot.delta?.status === 'unchanged'
-            ? undefined
-            : deltaPayload.lines.join('\n')
-        : undefined;
-
+      // 文件保存是处理器唯一的副作用；负载物化统一由快照格式化器完成（ADR-0010）
+      let savedPath: string | undefined;
       if (filePath) {
         const data = new TextEncoder().encode(snapshot.formattedText);
-        const {filename} = await ctx.saveFile(data, filePath);
-        const formatted = formatSnapshotSavedFile(snapshot, filename);
-        response.setStructuredContent({
-          success: true,
-          snapshotId: formatted.payload.snapshotId,
-          revision: formatted.payload.revision,
-          nodeCount: formatted.payload.nodeCount,
-          ...(formatted.payload.hints ? {hints: formatted.payload.hints} : {}),
-          savedPath: filename,
-          ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
-        });
-        return;
+        savedPath = (await ctx.saveFile(data, filePath)).filename;
       }
-
-      const formatted = formatSnapshotInline(snapshot);
-      response.setStructuredContent({
-        success: true,
-        snapshotId: formatted.payload.snapshotId,
-        revision: formatted.payload.revision,
-        nodeCount: formatted.payload.nodeCount,
-        ...(formatted.payload.hints ? {hints: formatted.payload.hints} : {}),
-        ...(deltaTextOutline !== undefined
-          ? {textOutline: deltaTextOutline}
-          : delta
-            ? {}
-            : {textOutline: snapshot.formattedText}),
-        ...(deltaPayload ? {delta: deltaPayload.payload} : {}),
+      const formatted = formatSnapshotResult(snapshot, {
+        ...(delta ? {delta} : {}),
+        ...(savedPath !== undefined ? {filePath: savedPath} : {}),
       });
+      response.setStructuredContent(formatted.payload);
     } catch (error) {
       throw createToolError(
         ErrorCodes.RUNTIME,

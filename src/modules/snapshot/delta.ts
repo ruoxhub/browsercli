@@ -137,6 +137,33 @@ export interface DeltaComputation {
   changed: number;
 }
 
+/**
+ * `take_snapshot --delta` / `--observe` 输出的 delta 负载形态（structuredContent）。
+ *
+ * 与格式化器的文本行同源，由 `formatSnapshotDelta()` 物化；放在 modules 层是为了让
+ * observation 负载（modules）与格式化器（formatters）共享同一结构，避免
+ * modules → formatters 的反向依赖。
+ */
+export type SnapshotDeltaStatus = 'full' | 'unchanged' | 'delta';
+
+export type SnapshotDeltaReason =
+  | 'no_baseline'
+  | 'baseline_evicted'
+  | 'navigated'
+  | 'delta_too_large';
+
+export interface SnapshotDeltaPayload {
+  status: SnapshotDeltaStatus;
+  reason?: SnapshotDeltaReason;
+  baseRevision?: number;
+  added: number;
+  removed: number;
+  changed: number;
+  entries: DeltaEntry[];
+  /** 简洁文本行（`+`/`-`/`~` 前缀），与 entries 一一对应。 */
+  lines: string[];
+}
+
 /** delta 行数超过全量行数的 60% 时退回 full。 */
 export const DELTA_FULL_THRESHOLD = 0.6;
 

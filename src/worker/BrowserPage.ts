@@ -121,6 +121,8 @@ export class BrowserPage implements ContextPage {
   private screenRecorder: ScreenRecorderData | null = null;
   private focusEmulationRequested = false;
   private disposed = false;
+  /** 正在进行的主 frame 导航失效判定（异步读 loaderId），旧 uid 解析前需先等它落地。 */
+  private pendingNavigation?: Promise<void>;
 
   private readonly dialogHandler = (dialog: Dialog): void => {
     this.dialog = dialog;
@@ -147,7 +149,11 @@ export class BrowserPage implements ContextPage {
         // 仅主 frame 导航可能使 uid 失效；同进程子 frame 导航不影响主文档绑定。
         if (typeof rawPage.mainFrame !== 'function') return;
         if (frame !== rawPage.mainFrame()) return;
-        void this.snapshotManager.notifyMainFrameNavigated(this.rawPage);
+        // 同步标记待处理的导航，供立即发出的旧 uid 解析等待（避免 fire-and-forget 竞态）。
+        this.pendingNavigation = this.snapshotManager.notifyMainFrameNavigated(
+          this.rawPage,
+        );
+        void this.pendingNavigation.catch(() => undefined);
       };
       rawPage.on('framenavigated', this.navigationHandler);
     }
@@ -200,6 +206,13 @@ export class BrowserPage implements ContextPage {
   }
 
   async getLocatorByUid(uid: string): Promise<Locator> {
+    // 导航事件刚到时失效判定可能还在读 loaderId；先等它落地再解析，
+    // 否则紧跟在导航后的旧 uid 会绕过「因导航失效」直接解析成功或报其它错误。
+    if (this.pendingNavigation) {
+      const pending = this.pendingNavigation;
+      this.pendingNavigation = undefined;
+      await pending.catch(() => undefined);
+    }
     return await this.snapshotManager.getLocatorByUid(this.rawPage, uid);
   }
 
@@ -332,10 +345,9 @@ export class BrowserPage implements ContextPage {
             text?: () => string;
             message?: string;
           };
-          const isError =
-            raw instanceof Error ||
-            (typeof message?.type === 'function' && message.type() === 'error');
-          if (!isError) continue;
+          // 只把真正的页面 JS 异常当 pageErrors：`console.error(...)` 是普通日志，
+          // 不是异常；pageerror / Runtime.exceptionThrown 采集的条目是 Error 实例。
+          if (!(raw instanceof Error)) continue;
           const text =
             typeof message.text === 'function'
               ? message.text()
