@@ -10,6 +10,10 @@ import {describe, it} from 'node:test';
 import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
 import {takeSnapshot} from '../../../../src/tools/dom.js';
 import {
+  buildDomSnapshot,
+  duplicatedIconButtonDomSpecs,
+} from '../../helpers/domSnapshotFixture.js';
+import {
   createFakeResponse,
   createFakeToolContext,
 } from '../../helpers/fakeBrowserFixtures.js';
@@ -186,5 +190,64 @@ describe('takeSnapshot tool', () => {
         message: /当前没有活动的页面/,
       },
     );
+  });
+});
+
+describe('takeSnapshot tool control hints', () => {
+  it('surfaces hint in textOutline and structuredContent for duplicated icon buttons', async () => {
+    const cdpSession = createFakeCdpSession({
+      axNodes: [
+        {
+          nodeId: '1',
+          role: 'RootWebArea',
+          name: 'Hint Page',
+          backendDOMNodeId: 10,
+          childIds: ['2', '3'],
+        },
+        {
+          nodeId: '2',
+          parentId: '1',
+          role: 'button',
+          backendDOMNodeId: 40,
+        },
+        {
+          nodeId: '3',
+          parentId: '1',
+          role: 'button',
+          backendDOMNodeId: 41,
+        },
+      ],
+      selectors: {10: '#root', 40: '#del-1', 41: '#del-2'},
+      domSnapshot: buildDomSnapshot(duplicatedIconButtonDomSpecs()),
+    });
+    const mockPage = {
+      context: () => ({newCDPSession: async () => cdpSession}),
+    };
+    const context = createMockContext(mockPage);
+    const output = captureResponse();
+
+    await takeSnapshot.handler(
+      {params: {}} as any,
+      output.response as any,
+      context as any,
+    );
+
+    const outline = output.structuredContent.textOutline as string;
+    assert.ok(
+      outline.includes('hint="testid:del-123; icon:icon-trash; in:Order #123"'),
+      outline,
+    );
+    assert.ok(
+      outline.includes('hint="class:fa-trash; in:Order #456"'),
+      outline,
+    );
+    const hints = output.structuredContent.hints as Record<string, string>;
+    assert.equal(Object.keys(hints).length, 2);
+    assert.ok(
+      Object.values(hints).includes(
+        'testid:del-123; icon:icon-trash; in:Order #123',
+      ),
+    );
+    assert.ok(Object.values(hints).includes('class:fa-trash; in:Order #456'));
   });
 });

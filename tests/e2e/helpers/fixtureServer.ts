@@ -4,10 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import http, {
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http';
+import http, {type IncomingMessage, type ServerResponse} from 'node:http';
 import type {AddressInfo} from 'node:net';
 
 import {WebSocketServer} from 'ws';
@@ -29,14 +26,10 @@ export interface FixtureServerHandle {
 
 // Valid minimal 52-byte WebAssembly module exporting add(i32, i32) -> i32 and memory ("mem").
 const MINIMAL_ADD_WASM = Buffer.from([
-  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
-  0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
-  0x03, 0x02, 0x01, 0x00,
-  0x05, 0x03, 0x01, 0x00, 0x01,
-  0x07, 0x0d, 0x02,
-  0x03, 0x61, 0x64, 0x64, 0x00, 0x00,
-  0x03, 0x6d, 0x65, 0x6d, 0x02, 0x00,
-  0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b,
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x60, 0x02,
+  0x7f, 0x7f, 0x01, 0x7f, 0x03, 0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01,
+  0x07, 0x0d, 0x02, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00, 0x03, 0x6d, 0x65, 0x6d,
+  0x02, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b,
 ]);
 
 const HOME_HTML = `<!doctype html>
@@ -168,6 +161,27 @@ const CONSOLE_HTML = `<!doctype html>
     console.warn('e2e-warn-msg');
     console.error('e2e-error-msg');
   </script>
+</body>
+</html>`;
+
+const HINT_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>Hint Fixture</title></head>
+<body>
+  <h1>Hint Fixture</h1>
+  <svg style="display:none" aria-hidden="true"><symbol id="icon-trash"><path d="M0 0h4v4H0z"></path></symbol><symbol id="icon-edit"><path d="M0 0h4v4H0z"></path></symbol></svg>
+  <ul id="hint-rows">
+    <li class="row" data-row="1">
+      <span class="row-title">Order #123</span>
+      <button class="icon-btn" data-testid="del-123" onclick="window.__hinted = 'del-123'"><svg width="16" height="16"><use href="#icon-trash"></use></svg></button>
+    </li>
+    <li class="row" data-row="2">
+      <span class="row-title">Order #456</span>
+      <button class="icon-btn" onclick="window.__hinted = 'del-456'"><i class="fa fa-trash"></i></button>
+    </li>
+  </ul>
+  <div id="hint-out"></div>
+  <script>window.__hinted = '';</script>
 </body>
 </html>`;
 
@@ -346,6 +360,9 @@ export async function startFixtureServer(): Promise<FixtureServerHandle> {
         case '/console':
           sendText(res, 200, 'text/html; charset=utf-8', CONSOLE_HTML);
           return;
+        case '/hints':
+          sendText(res, 200, 'text/html; charset=utf-8', HINT_HTML);
+          return;
         case '/debug-target':
           sendText(res, 200, 'text/html; charset=utf-8', DEBUG_TARGET_HTML);
           return;
@@ -412,7 +429,9 @@ export async function startFixtureServer(): Promise<FixtureServerHandle> {
   wss.on('connection', ws => {
     ws.on('message', (data, isBinary) => {
       if (isBinary) {
-        const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+        const buf = Buffer.isBuffer(data)
+          ? data
+          : Buffer.from(data as ArrayBuffer);
         ws.send(buf, {binary: true});
       } else {
         const text = typeof data === 'string' ? data : data.toString('utf-8');

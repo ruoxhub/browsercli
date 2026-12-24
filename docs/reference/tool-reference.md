@@ -1222,7 +1222,7 @@
 
 ### `take_snapshot` — 获取页面语义快照
 
-**Description:** 获取当前页面的紧凑无障碍语义快照（TextSnapshot）。为每个交互控件分配数字 UID（如 1_4），可直接用于 click、fill、hover 等操作，支持保存到文件以节省上下文。
+**Description:** 获取当前页面的紧凑无障碍语义快照（TextSnapshot）。为每个交互控件分配数字 UID（如 1_4），可直接用于 click、fill、hover 等操作，支持保存到文件以节省上下文。名称为空或 role+name 重复的控件会附加 hint 消歧线索（如 hint="icon:icon-trash; in:订单 #123"）。
 
 **Parameters:**
 
