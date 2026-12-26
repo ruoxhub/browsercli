@@ -31,7 +31,10 @@ interface ToolResponseJson {
 
 function getStructured(res: {json: unknown}): Record<string, unknown> {
   const body = res.json as ToolResponseJson;
-  assert.ok(body.structuredContent, 'Expected structuredContent in JSON output');
+  assert.ok(
+    body.structuredContent,
+    'Expected structuredContent in JSON output',
+  );
   return body.structuredContent;
 }
 
@@ -91,7 +94,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       getStructured(list1).data as {
         pageInfos: Array<{pageId: string; url: string}>;
       }
-    ).pageInfos;
+    ).pageInfos.filter(p => !session.baselinePageIds.includes(p.pageId));
     assert.equal(pages1.length, 1);
     const firstPageId = pages1[0].pageId;
 
@@ -99,15 +102,14 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       ['new_page', '--url', `${server.baseUrl}/form`],
       envCtx,
     );
-    const secondPageId = (
-      getStructured(newPageRes).data as {pageId: string}
-    ).pageId;
+    const secondPageId = (getStructured(newPageRes).data as {pageId: string})
+      .pageId;
     assert.ok(secondPageId && secondPageId !== firstPageId);
 
     const list2 = await runCliJson(['list_pages'], envCtx);
     const pages2 = (
       getStructured(list2).data as {pageInfos: Array<{pageId: string}>}
-    ).pageInfos;
+    ).pageInfos.filter(p => !session.baselinePageIds.includes(p.pageId));
     assert.equal(pages2.length, 2);
 
     await runCliJson(['select_page', firstPageId], envCtx);
@@ -176,7 +178,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     const afterClose = await runCliJson(['list_pages'], envCtx);
     const pagesAfter = (
       getStructured(afterClose).data as {pageInfos: Array<{pageId: string}>}
-    ).pageInfos;
+    ).pageInfos.filter(p => !session.baselinePageIds.includes(p.pageId));
     assert.equal(pagesAfter.length, 1);
   });
 
@@ -281,14 +283,20 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
 
     await runCliJson(['click', '#btn-click'], envCtx);
     const c1 = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("status-text").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("status-text").textContent',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(c1), 'Clicked 1');
 
     await runCliJson(['hover', '#btn-hover'], envCtx);
     const cHover = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("status-text").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("status-text").textContent',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(cHover), 'Hovered');
@@ -313,7 +321,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     await runCliJson(['fill', '#name-input', 'SingleFill'], envCtx);
     await runCliJson(['press_key', 'Enter'], envCtx);
     const keyVal = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("key-result").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("key-result").textContent',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(keyVal), 'key:Enter');
@@ -327,14 +338,20 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     await runCliJson(['fill_form', '--elements', formElements], envCtx);
     await runCliJson(['click', '#submit-btn'], envCtx);
     const formRes = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("form-result").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("form-result").textContent',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(formRes), 'Alice|alice@example.com|true|admin');
 
     await runCliJson(['drag', '#drag-source', '#drag-target'], envCtx);
     const dragRes = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("drag-target").dataset.dropped'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("drag-target").dataset.dropped',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(dragRes), 'yes');
@@ -346,7 +363,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       envCtx,
     );
     const uploadRes = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("upload-result").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("upload-result").textContent',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(uploadRes), 'sample-upload.txt');
@@ -359,7 +379,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     fs.writeFileSync(uploadPosPath, 'e2e positional upload payload', 'utf-8');
     await runCliJson(['upload_file', '#file-input', uploadPosPath], envCtx);
     const uploadPosRes = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("upload-result").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("upload-result").textContent',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(uploadPosRes), 'sample-upload-pos.txt');
@@ -404,9 +427,20 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     assert.equal(alertEvents?.dialogOpened?.type, 'alert');
     assert.equal(alertEvents?.dialogOpened?.message, 'e2e-alert');
 
-    await runCliJson(['handle_dialog', '--action', 'accept'], envCtx);
+    const acceptRes = await runCliJson(
+      ['handle_dialog', '--action', 'accept'],
+      envCtx,
+    );
+    // 部分浏览器会自行关闭 JS 弹窗（如 fingerprint 版 Chromium）：此时 handle_dialog
+    // 清理幽灵状态并返回 alreadyDismissed，prompt() 直接返回 null
+    const browserAutoDismissesDialogs =
+      (getStructured(acceptRes).data as {alreadyDismissed?: boolean})
+        ?.alreadyDismissed === true;
     const alertOut = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("dialog-out").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("dialog-out").textContent',
+      ],
       envCtx,
     );
     assert.equal(getEvalValue(alertOut), 'alert-done');
@@ -417,16 +451,23 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       envCtx,
     );
     const promptOut = await runCliJson(
-      ['evaluate_script', '() => document.getElementById("dialog-out").textContent'],
+      [
+        'evaluate_script',
+        '() => document.getElementById("dialog-out").textContent',
+      ],
       envCtx,
     );
-    assert.equal(getEvalValue(promptOut), 'prompt:e2e-val');
+    assert.equal(
+      getEvalValue(promptOut),
+      browserAutoDismissesDialogs ? 'prompt:null' : 'prompt:e2e-val',
+    );
 
     const dlgPageRes = await runCliJson(
       ['new_page', '--url', `${server.baseUrl}/dialog`],
       envCtx,
     );
-    const dlgPageId = (getStructured(dlgPageRes).data as {pageId: string}).pageId;
+    const dlgPageId = (getStructured(dlgPageRes).data as {pageId: string})
+      .pageId;
     try {
       const inlinePrompt = await runCliJson(
         [
@@ -437,7 +478,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
         ],
         envCtx,
       );
-      assert.equal(getEvalValue(inlinePrompt), 'inline-ans');
+      assert.equal(
+        getEvalValue(inlinePrompt),
+        browserAutoDismissesDialogs ? null : 'inline-ans',
+      );
     } finally {
       await runCliJson(['close_page', dlgPageId], envCtx);
     }
@@ -482,7 +526,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     // emulation: resize_page & emulate
     await runCliJson(['resize_page', '1024', '768'], envCtx);
     const sizeCheck = await runCliJson(
-      ['evaluate_script', '() => ({w: window.innerWidth, h: window.innerHeight})'],
+      [
+        'evaluate_script',
+        '() => ({w: window.innerWidth, h: window.innerHeight})',
+      ],
       envCtx,
     );
     const sizeVal = getEvalValue(sizeCheck) as {w: number; h: number};
@@ -553,7 +600,14 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     );
   });
 
-  it('F18: covers all 5 extensions tools in an isolated session (install, list, reload, trigger_extension_action, uninstall)', async () => {
+  it('F18: covers all 5 extensions tools in an isolated session (install, list, reload, trigger_extension_action, uninstall)', async t => {
+    if (session.remote) {
+      // 远程接入已有浏览器时未由 browsercli 启动浏览器，无 Extensions CDP 域
+      t.skip(
+        'remote browser has no Extensions domain (needs --isolated launch)',
+      );
+      return;
+    }
     const extSession = await startIsolatedBrowserSession('t1-ext', {
       profile: 'full',
       initialUrl: `${server.baseUrl}/`,
@@ -584,7 +638,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       assert.equal(getStructured(reloadRes).success, true);
       assert.equal(getStructured(reloadRes).id, extId);
 
-      const listReloaded = await runCliJson(['list_extensions'], extSession.envCtx);
+      const listReloaded = await runCliJson(
+        ['list_extensions'],
+        extSession.envCtx,
+      );
       const reloadedExts = getStructured(listReloaded).extensions as Array<{
         id: string;
       }>;
@@ -596,7 +653,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       );
       assert.equal(getStructured(uninstRes).success, true);
 
-      const listAfter = await runCliJson(['list_extensions'], extSession.envCtx);
+      const listAfter = await runCliJson(
+        ['list_extensions'],
+        extSession.envCtx,
+      );
       const afterExts = getStructured(listAfter).extensions as Array<{
         id: string;
       }>;

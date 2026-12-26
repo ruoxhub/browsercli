@@ -90,12 +90,23 @@ describe('Tier 1: post-action observation and fill read-back warnings', () => {
 
   it('falls back to a full snapshot with no_baseline when nothing was captured before', async () => {
     const envCtx = session.envCtx;
-    // 新页面没有 revision 基线
-    await runCliJson(['navigate_page', `${server.baseUrl}/form`], envCtx);
-    const res = await runCliJson(['click', '#submit-btn', '--observe'], envCtx);
-    const observation = getStructured(res).observation as ObservationShape;
-    assert.equal(observation.snapshot?.status, 'full');
-    assert.equal(observation.snapshot?.reason, 'no_baseline');
+    // 全新页面从未拍过快照：没有 revision 基线
+    const newPage = await runCliJson(
+      ['new_page', '--url', `${server.baseUrl}/form`],
+      envCtx,
+    );
+    const pageId = (getStructured(newPage).data as {pageId: string}).pageId;
+    try {
+      const res = await runCliJson(
+        ['click', '#submit-btn', '--observe'],
+        envCtx,
+      );
+      const observation = getStructured(res).observation as ObservationShape;
+      assert.equal(observation.snapshot?.status, 'full');
+      assert.equal(observation.snapshot?.reason, 'no_baseline');
+    } finally {
+      await runCliJson(['close_page', pageId], envCtx);
+    }
   });
 
   it('warns value_truncated for maxlength inputs without changing success', async () => {
@@ -108,6 +119,7 @@ describe('Tier 1: post-action observation and fill read-back warnings', () => {
     assert.deepEqual(warnings, [
       {
         code: 'value_truncated',
+        uid: null,
         target: '#short',
         expected: 'abcdefgh',
         actual: 'abcd',

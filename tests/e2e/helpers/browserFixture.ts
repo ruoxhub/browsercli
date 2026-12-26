@@ -19,6 +19,10 @@ export interface BrowserSessionHandle {
   sessionName: string;
   executablePath: string;
   socketPath: string;
+  /** 接入已运行浏览器时为 true（未由本次会话启动浏览器）。 */
+  remote: boolean;
+  /** session 启动前浏览器中已存在的页面 ID；这些页面不属于本会话，stop 时不会被关闭。 */
+  baselinePageIds: string[];
   stop: () => Promise<void>;
 }
 
@@ -27,6 +31,31 @@ export interface StartBrowserSessionOptions {
   profile?: 'workflow' | 'full';
   extraStartFlags?: string[];
   envOverrides?: NodeJS.ProcessEnv;
+  /** 接入已运行的本地浏览器 CDP HTTP 端点；缺省读取 BROWSERCLI_E2E_BROWSER_URL。 */
+  browserUrl?: string;
+}
+
+function resolveRemoteBrowserUrl(
+  options?: StartBrowserSessionOptions,
+): string | undefined {
+  const candidate =
+    options?.browserUrl ?? process.env.BROWSERCLI_E2E_BROWSER_URL?.trim();
+  return candidate ? candidate : undefined;
+}
+
+/** 列出当前会话可见的页面 ID（接入真实浏览器时包含用户已有标签页）。 */
+async function listPageIds(envCtx: IsolatedWorkspace): Promise<string[]> {
+  try {
+    const res = await runCliJson(['list_pages'], envCtx, {timeoutMs: 20_000});
+    const body = res.json as {
+      structuredContent?: {data?: {pageInfos?: Array<{pageId: string}>}};
+    };
+    return (
+      body?.structuredContent?.data?.pageInfos?.map(info => info.pageId) ?? []
+    );
+  } catch {
+    return [];
+  }
 }
 
 function findPlaywrightChromium(): string | undefined {
@@ -128,17 +157,25 @@ export async function startIsolatedBrowserSession(
   }
 
   const envCtx = createIsolatedWorkspace(prefix, envOverrides);
-  const executablePath = resolveChromiumExecutable();
+  const remoteBrowserUrl = resolveRemoteBrowserUrl(opts);
+  const executablePath = remoteBrowserUrl ? '' : resolveChromiumExecutable();
 
   try {
-    const startArgs = [
-      'start',
-      '--headless',
-      '--isolated',
-      '--executablePath',
-      executablePath,
-      ...(opts?.extraStartFlags ?? []),
-    ];
+    const startArgs = remoteBrowserUrl
+      ? [
+          'start',
+          '--browserUrl',
+          remoteBrowserUrl,
+          ...(opts?.extraStartFlags ?? []),
+        ]
+      : [
+          'start',
+          '--headless',
+          '--isolated',
+          '--executablePath',
+          executablePath,
+          ...(opts?.extraStartFlags ?? []),
+        ];
     const startRes = await runCliJson(startArgs, envCtx, {timeoutMs: 60_000});
     const startJson = startRes.json as {socketPath?: string};
     const socketPath = startJson.socketPath ?? '';
@@ -147,6 +184,9 @@ export async function startIsolatedBrowserSession(
         `start did not return socketPath: ${JSON.stringify(startJson)}`,
       );
     }
+
+    // 记录启动前就存在的页面：接入真实浏览器时它们是用户标签页，不得关闭
+    const baselinePageIds = await listPageIds(envCtx);
 
     if (opts?.initialUrl) {
       await runCliJson(['new_page', '--url', opts.initialUrl], envCtx, {
@@ -168,6 +208,8 @@ export async function startIsolatedBrowserSession(
       sessionName: envCtx.sessionName,
       executablePath,
       socketPath,
+      remote: remoteBrowserUrl !== undefined,
+      baselinePageIds,
       stop,
     };
   } catch (err) {
