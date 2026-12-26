@@ -5,6 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,9 +15,11 @@ import type {Page} from 'patchright';
 import sinon from 'sinon';
 
 import {
+  isUnsupportedScreenRecordingError,
   startCdpScreenRecording,
   type ScreenRecorderData,
   type ScreenRecordingHandle,
+  type ScreencastEncoder,
   type StartScreenRecordingOptions,
 } from '../../../src/modules/browser/CdpScreenRecording.js';
 import {PageSnapshotManager} from '../../../src/modules/snapshot/PageSnapshotManager.js';
@@ -528,5 +531,269 @@ describe('screencast tools', () => {
       sinon.assert.calledOnce(stopStub);
       assert.equal(bp.getScreenRecorder(), null);
     });
+  });
+
+  describe('Page.startScreencast fallback', () => {
+    const FRAME_B64 =
+      '/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjExLjEwMAD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABNAAEBAAAAAAAAAAAAAAAAAAAABwEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAMABAAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AjgDf0oAAAAAAAAAAAAAAAAAAAAAB/9k=';
+
+    const ffmpegAvailable =
+      spawnSync('ffmpeg', ['-version'], {stdio: 'ignore'}).status === 0;
+
+    function createFallbackSession() {
+      const sent: Array<{method: string; params?: Record<string, unknown>}> =
+        [];
+      const listeners = new Map<string, (payload: unknown) => void>();
+      let detached = false;
+
+      return {
+        sent,
+        listeners,
+        isDetached: () => detached,
+        emitFrame(payload: unknown) {
+          listeners.get('Page.screencastFrame')?.(payload);
+        },
+        session: {
+          async send(method: string, params?: Record<string, unknown>) {
+            sent.push({method, params});
+            if (method === 'Page.startScreenRecording') {
+              throw new Error(
+                "Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
+              );
+            }
+            return {};
+          },
+          on(event: string, listener: (payload: unknown) => void) {
+            listeners.set(event, listener);
+          },
+          off(event: string) {
+            listeners.delete(event);
+          },
+          async detach() {
+            detached = true;
+          },
+        },
+      };
+    }
+
+    function createFakeEncoder() {
+      const frames: Buffer[] = [];
+      let finished = 0;
+      let aborted = 0;
+      const encoder: ScreencastEncoder = {
+        writeFrame(jpeg) {
+          frames.push(jpeg);
+        },
+        async finish() {
+          finished++;
+        },
+        async abort() {
+          aborted++;
+        },
+      };
+      return {
+        encoder,
+        frames,
+        get finished() {
+          return finished;
+        },
+        get aborted() {
+          return aborted;
+        },
+      };
+    }
+
+    it('falls back to Page.startScreencast, acks every frame and finishes the encoder', async () => {
+      const dir = await makeTempDir();
+      const outPath = path.join(dir, 'fallback.mp4');
+      const fake = createFallbackSession();
+      const fakeEncoder = createFakeEncoder();
+      const encoderOptions: Array<{fps: number; outputPath: string}> = [];
+
+      const fakePage = {
+        context: () => ({newCDPSession: async () => fake.session}),
+      } as unknown as Page;
+
+      const recording = await startCdpScreenRecording(
+        fakePage,
+        {path: outPath, fps: 10, maxWidth: 640, maxHeight: 480},
+        {
+          createEncoder: async options => {
+            encoderOptions.push({
+              fps: options.fps,
+              outputPath: options.outputPath,
+            });
+            return fakeEncoder.encoder;
+          },
+        },
+      );
+
+      fake.emitFrame({data: FRAME_B64, sessionId: 1});
+      fake.emitFrame({data: FRAME_B64, sessionId: 2});
+      await recording.stop();
+      await recording.stop();
+
+      assert.deepEqual(
+        fake.sent.map(entry => entry.method),
+        [
+          'Page.startScreenRecording',
+          'Page.startScreencast',
+          'Page.screencastFrameAck',
+          'Page.screencastFrameAck',
+          'Page.stopScreencast',
+        ],
+      );
+      assert.deepEqual(fake.sent[1]?.params, {
+        format: 'jpeg',
+        quality: 80,
+        everyNthFrame: 1,
+        maxWidth: 640,
+        maxHeight: 480,
+      });
+      assert.equal(fake.sent[2]?.params?.sessionId, 1);
+      assert.equal(fake.sent[3]?.params?.sessionId, 2);
+      assert.equal(fakeEncoder.frames.length, 2);
+      assert.deepEqual(fakeEncoder.frames[0], Buffer.from(FRAME_B64, 'base64'));
+      assert.equal(fakeEncoder.finished, 1);
+      assert.equal(fakeEncoder.aborted, 0);
+      assert.deepEqual(encoderOptions, [{fps: 10, outputPath: outPath}]);
+      assert.equal(fake.isDetached(), true);
+      assert.equal(fake.listeners.size, 0);
+    });
+
+    it('aborts the encoder instead of finishing when no frames arrived', async () => {
+      const dir = await makeTempDir();
+      const outPath = path.join(dir, 'empty.mp4');
+      const fake = createFallbackSession();
+      const fakeEncoder = createFakeEncoder();
+      const fakePage = {
+        context: () => ({newCDPSession: async () => fake.session}),
+      } as unknown as Page;
+
+      const recording = await startCdpScreenRecording(
+        fakePage,
+        {path: outPath},
+        {createEncoder: async () => fakeEncoder.encoder},
+      );
+      await recording.stop();
+
+      assert.equal(fakeEncoder.finished, 0);
+      assert.equal(fakeEncoder.aborted, 1);
+      assert.equal(
+        fake.sent.some(entry => entry.method === 'Page.stopScreencast'),
+        true,
+      );
+      assert.equal(fake.isDetached(), true);
+    });
+
+    it('reports an actionable error when ffmpeg cannot be started', async () => {
+      const dir = await makeTempDir();
+      const outPath = path.join(dir, 'no-ffmpeg.mp4');
+      const fake = createFallbackSession();
+      const fakePage = {
+        context: () => ({newCDPSession: async () => fake.session}),
+      } as unknown as Page;
+
+      await assert.rejects(
+        startCdpScreenRecording(fakePage, {
+          path: outPath,
+          ffmpegPath: '/nonexistent/ffmpeg-for-browsercli-test',
+        }),
+        (error: Error) => {
+          assert.match(error.message, /ffmpeg is required/);
+          assert.match(error.message, /BROWSERCLI_FFMPEG_PATH/);
+          return true;
+        },
+      );
+      assert.equal(fake.isDetached(), true);
+      assert.equal(fake.listeners.size, 0);
+    });
+
+    it('keeps the update-Chrome message when Page.startScreencast is unavailable too', async () => {
+      const dir = await makeTempDir();
+      const outPath = path.join(dir, 'no-screencast.mp4');
+      const fake = createFallbackSession();
+      const originalSend = fake.session.send.bind(fake.session);
+      fake.session.send = async (method, params) => {
+        if (method === 'Page.startScreencast') {
+          fake.sent.push({method, params});
+          throw new Error(
+            "Protocol error (Page.startScreencast): 'Page.startScreencast' wasn't found",
+          );
+        }
+        return await originalSend(method, params);
+      };
+      const fakePage = {
+        context: () => ({newCDPSession: async () => fake.session}),
+      } as unknown as Page;
+
+      const fakeEncoder = createFakeEncoder();
+      await assert.rejects(
+        startCdpScreenRecording(
+          fakePage,
+          {path: outPath},
+          {createEncoder: async () => fakeEncoder.encoder},
+        ),
+        /'Page.startScreenRecording' wasn't found/,
+      );
+      assert.equal(fakeEncoder.aborted, 1);
+      assert.equal(fakeEncoder.finished, 0);
+      assert.equal(fake.isDetached(), true);
+      assert.equal(fake.listeners.size, 0);
+    });
+
+    it('detects only the unsupported-method error shape', () => {
+      assert.equal(
+        isUnsupportedScreenRecordingError(
+          new Error(
+            "Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
+          ),
+        ),
+        true,
+      );
+      assert.equal(
+        isUnsupportedScreenRecordingError(
+          new Error(
+            'Protocol error (Page.startScreenRecording): Method not found',
+          ),
+        ),
+        true,
+      );
+      assert.equal(
+        isUnsupportedScreenRecordingError(
+          new Error('Target closed while starting screen recording'),
+        ),
+        false,
+      );
+    });
+
+    it(
+      'encodes frames into a playable mp4 with the real ffmpeg binary',
+      {
+        skip: !ffmpegAvailable,
+      },
+      async () => {
+        const dir = await makeTempDir();
+        const outPath = path.join(dir, 'ffmpeg.mp4');
+        const fake = createFallbackSession();
+        const fakePage = {
+          context: () => ({newCDPSession: async () => fake.session}),
+        } as unknown as Page;
+
+        const recording = await startCdpScreenRecording(fakePage, {
+          path: outPath,
+          fps: 5,
+        });
+        fake.emitFrame({data: FRAME_B64, sessionId: 1});
+        fake.emitFrame({data: FRAME_B64, sessionId: 2});
+        fake.emitFrame({data: FRAME_B64, sessionId: 3});
+        await recording.stop();
+
+        const stat = await fs.stat(outPath);
+        assert.ok(stat.size > 0, `expected a non-empty mp4, got ${stat.size}`);
+        const head = await fs.readFile(outPath);
+        assert.equal(head.subarray(4, 8).toString('latin1'), 'ftyp');
+      },
+    );
   });
 });

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
 
 import type {CDPSession, Page} from 'patchright';
@@ -17,6 +18,8 @@ export interface StartScreenRecordingOptions {
   maxWidth?: number;
   maxHeight?: number;
   audio?: boolean;
+  /** ffmpeg binary used by the `Page.startScreencast` fallback. */
+  ffmpegPath?: string;
 }
 
 export interface ScreenRecordingHandle {
@@ -39,6 +42,8 @@ export interface ScreenRecorderData {
 interface RawCdpClient {
   send(method: string, params?: Record<string, unknown>): Promise<unknown>;
   detach(): Promise<void>;
+  on?(event: string, listener: (payload: unknown) => void): void;
+  off?(event: string, listener: (payload: unknown) => void): void;
 }
 
 interface StartScreenRecordingResult {
@@ -49,6 +54,161 @@ interface IoReadResult {
   data?: string;
   base64Encoded?: boolean;
   eof?: boolean;
+}
+
+interface ScreencastFramePayload {
+  data?: string;
+  sessionId?: number;
+}
+
+/** Default frame rate used by the screencast fallback when none is requested. */
+const FALLBACK_DEFAULT_FPS = 25;
+const FALLBACK_JPEG_QUALITY = 80;
+/** How long `stop()` waits for a killed ffmpeg to exit before giving up. */
+const ABORT_WAIT_MS = 2_000;
+/** Tail of ffmpeg stderr kept for error reporting. */
+const STDERR_TAIL_LIMIT = 4_000;
+
+/**
+ * Turns a stream of JPEG frames into the MP4 at `outputPath`.
+ * Separated from the CDP session so tests can inject a fake encoder.
+ */
+export interface ScreencastEncoder {
+  writeFrame(jpeg: Buffer): void;
+  /** Flushes the frames and resolves once the MP4 is complete on disk. */
+  finish(): Promise<void>;
+  /** Drops the encoder without producing a usable MP4. */
+  abort(): Promise<void>;
+}
+
+export interface FfmpegEncoderOptions {
+  ffmpegPath: string;
+  outputPath: string;
+  fps: number;
+}
+
+export interface StartScreenRecordingDeps {
+  createEncoder?: (options: FfmpegEncoderOptions) => Promise<ScreencastEncoder>;
+}
+
+function resolveFfmpegPath(options: StartScreenRecordingOptions): string {
+  const fromEnv = process.env.BROWSERCLI_FFMPEG_PATH?.trim();
+  return options.ffmpegPath?.trim() || fromEnv || 'ffmpeg';
+}
+
+function ffmpegUnavailableError(ffmpegPath: string, cause: unknown): Error {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  return new Error(
+    `Cannot record the screencast: ffmpeg is required to encode Page.startScreencast frames when Chrome lacks Page.startScreenRecording, but "${ffmpegPath}" could not be started (${reason}). Install ffmpeg (apt-get install ffmpeg / brew install ffmpeg) or point BROWSERCLI_FFMPEG_PATH at the ffmpeg binary, then retry screencast_start.`,
+    {cause},
+  );
+}
+
+export function buildFfmpegArgs(options: FfmpegEncoderOptions): string[] {
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    // JPEG frames arrive on stdin, one base64-decoded image per frame.
+    '-f',
+    'image2pipe',
+    '-c:v',
+    'mjpeg',
+    '-framerate',
+    String(options.fps),
+    '-i',
+    'pipe:0',
+    '-an',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-pix_fmt',
+    'yuv420p',
+    // libx264 rejects odd dimensions, which some viewports produce.
+    '-vf',
+    'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+    '-movflags',
+    '+faststart',
+    options.outputPath,
+  ];
+  return args;
+}
+
+/**
+ * Spawns ffmpeg reading JPEG frames from stdin and writing an MP4 to disk.
+ */
+export async function startFfmpegEncoder(
+  options: FfmpegEncoderOptions,
+): Promise<ScreencastEncoder> {
+  const {ffmpegPath, outputPath} = options;
+  const proc = spawn(ffmpegPath, buildFfmpegArgs(options), {
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+
+  let stderrTail = '';
+  proc.stderr?.setEncoding('utf8');
+  proc.stderr?.on('data', (chunk: string) => {
+    stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL_LIMIT);
+  });
+  // A broken pipe must never surface as an unhandled stream error.
+  proc.stdin?.on('error', error => {
+    logger.debug('ffmpeg stdin error:', error);
+  });
+
+  const exited = new Promise<{code: number | null; signal: string | null}>(
+    resolve => {
+      proc.once('close', (code, signal) => resolve({code, signal}));
+    },
+  );
+
+  const spawned = new Promise<void>((resolve, reject) => {
+    proc.once('spawn', () => resolve());
+    proc.once('error', reject);
+  });
+
+  try {
+    await spawned;
+  } catch (error) {
+    throw ffmpegUnavailableError(ffmpegPath, error);
+  }
+  // Late spawn errors (e.g. the binary disappears) must not crash the daemon.
+  proc.on('error', error => {
+    logger.debug('ffmpeg process error:', error);
+  });
+
+  return {
+    writeFrame(jpeg: Buffer) {
+      if (proc.stdin.destroyed || !proc.stdin.writable) {
+        return;
+      }
+      proc.stdin.write(jpeg);
+    },
+    async finish() {
+      proc.stdin.end();
+      const {code, signal} = await exited;
+      if (code !== 0) {
+        const detail = stderrTail.trim() || 'no stderr output';
+        throw new Error(
+          `ffmpeg exited with ${code === null ? `signal ${signal}` : `code ${code}`} while encoding ${outputPath}: ${detail}`,
+        );
+      }
+    },
+    async abort() {
+      proc.stdin.destroy();
+      if (proc.exitCode === null && proc.signalCode === null) {
+        proc.kill('SIGKILL');
+      }
+      await Promise.race([
+        exited,
+        new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, ABORT_WAIT_MS);
+          timer.unref?.();
+        }),
+      ]);
+    },
+  };
 }
 
 /**
@@ -116,10 +276,130 @@ export class CdpScreenRecording implements ScreenRecordingHandle {
   }
 }
 
+/**
+ * `Page.startScreencast` fallback: Chrome < 149 emits JPEG frames over
+ * `Page.screencastFrame` (each one must be acked) and ffmpeg turns them into
+ * the MP4 the tool promises.
+ */
+export class CdpScreencastRecording implements ScreenRecordingHandle {
+  readonly #client: RawCdpClient;
+  readonly #encoder: ScreencastEncoder;
+  #frameCount = 0;
+  #stopPromise?: Promise<void>;
+
+  constructor(client: RawCdpClient, encoder: ScreencastEncoder) {
+    this.#client = client;
+    this.#encoder = encoder;
+  }
+
+  get frameCount(): number {
+    return this.#frameCount;
+  }
+
+  handleFrame = (payload: unknown): void => {
+    const frame = (payload ?? {}) as ScreencastFramePayload;
+    if (typeof frame.data === 'string' && frame.data.length > 0) {
+      this.#frameCount++;
+      this.#encoder.writeFrame(Buffer.from(frame.data, 'base64'));
+    }
+    if (frame.sessionId !== undefined) {
+      // Without the ack Chrome stops sending frames.
+      void this.#client
+        .send('Page.screencastFrameAck', {sessionId: frame.sessionId})
+        .catch(err => {
+          logger.debug('Page.screencastFrameAck failed:', err);
+        });
+    }
+  };
+
+  async stop(): Promise<void> {
+    this.#stopPromise ??= this.#stopImpl();
+    await this.#stopPromise;
+  }
+
+  async #stopImpl(): Promise<void> {
+    try {
+      this.#client.off?.('Page.screencastFrame', this.handleFrame);
+      await this.#client.send('Page.stopScreencast').catch(err => {
+        logger.debug('Page.stopScreencast failed:', err);
+      });
+      if (this.#frameCount === 0) {
+        // No frames means no MP4; leave an empty file so the caller reports a
+        // partial recording instead of an ffmpeg failure.
+        await this.#encoder.abort().catch(err => {
+          logger.debug('Failed to abort the ffmpeg encoder:', err);
+        });
+        return;
+      }
+      await this.#encoder.finish();
+    } finally {
+      await this.#client.detach().catch(() => undefined);
+    }
+  }
+}
+
+/**
+ * True when Chrome rejected `Page.startScreenRecording` because the method does
+ * not exist in this build (it is CDP tip-of-tree only, Chrome >= 149).
+ */
+export function isUnsupportedScreenRecordingError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!message.includes('Page.startScreenRecording')) {
+    return false;
+  }
+  return /wasn't found|not found|not supported|not implemented|method not found/i.test(
+    message,
+  );
+}
+
+async function startScreencastFallback(
+  client: CDPSession,
+  rawClient: RawCdpClient,
+  options: StartScreenRecordingOptions,
+  deps: StartScreenRecordingDeps | undefined,
+): Promise<CdpScreencastRecording> {
+  const fps = options.fps ?? FALLBACK_DEFAULT_FPS;
+  const createEncoder = deps?.createEncoder ?? startFfmpegEncoder;
+  const encoder = await createEncoder({
+    ffmpegPath: resolveFfmpegPath(options),
+    outputPath: options.path,
+    fps,
+  });
+
+  const recording = new CdpScreencastRecording(rawClient, encoder);
+  const startParams: Record<string, unknown> = {
+    format: 'jpeg',
+    quality: FALLBACK_JPEG_QUALITY,
+    everyNthFrame: 1,
+  };
+  if (options.maxWidth !== undefined) startParams.maxWidth = options.maxWidth;
+  if (options.maxHeight !== undefined)
+    startParams.maxHeight = options.maxHeight;
+
+  rawClient.on?.('Page.screencastFrame', recording.handleFrame);
+  try {
+    await rawClient.send('Page.startScreencast', startParams);
+  } catch (error) {
+    rawClient.off?.('Page.screencastFrame', recording.handleFrame);
+    await encoder.abort().catch(() => undefined);
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('Page.startScreencast')) {
+      // Keep the legacy wording so the tool still reports "update Chrome".
+      throw new Error(
+        `Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found and Page.startScreencast is unavailable (${message})`,
+        {cause: error},
+      );
+    }
+    throw error;
+  }
+  return recording;
+}
+
 export async function startCdpScreenRecording(
   page: Page,
   options: StartScreenRecordingOptions,
-): Promise<CdpScreenRecording> {
+  deps?: StartScreenRecordingDeps,
+): Promise<ScreenRecordingHandle> {
   const client = await page.context().newCDPSession(page);
   const rawClient = client as unknown as RawCdpClient;
 
@@ -135,6 +415,19 @@ export async function startCdpScreenRecording(
       params,
     )) as StartScreenRecordingResult;
     return new CdpScreenRecording(client, result?.stream, options.path);
+  } catch (error) {
+    if (!isUnsupportedScreenRecordingError(error)) {
+      await client.detach().catch(() => undefined);
+      throw error;
+    }
+    logger.debug(
+      'Page.startScreenRecording is unavailable; falling back to Page.startScreencast + ffmpeg',
+      error,
+    );
+  }
+
+  try {
+    return await startScreencastFallback(client, rawClient, options, deps);
   } catch (error) {
     await client.detach().catch(() => undefined);
     throw error;
