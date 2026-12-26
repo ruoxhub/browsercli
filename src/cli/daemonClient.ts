@@ -14,6 +14,7 @@ import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 import {loadCliConfig} from '../config/SessionConfig.js';
 import {
@@ -210,19 +211,20 @@ export function normalizeCandidatePath(rawPath?: string): string | undefined {
   return undefined;
 }
 
-/** 解析 worker daemon 入口：env BROWSERCLI_ENTRY / PROXYCLI_ENTRY > 配置文件 workerEntry。 */
+/** 解析 worker daemon 入口：env BROWSERCLI_ENTRY / PROXYCLI_ENTRY > 配置文件 workerEntry > 当前包内置 build/src/index.js。 */
 export function resolveEntryPath(): string {
   const candidates = [
     process.env.BROWSERCLI_ENTRY,
     process.env.PROXYCLI_ENTRY,
     loadCliConfig().workerEntry,
+    fileURLToPath(new URL('../index.js', import.meta.url)),
   ];
   for (const raw of candidates) {
     const normalized = normalizeCandidatePath(raw);
     if (normalized) return normalized;
   }
   const error = new Error(
-    '无法定位 worker daemon 入口（BROWSERCLI_ENTRY / PROXYCLI_ENTRY / workerEntry 均未配置或文件不存在）。',
+    '无法定位 worker daemon 入口（BROWSERCLI_ENTRY / PROXYCLI_ENTRY / workerEntry 均未配置或文件不存在，且包内 build/src/index.js 缺失）。',
   ) as Error & {code?: string; suggestions?: string[]};
   error.code = 'ENTRY_NOT_CONFIGURED';
   error.suggestions = [

@@ -137,7 +137,7 @@ test('onEvent 收到推送，off 后不再收', async () => {
   await fake.close();
 });
 
-test('resolveEntryPath 优先取 PROXYCLI_ENTRY / BROWSERCLI_ENTRY，缺失时报错带恢复建议', () => {
+test('resolveEntryPath 优先取 PROXYCLI_ENTRY / BROWSERCLI_ENTRY，缺失时兜底包内置入口', () => {
   const prevProxyEntry = process.env.PROXYCLI_ENTRY;
   const prevBrowserEntry = process.env.BROWSERCLI_ENTRY;
   const prevProxyConfigDir = process.env.PROXYCLI_CONFIG_DIR;
@@ -161,21 +161,29 @@ test('resolveEntryPath 优先取 PROXYCLI_ENTRY / BROWSERCLI_ENTRY，缺失时�
     process.env.BROWSERCLI_ENTRY = probe;
     assert.strictEqual(resolveEntryPath(), probe);
 
-    // 3. 均未配置时报错且带恢复建议
+    // 3. 均未配置时兜底使用包内置入口（若未构建则报错并带恢复建议）
     delete process.env.BROWSERCLI_ENTRY;
     process.env.PROXYCLI_CONFIG_DIR = configDir;
-    assert.throws(
-      () => resolveEntryPath(),
-      (err: unknown) => {
-        const e = err as Error & {suggestions?: string[]};
-        return (
-          e.message.includes('workerEntry') &&
-          (e.suggestions ?? []).some(s =>
-            s.includes('browsercli config --set workerEntry='),
-          )
-        );
-      },
+    const builtInEntry = path.resolve(
+      import.meta.dirname,
+      '../../../src/index.js',
     );
+    if (fs.existsSync(builtInEntry)) {
+      assert.strictEqual(resolveEntryPath(), builtInEntry);
+    } else {
+      assert.throws(
+        () => resolveEntryPath(),
+        (err: unknown) => {
+          const e = err as Error & {suggestions?: string[]};
+          return (
+            e.message.includes('workerEntry') &&
+            (e.suggestions ?? []).some(s =>
+              s.includes('browsercli config --set workerEntry='),
+            )
+          );
+        },
+      );
+    }
 
     // 4. 配置文件中的 workerEntry 生效
     fs.writeFileSync(
