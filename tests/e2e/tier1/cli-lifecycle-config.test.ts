@@ -110,7 +110,7 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
     await server.close();
   });
 
-  it('F1 & F30: verifies package binaries, tools-manifest.json parity (90 tools, 21 domains), and chrome-devtools-frontend runtime shims', async () => {
+  it('F1 & F30: verifies package binaries, tools-manifest.json parity (105 tools, 28 domains), and chrome-devtools-frontend runtime shims', async () => {
     const repoRoot = getRepoRoot();
     const pkg = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf-8'),
@@ -120,8 +120,8 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
       bin: Record<string, string>;
     };
 
-    assert.equal(pkg.bin.browsercli, './build/src/cli/bin/browsercli.js');
-    assert.equal(pkg.bin['js-reverse-worker'], './build/src/index.js');
+    assert.equal(pkg.bin.browsercli, 'build/src/cli/bin/browsercli.js');
+    assert.equal(pkg.bin['js-reverse-worker'], 'build/src/index.js');
     assert.equal(pkg.main, './build/src/index.js');
     assert.equal(
       fs.existsSync(path.join(repoRoot, 'build/src/cli/bin/browsercli.js')),
@@ -145,7 +145,7 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
     assert.equal(manifest.tools.length, 105);
 
     const domains = new Set(manifest.tools.map(t => t.domain));
-    assert.equal(domains.size, 21);
+    assert.equal(domains.size, 28);
 
     const workflowTools = manifest.tools.filter(t => t.profile === 'workflow');
     const fullTools = manifest.tools.filter(t => t.profile === 'full');
