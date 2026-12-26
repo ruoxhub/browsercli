@@ -37,6 +37,46 @@ function safeDetach<T extends Page, K>(
   }
 }
 
+/**
+ * 把 CDP RemoteObject 取成可序列化的值。
+ *
+ * console 工具需要对象参数的完整内容（而不仅是 description="Object"），
+ * 这里用 Runtime.callFunctionOn + returnByValue 复刻 JSHandle.jsonValue()。
+ * 取不到时退回 preview / description，保证不报错。
+ */
+async function resolveConsoleArgValue(
+  client: CDPSession,
+  remote: {
+    value?: unknown;
+    unserializableValue?: string;
+    objectId?: string;
+    description?: string;
+    preview?: unknown;
+  },
+): Promise<unknown> {
+  if (remote.value !== undefined) return remote.value;
+  if (remote.unserializableValue !== undefined) {
+    return remote.unserializableValue;
+  }
+  if (remote.objectId) {
+    try {
+      const res = (await client.send('Runtime.callFunctionOn', {
+        objectId: remote.objectId,
+        functionDeclaration: 'function() { return this; }',
+        returnByValue: true,
+        awaitPromise: true,
+        silent: true,
+      })) as {result?: {value?: unknown}};
+      if (res?.result && res.result.value !== undefined) {
+        return res.result.value;
+      }
+    } catch {
+      // objectId 已失效或对象不可序列化：退回 preview / description
+    }
+  }
+  return remote.preview ?? remote.description;
+}
+
 // ─── 数据类型 ────────────────────────────────────────
 
 export interface TrackedRequest {
@@ -249,7 +289,11 @@ export class ConsoleMessageCollector extends PageCollector<TrackedConsoleMessage
                 objectId: a.objectId,
                 value: a.value,
                 description: a.description,
+                preview: a.preview,
               }),
+              // 真实 JSHandle 提供的取值入口：没有它，对象参数只能退化成
+              // description（"Object"），console 工具拿不到对象内容。
+              jsonValue: () => resolveConsoleArgValue(client, a),
             })),
         };
         const currentNav = this.storage.get(page);

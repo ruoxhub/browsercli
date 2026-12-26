@@ -100,6 +100,7 @@ export interface ConsoleMessageEntry {
       value?: unknown;
       description?: string;
     };
+    jsonValue?(): Promise<unknown>;
   }>;
   [key: string]: unknown;
 }
@@ -129,6 +130,30 @@ export function isAggregatedIssue(value: unknown): value is AggregatedIssue {
 }
 
 // ─── getConsoleMessage.ts ────────────────────────────────
+
+/**
+ * 把单条 console 参数转成字符串：优先 jsonValue()（能拿到对象内容），
+ * 失败或无此方法时退回 remoteObject 的 value / description。
+ */
+export async function stringifyConsoleArg(arg: {
+  remoteObject(): {value?: unknown; description?: string};
+  jsonValue?(): Promise<unknown>;
+}): Promise<string> {
+  let resolved: unknown;
+  if (typeof arg.jsonValue === 'function') {
+    resolved = await arg.jsonValue().catch(() => undefined);
+  }
+  if (resolved === undefined) {
+    const remoteObj = arg.remoteObject();
+    resolved =
+      remoteObj.value !== undefined
+        ? remoteObj.value
+        : (remoteObj.description ?? String(undefined));
+  }
+  return typeof resolved === 'object'
+    ? JSON.stringify(resolved)
+    : String(resolved);
+}
 
 /**
  * 通过 ID 获取单条 Console 消息（definePageTool 模式）。
@@ -167,17 +192,7 @@ export const getConsoleMessage = definePageTool({
         data = {
           consoleMessageStableId,
           args: await Promise.all(
-            msg.args().map(async (arg: any) => {
-              const remoteObj = arg.remoteObject();
-              const value = remoteObj.value;
-              const stringArg =
-                value !== undefined
-                  ? value
-                  : (remoteObj.description ?? String(undefined));
-              return typeof stringArg === 'object'
-                ? JSON.stringify(stringArg)
-                : String(stringArg);
-            }),
+            msg.args().map((arg: any) => stringifyConsoleArg(arg)),
           ),
         };
       } else if (isAggregatedIssue(consoleMessage)) {
@@ -319,17 +334,7 @@ export const listConsoleMessages = definePageTool({
                 message: consoleMessage.text(),
                 sourceMapHints,
                 args: await Promise.all(
-                  consoleMessage.args().map(async arg => {
-                    const remoteObj = arg.remoteObject();
-                    const value = remoteObj.value;
-                    const stringArg =
-                      value !== undefined
-                        ? value
-                        : (remoteObj.description ?? String(undefined));
-                    return typeof stringArg === 'object'
-                      ? JSON.stringify(stringArg)
-                      : String(stringArg);
-                  }),
+                  consoleMessage.args().map(arg => stringifyConsoleArg(arg)),
                 ),
                 ...(locationTrace !== undefined
                   ? {stackTrace: locationTrace}

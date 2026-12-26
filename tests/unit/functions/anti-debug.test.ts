@@ -68,6 +68,41 @@ describe('anti-debug functions', () => {
       assert.strictEqual(result.tooltype, 'bypass_debugger');
     });
 
+    it('应该走页面主 world（CDP Runtime.evaluate）而不是 frame.evaluate 隔离 world', async () => {
+      const evaluate = mock.fn(async () => undefined);
+      const sent: Array<{method: string; params?: Record<string, unknown>}> =
+        [];
+      let createdHandler: ((e: unknown) => void) | undefined;
+      const client = {
+        on: (event: string, handler: (e: unknown) => void) => {
+          if (event === 'Runtime.executionContextCreated')
+            createdHandler = handler;
+        },
+        off: () => undefined,
+        send: async (method: string, params?: Record<string, unknown>) => {
+          sent.push({method, params});
+          if (method === 'Runtime.enable') {
+            // 模拟 CDP 在 enable 时重放主 world 执行上下文
+            createdHandler?.({
+              context: {id: 7, auxData: {isDefault: true, type: 'default'}},
+            });
+          }
+          if (method === 'Runtime.evaluate') return {result: {value: 'ok'}};
+          return undefined;
+        },
+        detach: async () => undefined,
+      };
+      const page = {context: () => ({newCDPSession: async () => client})};
+      const frame = {evaluate, page: () => page} as unknown as Frame;
+
+      await bypassDebugger(frame);
+
+      assert.strictEqual(evaluate.mock.callCount(), 0);
+      const evalCall = sent.find(c => c.method === 'Runtime.evaluate');
+      assert.ok(evalCall, 'Expected CDP Runtime.evaluate on the main world');
+      assert.strictEqual(evalCall.params?.contextId, 7);
+    });
+
     it('应该支持自定义 targets 参数', async () => {
       const evaluate = mock.fn(async () => undefined);
       const frame = {evaluate} as unknown as Frame;

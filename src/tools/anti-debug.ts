@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {evaluateInPageRuntime} from '../modules/debugger/evaluateInPageRuntime.js';
 import {type Frame, zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes, getErrorMessage} from '../utils/errors.js';
 
@@ -323,7 +324,7 @@ export const antiAntiDebug = definePageTool({
       const frame =
         request.page.getSelectedFrameOrNull() ??
         request.page.rawPage.mainFrame();
-      await frame.evaluate(buildAntiAntiDebugScript(features));
+      await evaluateInPageRuntime(frame, buildAntiAntiDebugScript(features));
       return `Anti-Anti-Debug 已安装，启用功能：${features.join(', ')}（共 ${features.length} 项）`;
     });
   },
@@ -359,7 +360,9 @@ export const bypassDebugger = definePageTool({
       const frame =
         request.page.getSelectedFrameOrNull() ??
         request.page.rawPage.mainFrame();
-      await frame.evaluate(buildBypassDebuggerScript(targets));
+      // 必须走页面主 world：frame.evaluate 落在 Playwright 隔离 world，
+      // 注入的 Hook 改不到页面自己的 eval/Function。
+      await evaluateInPageRuntime(frame, buildBypassDebuggerScript(targets));
       return `Bypass Debugger 已安装，Hook 目标：${targets.join(', ')}`;
     });
   },
