@@ -306,20 +306,123 @@ export class BrowserPage implements ContextPage {
     action: (signal: AbortSignal) => Promise<unknown>,
     options?: WaitForEventsOptions,
   ): Promise<WaitForEventsResult> {
+    // 仅 observe 动作需要页面 JS 异常兜底采集（常驻采集器抓不到时的备用路径）
+    const exceptionCapture =
+      options?.observe === true
+        ? await this.startExceptionCapture()
+        : undefined;
     const helper = new WaitForHelper(
       this.rawPage,
       this.cpuThrottlingRate,
       getNetworkMultiplierFromString(this.networkConditions),
-      this.createActionWindowProbe(),
+      this.createActionWindowProbe(exceptionCapture?.errors),
     );
-    return await helper.waitForEventsAfterAction(action, options);
+    try {
+      return await helper.waitForEventsAfterAction(action, options);
+    } finally {
+      await exceptionCapture?.stop();
+    }
+  }
+
+  /**
+   * 页面 JS 异常兜底采集（spec #29 `--observe`）：
+   * 部分 Chromium 构建（例如 ungoogled/fingerprint 的 148）不会派发
+   * `Runtime.exceptionThrown` / Playwright `pageerror`，常驻采集器因此抓不到异常。
+   * 这里在动作窗口期间临时启用 Debugger 域的 uncaught 断点，捕获后立即 resume，
+   * 不改变页面执行结果；窗口结束即关闭并 detach。仅当常驻采集器没有抓到异常时使用。
+   */
+  private async startExceptionCapture(): Promise<
+    {errors: string[]; stop: () => Promise<void>} | undefined
+  > {
+    let client: CDPSession;
+    try {
+      if (typeof this.rawPage.context !== 'function') return undefined;
+      const ctx = this.rawPage.context();
+      if (!ctx || typeof ctx.newCDPSession !== 'function') return undefined;
+      client = await ctx.newCDPSession(this.rawPage);
+    } catch {
+      return undefined;
+    }
+    const errors: string[] = [];
+    let paused = false;
+    const onPaused = (event: {
+      reason?: string;
+      data?: {description?: string; value?: unknown};
+    }): void => {
+      const reason = event?.reason;
+      if (reason !== 'exception' && reason !== 'promiseRejection') return;
+      paused = true;
+      const desc =
+        event.data?.description ??
+        (event.data?.value !== undefined
+          ? String(event.data.value)
+          : undefined);
+      if (desc) {
+        const firstLine = desc.split('\n')[0]?.trim();
+        if (firstLine) errors.push(firstLine);
+      }
+      void client
+        .send('Debugger.resume')
+        .catch(() => undefined)
+        .finally(() => {
+          paused = false;
+        });
+    };
+    try {
+      client.on('Debugger.paused', onPaused);
+      await client.send('Debugger.enable');
+      await client.send('Debugger.setPauseOnExceptions', {state: 'uncaught'});
+    } catch {
+      await this.disposeExceptionCapture(client, onPaused);
+      return undefined;
+    }
+    return {
+      errors,
+      stop: async () => {
+        if (paused) {
+          await client.send('Debugger.resume').catch(() => undefined);
+        }
+        await this.disposeExceptionCapture(client, onPaused);
+      },
+    };
+  }
+
+  private async disposeExceptionCapture(
+    client: CDPSession,
+    onPaused: (event: {
+      reason?: string;
+      data?: {description?: string; value?: unknown};
+    }) => void,
+  ): Promise<void> {
+    try {
+      client.off('Debugger.paused', onPaused);
+    } catch {
+      // 忽略已断开的会话
+    }
+    try {
+      await client.send('Debugger.setPauseOnExceptions', {state: 'none'});
+    } catch {
+      // 忽略
+    }
+    try {
+      await client.send('Debugger.disable');
+    } catch {
+      // 忽略
+    }
+    try {
+      await client.detach();
+    } catch {
+      // 忽略 Target closed / Session closed
+    }
   }
 
   /**
    * 动作窗口观测探针：复用常驻 request / console 采集器订阅，只做稳定 ID 增量对比。
-   * 不新增任何监听器或 CDP 调用（spec #29 增量 4）。
+   * 另可接收 Debugger 兜底采集到的异常文本（常驻采集器无结果时使用）。
    */
-  private createActionWindowProbe(): ActionWindowProbe {
+  private createActionWindowProbe(
+    fallbackPageErrors?: readonly string[],
+  ): ActionWindowProbe {
     const requests = this.collectors;
     let requestBaseline = new Set<number>();
     let consoleBaseline = new Set<number>();
@@ -353,6 +456,9 @@ export class BrowserPage implements ContextPage {
               ? message.text()
               : (message.message ?? String(raw));
           if (text) pageErrors.push(text);
+        }
+        if (pageErrors.length === 0 && fallbackPageErrors?.length) {
+          pageErrors.push(...fallbackPageErrors);
         }
         return {requests: windowRequests, pageErrors};
       },

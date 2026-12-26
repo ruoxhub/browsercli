@@ -182,6 +182,35 @@ describe('action observation (pure)', () => {
     assert.equal(result.requests[0]!.url, 'https://example.com/api/late');
   });
 
+  it('keeps observing after a finished request so a later-registered slow request is not missed', async () => {
+    const fast = fakeRequest({
+      url: 'https://example.com/api/fast',
+      status: 200,
+    });
+    const slow = fakeRequest({
+      url: 'https://example.com/api/slow',
+      neverResolves: true,
+    });
+    // 第一次轮询只看到已结束的 fast；第二次轮询才登记 slow（CDP 事件异步到达）
+    const probe = scriptedProbe([
+      {requests: [{stableId: 8, request: fast}]},
+      {
+        requests: [
+          {stableId: 8, request: fast},
+          {stableId: 9, request: slow},
+        ],
+      },
+    ]);
+    const result = await observeActionWindow(probe, {
+      timeoutMs: 400,
+      pollIntervalMs: 10,
+    });
+    assert.equal(result.settled, false);
+    assert.equal(result.pending.length, 1);
+    assert.equal(result.pending[0]!.url, 'https://example.com/api/slow');
+    assert.ok(result.requests.some(r => r.url.endsWith('/api/fast')));
+  });
+
   it('builds a stable observation payload and concise text lines', () => {
     const observation = buildObservation({
       waitedMs: 42,

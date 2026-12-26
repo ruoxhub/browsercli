@@ -112,7 +112,33 @@ export const handleDialog = definePageTool({
           dialogType: dialog.type(),
         },
       });
-    } catch {
+    } catch (error) {
+      // 部分浏览器（如 fingerprint 版 Chromium）会自行关闭 JS 弹窗，
+      // 此时 accept/dismiss 会报 “No dialog is showing”。清理已失效的 dialog 状态，
+      // 避免后续工具被幽灵弹窗阻断。
+      const message = error instanceof Error ? error.message : String(error);
+      if (
+        /No dialog is showing|already handled|Cannot find dialog/i.test(message)
+      ) {
+        request.page.clearDialog();
+        let dialogType: string | undefined;
+        try {
+          dialogType = dialog.type();
+        } catch {
+          dialogType = undefined;
+        }
+        response.setStructuredContent({
+          success: true,
+          message: 'Dialog was already closed externally by the browser',
+          tooltype,
+          data: {
+            action,
+            ...(dialogType !== undefined ? {dialogType} : {}),
+            alreadyDismissed: true,
+          },
+        });
+        return;
+      }
       throw createToolError(
         ErrorCodes.RUNTIME,
         'Dialog may have already been handled externally',

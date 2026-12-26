@@ -193,10 +193,14 @@ export async function observeActionWindow(
   const states = new Map<number, RequestState>();
   let pageErrors: string[] = [];
   let settled = false;
+  // 最后一次窗口内出现新请求或请求结束的时间：请求事件是异步到达的，
+  // 已有请求都结束时仍需等一个静默期，否则稍晚登记的请求会被漏掉。
+  let quietSince = startedAt;
 
   for (;;) {
     const collected = probe.collect();
     pageErrors = [...new Set([...pageErrors, ...collected.pageErrors])];
+    let sawNewRequest = false;
     for (const item of collected.requests) {
       const resourceType = safeRead(
         item.request.resourceType?.bind(item.request),
@@ -208,32 +212,35 @@ export async function observeActionWindow(
           item.stableId,
           createState({id: item.stableId, request: item.request}),
         );
+        sawNewRequest = true;
       }
     }
+    if (sawNewRequest) quietSince = now();
 
     const pendingWatches = [...states.values()]
       .filter(state => !state.done)
       .map(state => watch(state));
     if (pendingWatches.length === 0) {
-      if (states.size > 0 || now() >= graceDeadline) {
-        settled = true;
+      const quietRemaining = quietSince + emptyWindowGraceMs - now();
+      if (quietRemaining <= 0) {
+        // 静默期结束：窗口内没有新请求，已观测到的请求也都已结束
+        settled = states.size > 0 || now() >= graceDeadline;
         break;
       }
-      // 空窗口：继续观察一小段宽限期，等异步触发的请求出现
-      const remainingGrace = graceDeadline - now();
-      if (remainingGrace <= 0) {
-        settled = true;
-        break;
-      }
-      await sleep(Math.min(pollIntervalMs, remainingGrace));
+      const remaining = deadline - now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(pollIntervalMs, quietRemaining, remaining));
       continue;
     }
+    const pendingBefore = pendingWatches.length;
     const remaining = deadline - now();
     if (remaining <= 0) break;
     await Promise.race([
       Promise.all(pendingWatches),
       sleep(Math.min(pollIntervalMs, remaining)),
     ]);
+    const pendingAfter = [...states.values()].filter(s => !s.done).length;
+    if (pendingAfter !== pendingBefore) quietSince = now();
   }
 
   const requests: ObservedRequestSummary[] = [];

@@ -89,6 +89,48 @@ describe('BrowserPage action-window observation', () => {
     assert.deepEqual(result.observation?.pageErrors, ['TypeError: boom']);
   });
 
+  it('captures page errors via the Debugger fallback when resident collectors see none', async () => {
+    const emitter = new EventEmitter();
+    let pausedListener: ((event: unknown) => void) | undefined;
+    const debuggerSession = {
+      on: (event: string, listener: (event: unknown) => void) => {
+        if (event === 'Debugger.paused') pausedListener = listener;
+      },
+      off: () => {
+        pausedListener = undefined;
+      },
+      send: async () => undefined,
+      detach: async () => undefined,
+    };
+    const state = {
+      requests: [] as TrackedEntry[],
+      console: [] as TrackedEntry[],
+    };
+    const bp = new BrowserPage(
+      'page-1',
+      makeRawPage(emitter, debuggerSession),
+      {
+        collectors: makeCollectors(state),
+        snapshotManager: new PageSnapshotManager(),
+        healthTracker: new PageHealthTracker(),
+      },
+    );
+
+    const result = await bp.waitForEventsAfterAction(
+      async () => {
+        pausedListener?.({
+          reason: 'exception',
+          data: {
+            description: 'Error: boom\n    at http://example.test/app.js:1:1',
+          },
+        });
+      },
+      {timeout: 600, observe: true, waitForStableDom: false},
+    );
+
+    assert.deepEqual(result.observation?.pageErrors, ['Error: boom']);
+  });
+
   it('awaits the pending navigation invalidation before resolving an old uid', async () => {
     const emitter = new EventEmitter();
     const session = createFakeCdpSession({

@@ -98,6 +98,8 @@ export class SessionContext {
   private _browserPages = new WeakMap<Page, BrowserPage>();
   private readonly _browserPagesById = new Map<string, BrowserPage>();
   private _pagesList: Page[] = [];
+  /** 本会话通过 newPage 新建的页面：dispose 时只关闭这些页面，不碰接入浏览器里的用户标签页。 */
+  private readonly _createdPages = new Set<Page>();
   private _selectedPage: BrowserPage | null = null;
   private _detachedSelectedFrame: Frame | null = null;
   private _nextPageId = 1;
@@ -180,6 +182,17 @@ export class SessionContext {
     }
 
     this._collectorContext.dispose();
+    // 关闭本会话新建的页面（接入已有浏览器时避免残留标签页；用户原有页面不在其中）
+    for (const page of Array.from(this._createdPages)) {
+      this._createdPages.delete(page);
+      try {
+        if (typeof page.isClosed !== 'function' || !page.isClosed()) {
+          await page.close();
+        }
+      } catch {
+        // 页面可能已被关闭
+      }
+    }
     this.clearContext();
     for (const isoCtx of this._isolatedContexts.values()) {
       void isoCtx.close().catch(() => undefined);
@@ -561,6 +574,12 @@ export class SessionContext {
     }
 
     const page = await targetContext.newPage();
+    this._createdPages.add(page);
+    if (typeof page.once === 'function') {
+      page.once('close', () => {
+        this._createdPages.delete(page);
+      });
+    }
     this.getPages();
     if (!options?.background || !this._selectedPage) {
       this.selectPage(page);
