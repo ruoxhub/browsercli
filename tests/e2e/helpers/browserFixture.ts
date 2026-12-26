@@ -166,6 +166,8 @@ export async function startIsolatedBrowserSession(
           'start',
           '--browserUrl',
           remoteBrowserUrl,
+          // 连接已有浏览器时用独立 BrowserContext：看不到也碰不到用户已有标签页
+          '--isolated',
           ...(opts?.extraStartFlags ?? []),
         ]
       : [

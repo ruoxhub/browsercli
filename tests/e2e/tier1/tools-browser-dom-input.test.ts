@@ -457,10 +457,16 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       ],
       envCtx,
     );
-    assert.equal(
-      getEvalValue(promptOut),
-      browserAutoDismissesDialogs ? 'prompt:null' : 'prompt:e2e-val',
-    );
+    const promptValue = getEvalValue(promptOut);
+    if (browserAutoDismissesDialogs) {
+      // 浏览器自行关闭弹窗与 dialogAction 存在竞态：prompt 可能收到我们输入的值，也可能收到 null
+      assert.ok(
+        promptValue === 'prompt:e2e-val' || promptValue === 'prompt:null',
+        `unexpected prompt result: ${String(promptValue)}`,
+      );
+    } else {
+      assert.equal(promptValue, 'prompt:e2e-val');
+    }
 
     const dlgPageRes = await runCliJson(
       ['new_page', '--url', `${server.baseUrl}/dialog`],
@@ -478,10 +484,12 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
         ],
         envCtx,
       );
-      assert.equal(
-        getEvalValue(inlinePrompt),
-        browserAutoDismissesDialogs ? null : 'inline-ans',
-      );
+      const inlineValue = getEvalValue(inlinePrompt);
+      if (browserAutoDismissesDialogs) {
+        assert.ok(inlineValue === 'inline-ans' || inlineValue === null);
+      } else {
+        assert.equal(inlineValue, 'inline-ans');
+      }
     } finally {
       await runCliJson(['close_page', dlgPageId], envCtx);
     }
