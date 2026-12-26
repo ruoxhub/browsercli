@@ -38,6 +38,9 @@ export const DEFAULT_ARGS = [
   '--no-default-browser-check',
   '--disable-session-crashed-bubble',
   '--disable-search-engine-choice-screen',
+  // 扩展管理工具（install_extension / uninstall_extension / list_extensions）
+  // 依赖 CDP `Extensions` 域；Chrome 145+ 需要该 flag 才暴露该域。
+  '--enable-unsafe-extension-debugging',
 ];
 
 /**
