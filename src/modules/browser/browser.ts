@@ -331,7 +331,15 @@ export class BrowserManager {
         ...(this.config.wsHeaders ? {headers: this.config.wsHeaders} : {}),
       });
       logger.debug('Connected to remote browser via Playwright');
-      this.context = this.browser.contexts()[0];
+      // `--isolated` 连接已有浏览器时：为本会话新建独立 BrowserContext，
+      // 页面列表只包含本会话新建的页面，不会回退选中、导航或关闭用户已有标签页。
+      this.context =
+        this.config.isolated && typeof this.browser.newContext === 'function'
+          ? await this.browser.newContext({
+              bypassCSP: true,
+              ignoreHTTPSErrors: this.config.acceptInsecureCerts,
+            })
+          : this.browser.contexts()[0];
 
       await this.configureRemoteViewport();
       this.logBrowserVersion();

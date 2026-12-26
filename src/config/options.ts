@@ -318,7 +318,9 @@ export const browserOptions = {
   },
   headless: boolOpt('以无头模式运行浏览器'),
   executablePath: strOpt('本地自定义浏览器可执行文件路径', {alias: 'e'}),
-  isolated: boolOpt('创建临时 user-data-dir，退出后清理'),
+  isolated: boolOpt(
+    '创建临时 user-data-dir（连接已有浏览器时为本会话创建隔离 BrowserContext），退出后清理',
+  ),
   userDataDir: strOpt('指定 Chrome 用户数据目录'),
   channel: strOpt(
     '本地启动浏览器渠道（stable, beta, dev, canary, chrome, firefox 等）',

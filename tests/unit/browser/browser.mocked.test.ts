@@ -198,6 +198,37 @@ describe('browser.ts mocked', () => {
     }, /Failed to connect to remote browser: refused/);
   });
 
+  it('connectToRemoteBrowser creates an isolated context when newContext is available', async () => {
+    const manager = new BrowserManager({
+      browserURL: 'http://127.0.0.1:9222',
+      isolated: true,
+      headless: true,
+    });
+
+    const defaultContext = {pages: () => [], tag: 'default'};
+    const isolatedContext = {pages: () => [], tag: 'isolated'};
+    let newContextCalls = 0;
+    const browser = {
+      connected: true,
+      on: () => undefined,
+      pages: async () => [],
+      contexts: () => [defaultContext],
+      newContext: async () => {
+        newContextCalls += 1;
+        return isolatedContext;
+      },
+      version: () => 'Chrome/144.0.0.0',
+      close: async () => undefined,
+    };
+    chromium.connectOverCDP = async () =>
+      browser as unknown as Awaited<ReturnType<typeof chromium.connectOverCDP>>;
+
+    await (manager as unknown as BrowserManagerLike).connectToRemoteBrowser();
+
+    assert.strictEqual(newContextCalls, 1);
+    assert.strictEqual(manager.getContext(), isolatedContext as never);
+  });
+
   it('resolveAutoConnectTarget picks the first reachable devtools endpoint', async () => {
     const calls: string[] = [];
     const result = await resolveAutoConnectTarget({
