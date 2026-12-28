@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {execFileSync} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 
@@ -224,6 +225,31 @@ function findSCCs(edges: ImportEdge[]): string[][] {
 }
 
 function main() {
+  const ignoredSources = execFileSync(
+    'git',
+    [
+      'ls-files',
+      '--others',
+      '--ignored',
+      '--exclude-standard',
+      '-z',
+      '--',
+      'src/*.ts',
+      'tests/*.ts',
+      'scripts/*.ts',
+    ],
+    {encoding: 'utf8'},
+  )
+    .split('\0')
+    .filter(Boolean);
+  if (ignoredSources.length) {
+    console.error(
+      'Git ignores TypeScript files needed by clean checkouts:',
+      ignoredSources,
+    );
+    process.exit(1);
+  }
+
   console.log('--- Checking Architecture Layering & Cycles (Phase 1) ---');
   const files = getAllSourceFiles('src');
   console.log(`Scanned ${files.length} source files`);

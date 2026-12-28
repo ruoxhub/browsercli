@@ -10,6 +10,15 @@
 
 如果这些文件中有任何不存在，**静默继续**。不要标记它们的缺失；不要建议预先创建它们。`/domain-modeling` skill（通过 `/grill-with-docs` 和 `/improve-codebase-architecture` 抵达）会在术语或决策真正被解决时惰性创建它们。
 
+## SessionConfig
+
+调整启动参数、连接补丁或连接复用时，先读 [ADR-0004](../adr/0004-browser-connection-config-precedence.md)，再沿两条路径核对生效值。
+
+- 启动参数经 `src/cli/startOptions.ts` 的 `serializeStartFlags` 进入 `SessionConfig.fromDaemonPlan`。`src/worker/daemonMain.ts` 在 IPC 就绪后自动连接远程目标。
+- 显式参数经 `buildBrowserConnectOptions` 和 `src/ipc/daemonServer.ts` 的 `browser.connect` 合入当前配置。`--viewport` 仅走 IPC。当自动连接已经开始或完成时，`SessionContext.connectBrowser` 负责同步页面尺寸。
+
+用 `tests/unit/worker/SessionContext.connection.test.ts` 验证并发复用，用 `tests/e2e/tier1/cli-lifecycle-config.test.ts` 验证浏览器实际尺寸。
+
 ## 文件结构
 
 单上下文仓库（大多数仓库）：

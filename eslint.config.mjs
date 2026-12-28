@@ -17,6 +17,10 @@ export default defineConfig([
   globalIgnores([
     '**/node_modules',
     '**/build/',
+    '.cache/**',
+    '.superpowers/**',
+    // Browser and server fixture inputs live outside the TypeScript project.
+    'tests/fixtures/**/*.{js,mjs}',
     // Non-source / generated artifacts — not part of the linted codebase.
     '**/scratch/**',
     '**/example/Obfuscation/**',
@@ -52,6 +56,7 @@ export default defineConfig([
             'scripts/eslint_rules/local-plugin.js',
             'scripts/eslint_rules/check-license-rule.js',
             'scripts/check-arch.ts',
+            'scripts/check-format.ts',
             'scripts/sed.ts',
             'scripts/prepare.ts',
             'scripts/post-build.ts',

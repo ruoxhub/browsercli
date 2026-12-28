@@ -9,10 +9,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      # build → typecheck → skills 文档参数校验 → 架构不变量 → 单元测试
+      - run: npm ci --replace-registry-host=always
       - run: npm run verify
+        env:
+          VERIFY_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'origin/main' }}
+      - run: npm run test:browser:no-build
+        env:
+          RUN_BROWSER_TESTS: 'true'
+          CHROME_PATH: /usr/bin/google-chrome
+
+  windows-install:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --replace-registry-host=always
+      - run: npm run build

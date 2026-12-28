@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Daemon + CLI reverse-engineering and browser automation toolchain (ADR-0006; no MCP stdio or HTTP server). `build/` is generated output; edit `src/`, `tests/`, and `scripts/` only.
+Daemon + CLI reverse-engineering and browser automation toolchain (ADR-0006). Edit source files directly. Regenerate `build/` through npm scripts. Update configuration and documentation when the task requires it. Record approved architecture decisions in `docs/adr/`.
 
 ## Navigation Pointers
 
@@ -11,16 +11,13 @@ Daemon + CLI reverse-engineering and browser automation toolchain (ADR-0006; no 
 
 ## Environment & Build Gotchas
 
-- **WSL over Windows `node_modules`**: `@swc/core` and `eslint` (`unrs-resolver`) lack Linux native bindings on a Windows-installed `node_modules`. Run `npm run verify:wsl` instead of `npm run verify`, leave `node_modules` untouched, and run host-only ESLint via `npm run verify` on the host OS.
-- **Architecture invariants**: `npm run check-arch` enforces all layer/boundary rules and zero runtime cycles; see `scripts/check-arch.ts` as the single source of truth.
+- Run `npm run hooks:install` once per clone to enable the versioned type and architecture checks. This sets the repository's `core.hooksPath` to `.githooks`.
+- For worktrees, check `npm run check-arch` in the source checkout before fan-out to catch ignored TypeScript files. Install dependencies in a fresh worktree or reuse compatible dependencies. Keep Windows-installed `node_modules` intact in WSL.
 
 ## Final Verification Gate
 
-Before reporting a code change complete, verify the final diff with the narrowest relevant tests plus:
+Run the narrowest relevant tests and `npm run verify` on the final diff. In WSL use `npm run verify:wsl` for the TSC build. Both run `verify:checks`. If WSL reports a missing Linux resolver, run `npm run check-format` on the host. For browser changes see `tests/AGENTS.md`.
 
-- `npm run typecheck`
-- `npm run check-arch`
-- `npm run test:unit` (or `npm run test:unit:dot` for compact output; `npm run verify:wsl` in WSL)
-- `npm run check-format` (note host-only ESLint in WSL)
+Prettier checks source, scripts and changed paths against `origin/main` (override with `VERIFY_BASE`). ESLint enforces the per-file rule counts in `eslint-suppressions.json`. After fixing legacy errors, run `npx eslint . --prune-suppressions` and review the reductions.
 
-Re-run the same check after the last edit; report blockers explicitly instead of citing pre-edit passes.
+After pushing, check the Actions run for the exact commit. Report blockers and skipped checks explicitly.

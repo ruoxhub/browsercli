@@ -120,7 +120,8 @@ describe(
           executablePath: await resolveChromeExecutable(),
         });
         page = await browser.newPage();
-      } catch {
+      } catch (error) {
+        if (process.env.CI) throw error;
         chromiumUnavailable = true;
       }
     });

@@ -216,8 +216,7 @@ export function projectCoverage(
     summary: summarizeScripts(scripts),
     scripts: views,
     truncated: matchedBeforeLimit > views.length,
-    filtered:
-      onlyUncovered || (urlFilter !== undefined && urlFilter !== ''),
+    filtered: onlyUncovered || (urlFilter !== undefined && urlFilter !== ''),
   };
   if (includeFunctions) {
     projection.functions = functions;

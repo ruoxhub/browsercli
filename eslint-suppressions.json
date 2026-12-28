@@ -1,0 +1,213 @@
+{
+  "scripts/check-arch.ts": {
+    "@typescript-eslint/array-type": {
+      "count": 1
+    }
+  },
+  "src/config/options.ts": {
+    "@typescript-eslint/array-type": {
+      "count": 2
+    }
+  },
+  "src/worker/SessionContext.ts": {
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/integration/browserTargetInspector.integration.test.ts": {
+    "@local/check-license": {
+      "count": 1
+    }
+  },
+  "tests/integration/browsercli-reliability.integration.test.ts": {
+    "import/order": {
+      "count": 4
+    }
+  },
+  "tests/unit/browser/BrowserTargetInspector.test.ts": {
+    "@local/check-license": {
+      "count": 1
+    },
+    "@typescript-eslint/consistent-type-imports": {
+      "count": 1
+    },
+    "@typescript-eslint/no-empty-function": {
+      "count": 5
+    }
+  },
+  "tests/unit/browser/TargetSessionRouter.test.ts": {
+    "@local/check-license": {
+      "count": 1
+    }
+  },
+  "tests/unit/cli/commands.test.ts": {
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/unit/cli/toolInvoke.test.ts": {
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/unit/ipc/sessionPaths.test.ts": {
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/unit/modules/debugger/ExecutionController.test.ts": {
+    "prefer-const": {
+      "count": 2
+    }
+  },
+  "tests/unit/modules/dom/vom/vomLayers.test.ts": {
+    "@local/check-license": {
+      "count": 1
+    },
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/collector-hook-regression.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/tools/collector/targetTools.test.ts": {
+    "@local/check-license": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/debugger-tools.extended.test.ts": {
+    "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/debugger/index.test.ts": {
+    "@typescript-eslint/no-empty-function": {
+      "count": 6
+    }
+  },
+  "tests/unit/tools/extensions/extensions.test.ts": {
+    "import/order": {
+      "count": 3
+    }
+  },
+  "tests/unit/tools/input/upgradedInputAndEval.test.ts": {
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/jshook-tools.handlers.test.ts": {
+    "import/order": {
+      "count": 3
+    }
+  },
+  "tests/unit/tools/navigation/closePage.test.ts": {
+    "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/navigation/navigatePage.test.ts": {
+    "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/network/clearNetworkRequests.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/tools/network/listNetworkRequests.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/tools/network/mockNetwork.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/tools/page/checkBrowserHealth.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/tools/prerequisites/ToolPrerequisiteChecker.test.ts": {
+    "prefer-const": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/recorder/recordTools.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/tools/screenshot/takeScreenshot.test.ts": {
+    "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/script-eval-callback.test.ts": {
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/tool-arg-validator.test.ts": {
+    "@typescript-eslint/consistent-type-imports": {
+      "count": 1
+    },
+    "import/order": {
+      "count": 1
+    }
+  },
+  "tests/unit/tools/tool-consolidation-adr0011.test.ts": {
+    "import/order": {
+      "count": 5
+    }
+  },
+  "tests/unit/worker/ArchitectureOverhaul.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/worker/PageIdRouting.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/worker/PipelineConcurrencyAndAliases.test.ts": {
+    "@typescript-eslint/consistent-type-imports": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    },
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/worker/ToolContextProvider.test.ts": {
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/worker/ToolExecutor.test.ts": {
+    "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    },
+    "import/order": {
+      "count": 2
+    }
+  },
+  "tests/unit/worker/fixtures/toolAdapterFixtures.ts": {
+    "@typescript-eslint/no-unused-vars": {
+      "count": 1
+    }
+  },
+  "tests/unit/worker/timeoutUtils.test.ts": {
+    "import/order": {
+      "count": 1
+    }
+  }
+}

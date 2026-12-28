@@ -18,7 +18,11 @@ export interface EventListenerRecord {
   columnNumber?: number;
   handlerName?: string;
   backendNodeId?: number;
-  originalHandler?: {scriptId?: string; lineNumber?: number; columnNumber?: number};
+  originalHandler?: {
+    scriptId?: string;
+    lineNumber?: number;
+    columnNumber?: number;
+  };
 }
 
 export interface EventListenerSummary {
@@ -42,20 +46,28 @@ export interface EventListenerProjectionOptions {
 }
 
 function asNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value
+    : undefined;
 }
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-function mapLocation(raw: unknown): {scriptId?: string; lineNumber?: number; columnNumber?: number} | undefined {
+function mapLocation(
+  raw: unknown,
+): {scriptId?: string; lineNumber?: number; columnNumber?: number} | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const location = raw as Record<string, unknown>;
   const scriptId = asString(location.scriptId);
   const lineNumber = asNumber(location.lineNumber);
   const columnNumber = asNumber(location.columnNumber);
-  if (scriptId === undefined && lineNumber === undefined && columnNumber === undefined) {
+  if (
+    scriptId === undefined &&
+    lineNumber === undefined &&
+    columnNumber === undefined
+  ) {
     return undefined;
   }
   return {scriptId, lineNumber, columnNumber};
@@ -121,7 +133,10 @@ export function projectEventListeners(
   options: EventListenerProjectionOptions = {},
 ): EventListenerProjection {
   const maxListeners = options.maxListeners ?? 200;
-  const typeFilter = options.types && options.types.length > 0 ? new Set(options.types) : undefined;
+  const typeFilter =
+    options.types && options.types.length > 0
+      ? new Set(options.types)
+      : undefined;
   const list = Array.isArray(rawListeners) ? rawListeners : [];
   const mapped: EventListenerRecord[] = [];
   for (const raw of list) {

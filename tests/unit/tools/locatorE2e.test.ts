@@ -41,7 +41,10 @@ describe(
     }
 
     before(async () => {
-      browser = await chromium.launch({headless: true});
+      browser = await chromium.launch({
+        headless: true,
+        executablePath: process.env.CHROME_PATH,
+      });
       page = await browser.newPage();
     });
 
