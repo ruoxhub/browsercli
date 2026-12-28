@@ -17,6 +17,7 @@ import yargs from 'yargs';
 import type {Options, PositionalOptions} from 'yargs';
 
 import {loadCliConfig} from '../config/SessionConfig.js';
+import {BROWSER_CONNECT_VIA_IPC} from '../ipc/daemonArgs.js';
 import {
   assertValidSessionName,
   computeClientInfo,
@@ -56,7 +57,7 @@ import {
 } from './startOptions.js';
 import {CliError, invokeTool} from './toolInvoke.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
-import type {BrowserConnectionStatus} from './types.js';
+import type {BrowserConnectOptions, BrowserConnectionStatus} from './types.js';
 
 const RESERVED_COMMANDS = new Set([
   'start',
@@ -109,7 +110,7 @@ function defaultConnect(
 
 async function connectBrowserWithRetry(
   socketPath: string,
-  body: Record<string, unknown>,
+  body: BrowserConnectOptions,
 ): Promise<BrowserConnectionStatus> {
   const client = await DaemonConnection.connect(socketPath, 3000);
   try {
@@ -264,6 +265,13 @@ export async function runCli(
     b => b.options(START_YARGS_OPTIONS).strict(),
     async argv => {
       try {
+        const body = hasExplicitBrowserFlags(argv)
+          ? buildBrowserConnectOptions(argv)
+          : {};
+        const connectViaIpc = Object.keys(body).length > 0;
+        const spawnFlags = serializeStartFlags(argv);
+        if (connectViaIpc) spawnFlags.push(BROWSER_CONNECT_VIA_IPC);
+
         const session = String(argv.session);
         const existing = await loadSession(daemonDir, session);
         let restarted = false;
@@ -275,19 +283,11 @@ export async function runCli(
             await stopSession(existing, daemonDir, 'restart');
           }
         }
-        const spawnFlags = serializeStartFlags(argv);
         const cfg = await ensureDaemon({session, spawnFlags, daemonDir});
 
-        let browser: BrowserConnectionStatus | undefined;
-        if (hasExplicitBrowserFlags(argv)) {
-          const body = buildBrowserConnectOptions(argv);
-          if (Object.keys(body).length > 0) {
-            browser = await connectBrowserWithRetry(
-              cfg.socketPath,
-              body as Record<string, unknown>,
-            );
-          }
-        }
+        const browser = connectViaIpc
+          ? await connectBrowserWithRetry(cfg.socketPath, body)
+          : undefined;
 
         const payload = {
           action: restarted ? 'restart' : 'start',

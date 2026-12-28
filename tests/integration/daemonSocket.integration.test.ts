@@ -12,7 +12,7 @@
  */
 
 import assert from 'node:assert/strict';
-import {execFileSync, spawn} from 'node:child_process';
+import {execFile, execFileSync, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -21,6 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 
 import {runCli as invokeCli} from '../../src/cli/cli.js';
 import {DaemonConnection} from '../../src/cli/daemonClient.js';
@@ -226,6 +227,30 @@ describe('daemon socket end-to-end', () => {
     }
   });
 
+  it('rejects conflicting browser targets before starting or replacing a daemon', t => {
+    const rejectStart = () => {
+      const {status, output} = runCliFailure([
+        `-s=${SESSION_NAME}`,
+        'start',
+        '--browser-url=http://127.0.0.1:1',
+        '--channel=chrome',
+      ]);
+      assert.equal(status, 1);
+      assert.match(output, /mutually exclusive/);
+    };
+    rejectStart();
+    assert.equal(findSession(daemonDir), undefined);
+    runCli([`-s=${SESSION_NAME}`, 'start']);
+    t.after(() => {
+      runCli([`-s=${SESSION_NAME}`, 'stop']);
+    });
+    const session = findSession(daemonDir);
+    assert.ok(session);
+    rejectStart();
+    assert.equal(findSession(daemonDir)?.pid, session.pid);
+    assert.ok(isProcessAlive(session.pid));
+  });
+
   it('auto-connects a configured remote target while IPC is ready, before any tool invocation', async t => {
     const server = http.createServer();
     t.after(() => {
@@ -272,6 +297,39 @@ describe('daemon socket end-to-end', () => {
       response.end('{}');
     }
   });
+
+  for (const force of [false, true]) {
+    it(`attempts one remote connection on fast failure (force=${force})`, async t => {
+      let attempts = 0;
+      const server = http.createServer((_request, response) => {
+        attempts++;
+        response.writeHead(403).end();
+      });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      t.after(() => {
+        server.close();
+        runCli([`-s=${SESSION_NAME}`, 'stop']);
+      });
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const endpoint = `ws://127.0.0.1:${address.port}/browser`;
+      const flag = force ? '--force' : `--ws-endpoint=${endpoint}`;
+      await assert.rejects(
+        promisify(execFile)(
+          process.execPath,
+          [cliBin, `-s=${SESSION_NAME}`, 'start', flag],
+          {
+            cwd: workspace,
+            env: {...cliEnv, BROWSER_WS_ENDPOINT: force ? endpoint : undefined},
+            timeout: 15000,
+          },
+        ),
+        /BROWSER_CONNECT_FAILED/,
+      );
+      assert.equal(attempts, 1);
+    });
+  }
 
   it(
     'stop --all kills the listed daemon without an RPC',

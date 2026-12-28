@@ -35,10 +35,12 @@ describe('buildDaemonArgPlan', () => {
         'proj-a',
         '--no-console',
         '--browsercli-daemon',
+        '--browser-connect-via-ipc',
       ]),
       {
         daemon: true,
         browsercliDaemon: true,
+        browserConnectViaIpc: true,
         session: 'proj-a',
         noConsole: true,
         consolePort: undefined,
@@ -51,6 +53,7 @@ describe('buildDaemonArgPlan', () => {
     assert.deepEqual(buildDaemonArgPlan(['--daemon', '--session=x']), {
       daemon: true,
       browsercliDaemon: false,
+      browserConnectViaIpc: false,
       session: 'x',
       noConsole: false,
       consolePort: undefined,
@@ -61,6 +64,7 @@ describe('buildDaemonArgPlan', () => {
       {
         daemon: false,
         browsercliDaemon: false,
+        browserConnectViaIpc: false,
         session: 'default',
         noConsole: false,
         consolePort: 9000,

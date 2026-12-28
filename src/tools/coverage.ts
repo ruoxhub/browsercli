@@ -4,15 +4,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {Page} from 'patchright';
-
-import {getPersistentCdpSession} from '../modules/browser/cdpUtils.js';
 import {
+  getPersistentCdpSession,
+  withCdpSession,
+} from '../modules/browser/cdpUtils.js';
+import {
+  getCoverageStart,
   projectCoverage,
   startPreciseCoverage,
   stopPreciseCoverage,
   takePreciseCoverage,
-  type CdpClient,
   type CoverageOptions,
   type ScriptCoverage,
 } from '../modules/coverage/CoverageManager.js';
@@ -25,19 +26,6 @@ import type {DomainManifest} from './manifest.js';
 import {resolveTargetLocator} from './shared/elementLocator.js';
 import {detailSchema} from './shared/scriptSources.js';
 import {definePageTool} from './ToolDefinition.js';
-
-interface CoverageState {
-  startedAt: number;
-  callCount: boolean;
-  detailed: boolean;
-}
-
-// 覆盖率采集状态按 Page 实例隔离（WeakMap 随页面回收自动清理）。
-const coverageStates = new WeakMap<Page, CoverageState>();
-
-function asClient(session: unknown): CdpClient {
-  return session as unknown as CdpClient;
-}
 
 const coverageOptionsSchema = {
   callCount: zod
@@ -113,23 +101,21 @@ export const startCoverageTool = definePageTool({
   },
   schema: {...coverageOptionsSchema},
   handler: async (request, response) => {
-    const rawPage = request.page.rawPage;
-    if (coverageStates.has(rawPage)) {
-      const state = coverageStates.get(rawPage) as CoverageState;
+    const client = await getPersistentCdpSession(request.page.rawPage);
+    const active = getCoverageStart(client);
+    if (active) {
       throw createToolError(
         ErrorCodes.VALIDATION,
-        `当前页面已启动覆盖率采集（startedAt=${new Date(state.startedAt).toISOString()}），请先 stop_coverage。`,
+        `当前页面已启动覆盖率采集（startedAt=${new Date(active.startedAt).toISOString()}），请先 stop_coverage。`,
         {toolName: 'start_coverage'},
       );
     }
-    const session = await getPersistentCdpSession(rawPage);
     const options: CoverageOptions = {
       callCount: request.params.callCount ?? true,
       detailed: request.params.detailed ?? true,
     };
     try {
-      const state = await startPreciseCoverage(asClient(session), options);
-      coverageStates.set(rawPage, state);
+      const state = await startPreciseCoverage(client, options);
       response.setStructuredContent({
         success: true,
         message: `已启动覆盖率采集（callCount=${state.callCount}, detailed=${state.detailed}）`,
@@ -157,8 +143,8 @@ export const takeCoverageTool = definePageTool({
   },
   schema: {...takeOptionsSchema},
   handler: async (request, response) => {
-    const rawPage = request.page.rawPage;
-    if (!coverageStates.has(rawPage)) {
+    const client = await getPersistentCdpSession(request.page.rawPage);
+    if (!getCoverageStart(client)) {
       throw createToolError(
         ErrorCodes.VALIDATION,
         '覆盖率采集尚未启动，请先调用 start_coverage。',
@@ -166,8 +152,7 @@ export const takeCoverageTool = definePageTool({
       );
     }
     try {
-      const session = await getPersistentCdpSession(rawPage);
-      const result = await takePreciseCoverage(asClient(session));
+      const result = await takePreciseCoverage(client);
       const data = buildTakeData(
         result.scripts,
         request.params,
@@ -201,8 +186,8 @@ export const stopCoverageTool = definePageTool({
   },
   schema: {...takeOptionsSchema},
   handler: async (request, response) => {
-    const rawPage = request.page.rawPage;
-    if (!coverageStates.has(rawPage)) {
+    const client = await getPersistentCdpSession(request.page.rawPage);
+    if (!getCoverageStart(client)) {
       throw createToolError(
         ErrorCodes.VALIDATION,
         '覆盖率采集尚未启动，请先调用 start_coverage。',
@@ -210,9 +195,7 @@ export const stopCoverageTool = definePageTool({
       );
     }
     try {
-      const session = await getPersistentCdpSession(rawPage);
-      const result = await stopPreciseCoverage(asClient(session));
-      coverageStates.delete(rawPage);
+      const result = await stopPreciseCoverage(client);
       const data = buildTakeData(
         result.scripts,
         request.params,
@@ -226,7 +209,6 @@ export const stopCoverageTool = definePageTool({
       });
     } catch (error) {
       if (error instanceof Error && error.name === 'ToolError') throw error;
-      coverageStates.delete(rawPage);
       throw createToolError(
         ErrorCodes.RUNTIME,
         `停止覆盖率采集失败: ${error instanceof Error ? error.message : String(error)}`,
@@ -235,8 +217,6 @@ export const stopCoverageTool = definePageTool({
     }
   },
 });
-
-const LISTENER_GLOBAL_KEY = '__browsercliEventListenerTarget';
 
 export const listEventListenersTool = definePageTool({
   name: 'list_event_listeners',
@@ -318,28 +298,33 @@ export const listEventListenersTool = definePageTool({
         {toolName},
       );
     }
+    const targetKey = '__browsercliEventListenerTarget_' + crypto.randomUUID();
     try {
-      await handle.evaluate((el, key) => {
-        (window as unknown as Record<string, unknown>)[key] = el;
-      }, LISTENER_GLOBAL_KEY);
-      const session = await getPersistentCdpSession(rawPage);
-      const evaluated = (await session.send('Runtime.evaluate', {
-        expression: `window[${JSON.stringify(LISTENER_GLOBAL_KEY)}]`,
-        returnByValue: false,
-      })) as {result?: {objectId?: string}};
-      const objectId = evaluated?.result?.objectId;
-      if (!objectId) {
-        throw createToolError(
-          ErrorCodes.RUNTIME,
-          `无法获取目标元素的 CDP 对象引用（${targetDescription}）`,
-          {toolName},
-        );
-      }
-      const raw = (await session.send('DOMDebugger.getEventListeners', {
-        objectId,
-        depth: request.params.depth ?? 1,
-        pierce: true,
-      })) as {listeners?: unknown[]};
+      // CDP Runtime.evaluate 从页面主环境读取，写入和清理也须在同一环境执行。
+      await handle.evaluate(
+        (el, key) => {
+          (window as unknown as Record<string, unknown>)[key] = el;
+        },
+        targetKey,
+        false,
+      );
+      const raw = await withCdpSession(rawPage, async session => {
+        const {result} = await session.send('Runtime.evaluate', {
+          expression: `window[${JSON.stringify(targetKey)}]`,
+        });
+        if (!result.objectId) {
+          throw createToolError(
+            ErrorCodes.RUNTIME,
+            `无法获取目标元素的 CDP 对象引用（${targetDescription}）`,
+            {toolName},
+          );
+        }
+        return session.send('DOMDebugger.getEventListeners', {
+          objectId: result.objectId,
+          depth: request.params.depth ?? 1,
+          pierce: true,
+        });
+      });
       const projection = projectEventListeners(raw?.listeners ?? [], {
         ...(request.params.maxListeners !== undefined
           ? {maxListeners: request.params.maxListeners}
@@ -375,9 +360,13 @@ export const listEventListenersTool = definePageTool({
       );
     } finally {
       await handle
-        .evaluate((_el, key) => {
-          delete (window as unknown as Record<string, unknown>)[key];
-        }, LISTENER_GLOBAL_KEY)
+        .evaluate(
+          (_el, key) => {
+            delete (window as unknown as Record<string, unknown>)[key];
+          },
+          targetKey,
+          false,
+        )
         .catch(() => undefined);
       await handle.dispose().catch(() => undefined);
     }

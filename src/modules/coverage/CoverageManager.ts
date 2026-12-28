@@ -224,6 +224,111 @@ export function projectCoverage(
   return projection;
 }
 
+// 每页的持久 CDP 会话独立持有计数，页面关闭后随会话回收。
+interface CoverageState {
+  start: CoverageStartResult;
+  scripts: Map<string, ScriptCoverage>;
+  stopped?: CoverageTakeResult;
+}
+
+const sessions = new WeakMap<CdpClient, CoverageState>();
+
+export function getCoverageStart(
+  client: CdpClient,
+): CoverageStartResult | undefined {
+  return sessions.get(client)?.start;
+}
+
+function mergeRanges(
+  previous: FunctionCoverageRange[],
+  current: FunctionCoverageRange[],
+  callCount: boolean,
+): FunctionCoverageRange[] {
+  if (!current[0].count) return previous;
+  if (!previous[0].count) return current;
+  const total = (count: number) => (callCount ? count : Math.min(1, count));
+  if (
+    previous.length === current.length &&
+    previous.every(
+      (r, i) =>
+        r.startOffset === current[i].startOffset &&
+        r.endOffset === current[i].endOffset,
+    )
+  ) {
+    return previous.map((r, i) => ({
+      ...r,
+      count: total(r.count + current[i].count),
+    }));
+  }
+
+  // V8 省略与父区间同计数的块。两次分支边界不同时，先把嵌套区间转换成
+  // 相对父区间的增量，再沿所有边界扫描，得到每段真正的累计执行次数。
+  const root = {...previous[0], count: previous[0].count + current[0].count};
+  const changes = new Map<number, number>();
+  for (const ranges of [previous, current]) {
+    const parents = [ranges[0]];
+    for (const range of ranges.slice(1)) {
+      const {startOffset, endOffset} = range;
+      while (parents.length > 1 && parents.at(-1).endOffset <= startOffset)
+        parents.pop();
+      const delta = range.count - parents.at(-1).count;
+      changes.set(startOffset, (changes.get(startOffset) ?? 0) + delta);
+      changes.set(endOffset, (changes.get(endOffset) ?? 0) - delta);
+      parents.push(range);
+    }
+  }
+  let count = root.count;
+  root.count = total(count);
+  const merged = [root];
+  let startOffset = root.startOffset;
+  for (const [endOffset, delta] of [...changes].sort(([a], [b]) => a - b)) {
+    if (startOffset < endOffset && total(count) !== root.count) {
+      merged.push({startOffset, endOffset, count: total(count)});
+    }
+    count += delta;
+    startOffset = endOffset;
+  }
+  return merged;
+}
+
+function accumulateCoverage(
+  state: CoverageState,
+  scripts: ScriptCoverage[],
+): ScriptCoverage[] {
+  for (const script of scripts) {
+    const key = script.scriptId || script.url;
+    const previous = state.scripts.get(key);
+    if (!previous) {
+      state.scripts.set(key, script);
+      continue;
+    }
+    // 同名及匿名函数按源码根区间区分，不依赖增量中函数的顺序。
+    const functions = new Map<string, FunctionCoverage>();
+    for (const fn of [...previous.functions, ...script.functions]) {
+      const root = fn.ranges[0];
+      if (!root) continue;
+      const id = `${root.startOffset}:${root.endOffset}`;
+      const prior = functions.get(id);
+      functions.set(
+        id,
+        prior
+          ? {
+              ...prior,
+              isBlockCoverage: prior.isBlockCoverage || fn.isBlockCoverage,
+              ranges: mergeRanges(
+                prior.ranges,
+                fn.ranges,
+                state.start.callCount,
+              ),
+            }
+          : fn,
+      );
+    }
+    state.scripts.set(key, {...script, functions: [...functions.values()]});
+  }
+  return [...state.scripts.values()];
+}
+
 /** 开启精确（块级/调用次数）覆盖率采集。 */
 export async function startPreciseCoverage(
   client: CdpClient,
@@ -232,18 +337,28 @@ export async function startPreciseCoverage(
   const callCount = options.callCount ?? true;
   const detailed = options.detailed ?? true;
   await client.send('Profiler.enable');
-  await client.send('Profiler.startPreciseCoverage', {callCount, detailed});
-  return {callCount, detailed, startedAt: Date.now()};
+  try {
+    await client.send('Profiler.startPreciseCoverage', {callCount, detailed});
+  } catch (error) {
+    await client.send('Profiler.disable').catch(() => undefined);
+    throw error;
+  }
+  const start = {callCount, detailed, startedAt: Date.now()};
+  sessions.set(client, {start, scripts: new Map()});
+  return start;
 }
 
 /** 抓取当前累计覆盖率（不会停止采集）。 */
 export async function takePreciseCoverage(
   client: CdpClient,
 ): Promise<CoverageTakeResult> {
+  const state = sessions.get(client);
+  if (state?.stopped) return state.stopped;
   const raw = (await client.send('Profiler.takePreciseCoverage')) as {
     timestamp?: number;
   };
-  const scripts = parseCoverageScripts(raw);
+  const delta = parseCoverageScripts(raw);
+  const scripts = state ? accumulateCoverage(state, delta) : delta;
   const timestamp =
     raw && typeof raw.timestamp === 'number' ? raw.timestamp : undefined;
   return timestamp === undefined ? {scripts} : {scripts, timestamp};
@@ -253,8 +368,30 @@ export async function takePreciseCoverage(
 export async function stopPreciseCoverage(
   client: CdpClient,
 ): Promise<CoverageTakeResult> {
-  const result = await takePreciseCoverage(client);
-  await client.send('Profiler.stopPreciseCoverage');
-  await client.send('Profiler.disable');
+  const state = sessions.get(client);
+  let result = state?.stopped;
+  let failure: unknown;
+  if (!result) {
+    try {
+      result = await takePreciseCoverage(client);
+    } catch (error) {
+      failure = error;
+    }
+    try {
+      await client.send('Profiler.stopPreciseCoverage');
+      if (state)
+        state.stopped = result ?? {scripts: [...state.scripts.values()]};
+    } catch (error) {
+      failure ??= error;
+    }
+  }
+  try {
+    await client.send('Profiler.disable');
+    sessions.delete(client);
+  } catch (error) {
+    // disable 失败时保留状态，下次 stop 可重试清理且不会重复读取已停止的 Profiler。
+    failure ??= error;
+  }
+  if (failure) throw failure;
   return result;
 }

@@ -108,7 +108,7 @@ export function projectEventListener(raw: unknown): EventListenerRecord | null {
 export function summarizeEventListeners(
   listeners: EventListenerRecord[],
 ): EventListenerSummary {
-  const byType: Record<string, number> = {};
+  const byType: Record<string, number> = Object.create(null);
   let captureCount = 0;
   let passiveCount = 0;
   let onceCount = 0;
@@ -149,7 +149,7 @@ export function projectEventListeners(
   const listeners = truncated ? mapped.slice(0, maxListeners) : mapped;
   return {
     listeners,
-    summary: summarizeEventListeners(listeners),
+    summary: summarizeEventListeners(mapped),
     truncated,
   };
 }

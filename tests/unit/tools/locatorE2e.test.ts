@@ -9,6 +9,7 @@ import {after, before, describe, it} from 'node:test';
 
 import {chromium, type Browser, type Page} from 'patchright';
 
+import {listEventListenersTool} from '../../../src/tools/coverage.js';
 import {monitorEvents} from '../../../src/tools/debugger.js';
 import {queryDom} from '../../../src/tools/dom.js';
 import {click} from '../../../src/tools/input.js';
@@ -105,6 +106,30 @@ describe(
         () => (window as unknown as {clicked: number}).clicked,
       );
       assert.equal(clicked, 3);
+    });
+
+    it('counts all listeners on the located element before limiting details', async () => {
+      await page.setContent(`<button id="listen">Listen</button>
+        <script>
+          for (const type of ['click', 'constructor', '__proto__']) {
+            document.querySelector('#listen').addEventListener(type, () => {});
+          }
+        </script>`);
+      const harness = makeHarness();
+      await listEventListenersTool.handler(
+        {
+          page: harness.page,
+          params: {selector: '#listen', maxListeners: 1},
+        } as never,
+        harness.response,
+        {} as never,
+      );
+      const {summary, listeners, truncated} = harness.content.data;
+      assert.equal(listeners.length, 1);
+      assert.equal(truncated, true);
+      assert.equal(summary.total, 3);
+      assert.equal(summary.byType.constructor, 1);
+      assert.equal(summary.byType['__proto__'], 1);
     });
 
     it('throws ELEMENT_LOCATOR_AMBIGUOUS with retryable=false on multi-match', async () => {

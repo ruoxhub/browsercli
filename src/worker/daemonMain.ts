@@ -272,7 +272,10 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
 
   // ADR-0004：远程目标在 IPC 就绪后主动连接，授权等待期间仍可接收请求。
   const target = sessionConfig.toBrowserManagerConfig();
-  if (getBrowserConnectionMode(target) !== 'launch') {
+  if (
+    !plan.browserConnectViaIpc &&
+    getBrowserConnectionMode(target) !== 'launch'
+  ) {
     void session.connectBrowser(target).catch(err => {
       console.warn('[Daemon] 自动连接浏览器失败:', err);
     });

@@ -16,9 +16,18 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --replace-registry-host=always
-      - run: npm run verify
+      - name: Verify
         env:
           VERIFY_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'origin/main' }}
+        run: |
+          # After a force push the previous tip may no longer be reachable from any ref.
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && ! git merge-base HEAD "$VERIFY_BASE" >/dev/null 2>&1; then
+            if ! git fetch --no-tags origin "$VERIFY_BASE" || ! git merge-base HEAD "$VERIFY_BASE" >/dev/null; then
+              echo "::warning::Cannot compare HEAD with $VERIFY_BASE after push. Using origin/main."
+              export VERIFY_BASE=origin/main
+            fi
+          fi
+          npm run verify
       - run: npm run test:browser:no-build
         env:
           RUN_BROWSER_TESTS: 'true'

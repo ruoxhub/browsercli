@@ -8,6 +8,7 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {
+  getCoverageStart,
   parseCoverageScripts,
   projectCoverage,
   startPreciseCoverage,
@@ -106,6 +107,126 @@ describe('coverage manager', () => {
     assert.equal(result.scripts.length, 2);
     assert.equal(result.scripts[0].functions.length, 3);
     assert.equal(result.scripts[1].functions[0].functionName, 'init');
+  });
+
+  it('accumulates V8 deltas by script and function without modifying earlier results', async () => {
+    const delta = structuredClone(sampleScripts[0]);
+    const fn = delta.functions[2];
+    fn.ranges = [
+      {startOffset: 200, endOffset: 300, count: 1},
+      {startOffset: 220, endOffset: 240, count: 0},
+    ];
+    delta.functions = [fn];
+    const empty = structuredClone(delta);
+    empty.functions[0].ranges = [{startOffset: 200, endOffset: 300, count: 0}];
+    const snapshots = [sampleScripts, [empty], [delta]];
+    const {client} = fakeClient(method => {
+      if (method === 'Profiler.takePreciseCoverage')
+        return {result: snapshots.shift()};
+    });
+    await startPreciseCoverage(client);
+    const first = await takePreciseCoverage(client);
+    assert.deepStrictEqual(
+      (await takePreciseCoverage(client)).scripts,
+      sampleScripts,
+    );
+    const final = await stopPreciseCoverage(client);
+    assert.deepStrictEqual(first.scripts, sampleScripts);
+    assert.deepStrictEqual(final.scripts[1], sampleScripts[1]);
+    assert.deepStrictEqual(final.scripts[0].functions[2].ranges, [
+      {startOffset: 200, endOffset: 300, count: 3},
+      {startOffset: 220, endOffset: 240, count: 2},
+      {startOffset: 240, endOffset: 260, count: 1},
+    ]);
+  });
+
+  it('isolates sessions, resets on restart and preserves binary counts', async () => {
+    const sample = () => ({result: [sampleScripts[0]]});
+    const {client} = fakeClient(sample);
+    const other = fakeClient(sample).client;
+    await startPreciseCoverage(client);
+    await startPreciseCoverage(other, {callCount: false});
+    await takePreciseCoverage(client);
+    await takePreciseCoverage(other);
+    const count = async (target: CdpClient) =>
+      (await stopPreciseCoverage(target)).scripts[0].functions[0].ranges[0]
+        .count;
+    assert.equal(await count(client), 2);
+    assert.equal(await count(other), 1);
+    await startPreciseCoverage(client);
+    assert.equal(await count(client), 1);
+  });
+
+  it('inherits counts from nested blocks when a later sample omits them', async () => {
+    const script = structuredClone(sampleScripts[1]);
+    const fn = script.functions[0];
+    fn.ranges = [
+      {startOffset: 0, endOffset: 50, count: 3},
+      {startOffset: 10, endOffset: 40, count: 2},
+      {startOffset: 20, endOffset: 30, count: 0},
+    ];
+    const {client} = fakeClient(() => ({result: [script]}));
+    await startPreciseCoverage(client);
+    await takePreciseCoverage(client);
+    fn.ranges = [{startOffset: 0, endOffset: 50, count: 1}];
+    const final = await stopPreciseCoverage(client);
+    assert.deepStrictEqual(final.scripts[0].functions[0].ranges, [
+      {startOffset: 0, endOffset: 50, count: 4},
+      {startOffset: 10, endOffset: 20, count: 3},
+      {startOffset: 20, endOffset: 30, count: 1},
+      {startOffset: 30, endOffset: 40, count: 3},
+    ]);
+  });
+
+  it('disables the profiler after a start failure without masking the original error', async () => {
+    const {client, calls} = fakeClient(method => {
+      if (method !== 'Profiler.enable') throw new Error(method);
+    });
+    await assert.rejects(startPreciseCoverage(client), /startPreciseCoverage/);
+    assert.equal(calls.at(-1)?.method, 'Profiler.disable');
+  });
+
+  it('tries all cleanup steps and lets the caller retry a failed stop', async () => {
+    let failing = false;
+    const {client, calls} = fakeClient(method => {
+      if (failing) throw new Error(method);
+    });
+    await startPreciseCoverage(client);
+    failing = true;
+    await assert.rejects(stopPreciseCoverage(client), /takePreciseCoverage/);
+    assert.deepStrictEqual(
+      calls.slice(2).map(c => c.method),
+      [
+        'Profiler.takePreciseCoverage',
+        'Profiler.stopPreciseCoverage',
+        'Profiler.disable',
+      ],
+    );
+    assert.ok(getCoverageStart(client));
+    failing = false;
+    await stopPreciseCoverage(client);
+    assert.equal(getCoverageStart(client), undefined);
+  });
+
+  it('retries only disable after the profiler stopped and returns the original snapshot', async () => {
+    let failed = false;
+    const {client, calls} = fakeClient(method => {
+      if (method === 'Profiler.disable' && !failed) {
+        failed = true;
+        throw new Error(method);
+      }
+      return {result: sampleScripts};
+    });
+    await startPreciseCoverage(client);
+    await assert.rejects(stopPreciseCoverage(client), /Profiler.disable/);
+    const count = calls.length;
+    const final = await stopPreciseCoverage(client);
+    assert.deepStrictEqual(final.scripts, sampleScripts);
+    assert.deepStrictEqual(
+      calls.slice(count).map(c => c.method),
+      ['Profiler.disable'],
+    );
+    assert.equal(getCoverageStart(client), undefined);
   });
 
   it('drops malformed script and function entries safely', () => {
@@ -248,12 +369,31 @@ describe('event listener projection', () => {
     const clicks = projectEventListeners(rawListeners, {types: ['click']});
     assert.equal(clicks.listeners.length, 2);
 
-    const capped = projectEventListeners(rawListeners, {maxListeners: 1});
+    const capped = projectEventListeners(rawListeners, {
+      types: ['click'],
+      maxListeners: 1,
+    });
     assert.equal(capped.listeners.length, 1);
     assert.equal(capped.truncated, true);
-    assert.equal(capped.summary.total, 1);
+    assert.deepEqual(capped.summary, {
+      total: 2,
+      listenerCount: 2,
+      captureCount: 1,
+      passiveCount: 0,
+      onceCount: 1,
+      byType: {click: 2},
+    });
 
     assert.equal(summarizeEventListeners([]).total, 0);
     assert.equal(projectEventListeners(undefined).listeners.length, 0);
+  });
+
+  it('counts event types that share names with Object properties', () => {
+    const {summary} = projectEventListeners([
+      {type: 'constructor'},
+      {type: '__proto__'},
+      {type: 'constructor'},
+    ]);
+    assert.deepEqual(summary.byType, {constructor: 2, ['__proto__']: 1});
   });
 });
