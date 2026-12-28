@@ -14,6 +14,7 @@ import {queryDom} from '../../../src/tools/dom.js';
 import {click} from '../../../src/tools/input.js';
 import {waitForElement} from '../../../src/tools/page.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
+import {createFakeResponse} from '../helpers/fakeBrowserFixtures.js';
 
 // 真实浏览器依赖：与 BrowserManager.test.ts 一致，需显式开启 RUN_BROWSER_TESTS=true
 const runBrowserTests = process.env.RUN_BROWSER_TESTS === 'true';
@@ -26,16 +27,11 @@ describe(
   let page: Page;
 
   function makeHarness() {
-    let structuredContent: Record<string, unknown> | undefined;
+    const output = createFakeResponse();
     return {
-      response: {
-        setStructuredContent(content: Record<string, unknown>) {
-          structuredContent = content;
-        },
-        appendResponseLine: () => undefined,
-      },
+      response: output.response,
       get content() {
-        return structuredContent;
+        return output.content;
       },
       page: {
         rawPage: page,
