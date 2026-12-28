@@ -28,6 +28,7 @@ import {
   type SessionRegistryEntry,
 } from '../ipc/registry.js';
 import {
+  GRACEFUL_SHUTDOWN_TIMEOUT_MS,
   PROTOCOL_VERSION,
   SocketConnection,
   type DaemonMessage,
@@ -413,11 +414,13 @@ export async function ensureDaemon(
   }
 }
 
-/** 请求 stop；连不上视为已死；轮询 pid 探活，超时强杀并清理 session 文件。 */
+/** 普通 stop 的预算包含 IPC 时间；重启沿用原有的 1s 进程退出窗口。 */
 export async function stopSession(
   cfg: SessionRegistryEntry,
   daemonDir?: string,
+  mode: 'stop' | 'restart' = 'stop',
 ): Promise<void> {
+  const deadline = Date.now() + GRACEFUL_SHUTDOWN_TIMEOUT_MS;
   try {
     const conn = await DaemonConnection.connect(cfg.socketPath, 3000);
     await conn.request('stop', undefined, 5000).catch(() => undefined);
@@ -425,21 +428,23 @@ export async function stopSession(
   } catch {
     // ECONNREFUSED/EOF = daemon 已死，走兜底清理
   }
-  let alive = false;
-  for (let i = 0; i < 10; i++) {
-    alive = isPidAlive(cfg.pid);
-    if (!alive) break;
-    await new Promise(r => setTimeout(r, 100));
-  }
-  if (alive) {
-    killPidForce(cfg.pid);
+  const exitDeadline = mode === 'restart' ? Date.now() + 1000 : deadline;
+  while (isPidAlive(cfg.pid)) {
+    const remaining = exitDeadline - Date.now();
+    if (remaining <= 0) {
+      killPidForce(cfg.pid);
+      break;
+    }
+    await new Promise(r => setTimeout(r, Math.min(100, remaining)));
   }
   const dir =
     daemonDir ??
     (cfg.workspaceDir
       ? computeClientInfo(cfg.workspaceDir).daemonDir
       : undefined);
-  if (dir) await deleteSession(dir, cfg.name);
+  if (dir && (await loadSession(dir, cfg.name))?.pid === cfg.pid) {
+    await deleteSession(dir, cfg.name);
+  }
 }
 
 /** 从 ps/进程列表行提取 daemon pid：须同时含 node 进程特征与 --browsercli-daemon / --proxycli-daemon，排除 grep 自身。 */
