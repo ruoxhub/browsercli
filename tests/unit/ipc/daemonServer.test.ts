@@ -5,8 +5,10 @@
  */
 
 import assert from 'node:assert/strict';
+import {once} from 'node:events';
 import net from 'node:net';
 import {describe, it, mock} from 'node:test';
+import {setImmediate} from 'node:timers/promises';
 
 import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {
@@ -23,29 +25,34 @@ import {
 } from '../../../src/ipc/socketConnection.js';
 import type {ToolMeta} from '../../../src/tools/tools-meta.js';
 import type {BrowserManagerConfig} from '../../../src/types/browser.js';
+import {createToolError, ErrorCodes} from '../../../src/utils/errors.js';
 import {JobStore} from '../../../src/worker/JobStore.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {createFakeBrowserAdapter} from '../helpers/fakeBrowserFixtures.js';
 
 interface Gate {
+  signal: AbortSignal;
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 }
 
 function createStubExecutor() {
-  const pending: Gate[] = [];
+  let started: (gate: Gate) => void;
+  const pending = new Promise<Gate>(resolve => {
+    started = resolve;
+  });
   return {
     pending,
     execute: async (
       _meta: ToolMeta,
       params: Record<string, unknown>,
-      _signal?: AbortSignal,
+      signal: AbortSignal,
     ): Promise<unknown> => {
       if (params.immediate !== undefined) {
         return params.immediate;
       }
       return new Promise((resolve, reject) => {
-        pending.push({resolve: resolve as (v: unknown) => void, reject});
+        started({resolve, reject, signal});
       });
     },
   };
@@ -249,6 +256,31 @@ describe('daemonServer', () => {
     });
   });
 
+  it('JobStore preserves the first terminal state across late transitions', () => {
+    const store = new JobStore();
+    const finishes = {
+      done: (id: string) => store.complete(id, 'first'),
+      failed: (id: string) =>
+        store.fail(id, {code: 'RUNTIME', message: 'failed'}),
+      timed_out: (id: string) =>
+        store.markTimedOut(id, {code: 'TIMEOUT', message: 'timeout'}),
+      cancelled: (id: string) =>
+        store.cancel(id, {code: 'JOB_CANCELLED', message: 'first'}),
+    };
+    for (const [status, finish] of Object.entries(finishes)) {
+      const {jobId} = store.create('t', 'alpha', {});
+      store.markRunning(jobId);
+      finish(jobId);
+      const first = structuredClone(store.get(jobId));
+      assert.equal(first.status, status);
+      store.cancel(jobId, {code: 'JOB_CANCELLED', message: 'second'});
+      store.complete(jobId, 'late');
+      store.fail(jobId, {code: 'RUNTIME', message: 'late'});
+      store.markRunning(jobId);
+      assert.deepEqual(store.get(jobId), first);
+    }
+  });
+
   it('second tool.invoke while busy gets WORKER_BUSY', async () => {
     await withFixture(async (fixture, client) => {
       const firstId = await client.request('tool.invoke', {
@@ -262,75 +294,116 @@ describe('daemonServer', () => {
       const second = await client.responseFor(secondId);
       const error = second['error'] as {code: string};
       assert.equal(error.code, 'WORKER_BUSY');
-      fixture.adapter.pending[0].resolve({echo: 'first'});
+      const gate = await fixture.adapter.pending;
+      gate.resolve({echo: 'first'});
       const first = await client.responseFor(firstId);
       assert.deepStrictEqual(first['result'], {echo: 'first'});
     });
   });
 
-  it('client disconnect aborts the running job and cancels it', async () => {
-    const fixture = await startFixture();
-    const client = await TestClient.connect(fixture.handle.socketPath);
-    try {
-      await client.request('tool.invoke', {tool: 'alpha', params: {}});
-      // 等 job 进入 running，再断线
-      for (let i = 0; i < 100 && !fixture.jobStore.list()[0]; i++) {
-        await new Promise(resolve => setTimeout(resolve, 5));
-      }
-      client.close();
-      fixture.adapter.pending[0].reject(
-        Object.assign(new Error('job cancelled'), {code: 'JOB_CANCELLED'}),
-      );
-      for (
-        let i = 0;
-        i < 100 && fixture.jobStore.list()[0].status !== 'cancelled';
-        i++
-      ) {
-        await new Promise(resolve => setTimeout(resolve, 5));
-      }
-      const job = fixture.jobStore.list()[0];
+  it('forced browser disconnect preserves the cancellation reason after a late result', async () => {
+    await withFixture(async (fixture, client) => {
+      const invokeId = await client.request('tool.invoke', {tool: 'alpha'});
+      const gate = await fixture.adapter.pending;
+      const disconnectId = await client.request('browser.disconnect', {
+        body: {force: true},
+      });
+      const disconnect = await client.responseFor(disconnectId);
+      assert.equal(disconnect['error'], undefined);
+      const response = await client.responseFor(invokeId);
+      const expected = {
+        code: 'JOB_CANCELLED',
+        message: 'job cancelled by browser disconnect',
+      };
+      assert.deepEqual(response['error'], expected);
+      gate.resolve({echo: 'late'});
+      await setImmediate();
+      const [job] = fixture.jobStore.list();
       assert.equal(job.status, 'cancelled');
-      assert.equal(job.error?.code, 'JOB_CANCELLED');
-    } finally {
-      await fixture.handle.close();
-    }
+      assert.deepEqual(job.error, expected);
+      assert.equal(job.result, undefined);
+    });
+  });
+
+  it('client disconnect cancels the job even if the tool fails later', async () => {
+    await withFixture(async (fixture, client) => {
+      await client.request('tool.invoke', {tool: 'alpha'});
+      const gate = await fixture.adapter.pending;
+      const aborted = once(gate.signal, 'abort');
+      client.close();
+      await aborted;
+      gate.reject(new Error('late failure'));
+      await setImmediate();
+      const [job] = fixture.jobStore.list();
+      assert.equal(job.status, 'cancelled');
+      assert.deepEqual(job.error, {
+        code: 'JOB_CANCELLED',
+        message: 'client disconnected',
+      });
+    });
   });
 
   it('unrelated client disconnect does not abort running job', async () => {
-    const fixture = await startFixture();
-    const client1 = await TestClient.connect(fixture.handle.socketPath);
-    const client2 = await TestClient.connect(fixture.handle.socketPath);
-    try {
-      const invokeId = await client1.request('tool.invoke', {
-        tool: 'alpha',
-        params: {},
+    await withFixture(async (fixture, client) => {
+      const invokeId = await client.request('tool.invoke', {tool: 'alpha'});
+      const gate = await fixture.adapter.pending;
+      const other = await TestClient.connect(fixture.handle.socketPath);
+      const hub = fixture.deps.wsHub;
+      const handleDisconnect = hub.handleDisconnect.bind(hub);
+      const disconnected = new Promise<void>(resolve => {
+        hub.handleDisconnect = socket => {
+          handleDisconnect(socket);
+          resolve();
+        };
       });
-      // 等 job 进入 running
-      for (let i = 0; i < 100 && !fixture.jobStore.list()[0]; i++) {
-        await new Promise(resolve => setTimeout(resolve, 5));
-      }
-      // client2 发送 status 请求并随后断开
-      const statusId = await client2.request('status');
-      await client2.responseFor(statusId);
-      client2.close();
-
-      // 等待确保 client2 的 close 事件已被服务端触发
-      await new Promise(resolve => setTimeout(resolve, 50));
-
-      // 验证 job 仍处于 running 状态，并未被 cancel
-      const job = fixture.jobStore.list()[0];
-      assert.equal(job.status, 'running');
-
-      // client1 正常完成 job
-      fixture.adapter.pending[0].resolve({success: true});
-      const response = await client1.responseFor(invokeId);
-      assert.deepStrictEqual(response['result'], {success: true});
+      other.close();
+      await disconnected;
+      assert.equal(fixture.jobStore.list()[0].status, 'running');
+      gate.resolve({success: true});
+      const response = await client.responseFor(invokeId);
+      assert.deepEqual(response['result'], {success: true});
       assert.equal(fixture.jobStore.list()[0].status, 'done');
-    } finally {
-      client1.close();
-      client2.close();
-      await fixture.handle.close();
-    }
+    });
+  });
+
+  it('tool.invoke keeps the first ToolError details on the failed Job', async () => {
+    await withFixture(async (fixture, client) => {
+      const id = await client.request('tool.invoke', {tool: 'alpha'});
+      const gate = await fixture.adapter.pending;
+      const recovery = {
+        tool: 'resume',
+        command: 'browsercli resume',
+        reason: 'Debugger is paused; resume execution first',
+      };
+      const details = {pageId: 'page_123', reason: 'paused_at_breakpoint'};
+      const message = 'Page execution is paused at breakpoint';
+      gate.reject(
+        createToolError(
+          ErrorCodes.DEBUGGER_PAUSED,
+          message,
+          {toolName: 'alpha'},
+          {
+            retryable: true,
+            recovery,
+            details,
+          },
+        ),
+      );
+      const response = await client.responseFor(id);
+      assert.deepEqual(response['error'], {code: 'DEBUGGER_PAUSED', message});
+      const [{jobId}] = fixture.jobStore.list();
+      fixture.jobStore.cancel(jobId, {code: 'JOB_CANCELLED', message: 'late'});
+      const job = fixture.jobStore.get(jobId);
+      assert.equal(job.status, 'failed');
+      assert.equal(job.result, undefined);
+      assert.deepEqual(job.error, {
+        code: 'DEBUGGER_PAUSED',
+        message,
+        retryable: true,
+        recovery,
+        details,
+      });
+    });
   });
 
   it('subscribe forwards wsHub broadcasts as event frames', async () => {

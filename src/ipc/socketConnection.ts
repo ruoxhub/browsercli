@@ -12,6 +12,7 @@
 import type net from 'node:net';
 
 export const PROTOCOL_VERSION = 1;
+export const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 10_000;
 
 export interface DaemonRequest {
   id: number;
