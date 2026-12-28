@@ -15,6 +15,11 @@ import {after, before, describe, it} from 'node:test';
 import {preprocessArgv, runCli} from '../../../src/cli/cli.js';
 import {CLI_VERSION, type DaemonLike} from '../../../src/cli/daemonClient.js';
 import {
+  normalizeBrowserConnectPatch,
+  SessionConfig,
+} from '../../../src/config/SessionConfig.js';
+import {buildDaemonArgPlan} from '../../../src/ipc/daemonArgs.js';
+import {
   makePipePath,
   type SessionRegistryEntry,
 } from '../../../src/ipc/registry.js';
@@ -331,11 +336,12 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
     }
   });
 
-  describe('status and stop against a live fake daemon socket', () => {
+  describe('lifecycle commands against a live fake daemon socket', () => {
     const daemonDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bcli-cli-live-'));
     const session = `live-${process.pid}`;
     let server: net.Server;
     let socketPath: string;
+    let connectBody: Record<string, unknown>;
 
     before(async () => {
       socketPath = makePipePath(crypto.randomBytes(8).toString('hex'), session);
@@ -348,7 +354,13 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
             const line = buf.slice(0, idx);
             buf = buf.slice(idx + 1);
             if (line) {
-              const msg = JSON.parse(line) as {id: number; method: string};
+              const msg = JSON.parse(line) as {
+                id: number;
+                method: string;
+                params?: {body: Record<string, unknown>};
+              };
+              if (msg.method === 'browser.connect')
+                connectBody = msg.params!.body;
               const result =
                 msg.method === 'browser.status'
                   ? {connected: true, mode: 'launch', pages: 2}
@@ -381,6 +393,76 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
         await fs.promises.unlink(socketPath).catch(() => undefined);
       }
       fs.rmSync(daemonDir, {recursive: true, force: true});
+    });
+
+    it('start leaves omitted browser options to the explicit --config in DaemonSession', async t => {
+      const defaults = path.join(daemonDir, 'config.json');
+      const explicit = path.join(daemonDir, 'explicit.json');
+      const entry = path.join(daemonDir, 'start.cjs');
+      fs.writeFileSync(defaults, '{"channel":"beta"}');
+      fs.writeFileSync(explicit, '{"channel":"dev","headless":false}');
+      // Publish the existing fake socket and record the real daemon arguments.
+      fs.writeFileSync(
+        entry,
+        `
+        const fs = require('node:fs');
+        const path = require('node:path');
+        fs.writeFileSync(path.join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2)));
+        fs.writeFileSync(path.join(__dirname, 'cfg.session'), JSON.stringify({
+          name: 'cfg', version: '0.0.0', protocol: 1, timestamp: Date.now(),
+          socketPath: ${JSON.stringify(socketPath)}, pid: process.pid
+        }));
+        console.log('Daemon listening on ' + ${JSON.stringify(socketPath)});
+      `,
+      );
+      const env = process.env;
+      t.after(() => {
+        process.env = env;
+      });
+      process.env = {
+        ...env,
+        BROWSERCLI_CONFIG_DIR: daemonDir,
+        BROWSERCLI_NO_CONFIG_DISCOVERY: 'false',
+        BROWSERCLI_ENTRY: entry,
+        BROWSER_ISOLATED: 'false',
+      };
+      const cap = createCapture();
+      const code = await runCli(
+        [
+          '-s',
+          'cfg',
+          'start',
+          '--config',
+          explicit,
+          '--headless',
+          '--viewport=1280x720',
+          '--force',
+          '--json',
+        ],
+        {...cap.deps, daemonDir},
+      );
+      assert.equal(code, 0, cap.err.join('\n'));
+      const args = JSON.parse(
+        fs.readFileSync(path.join(daemonDir, 'args.json'), 'utf8'),
+      ) as string[];
+      const cfg = SessionConfig.fromDaemonPlan(buildDaemonArgPlan(args), {
+        env: {BROWSERCLI_CONFIG_DIR: daemonDir, BROWSER_ISOLATED: 'false'},
+      });
+      assert.equal(cfg.toBrowserManagerConfig().viewport, undefined);
+      const viewport = {width: 1280, height: 720};
+      assert.deepEqual(connectBody, {headless: true, viewport, force: true});
+      const {force: _force, ...body} = connectBody;
+      cfg.previewBrowserPatch(normalizeBrowserConnectPatch(body)).commit();
+      const manager = cfg.toBrowserManagerConfig();
+      assert.equal(manager.channel, 'dev');
+      assert.equal(manager.headless, true);
+      assert.equal(manager.isolated, false);
+      assert.deepEqual(manager.viewport, viewport);
+      assert.equal(fs.readFileSync(defaults, 'utf8'), '{"channel":"beta"}');
+      assert.equal(
+        fs.readFileSync(explicit, 'utf8'),
+        '{"channel":"dev","headless":false}',
+      );
     });
 
     it('status --json returns live session and browser status', async () => {

@@ -11,6 +11,11 @@ import {afterEach, beforeEach, describe, it} from 'node:test';
 import {chromium, firefox} from 'patchright';
 
 import {
+  normalizeBrowserConnectPatch,
+  parseConfigFileContent,
+  SessionConfig,
+} from '../../../src/config/SessionConfig.js';
+import {
   BrowserManager,
   launch,
   resolveAutoConnectTarget,
@@ -368,16 +373,8 @@ describe('browser.ts mocked', () => {
     );
   });
 
-  it('passes bidi-chrome channel through to chromium.launch unchanged', async () => {
-    await Promise.resolve();
-    const manager = new BrowserManager({
-      channel: 'bidi-chrome',
-      isolated: true,
-      headless: true,
-      devtools: false,
-    });
-
-    let chromiumArgs: Record<string, unknown> | null = null;
+  it('normalizes Chrome aliases across SessionConfig inputs and passes bidi channels to chromium.launch', async () => {
+    let launchChannel: string | undefined;
     const fakeChromiumBrowser = {
       connected: true,
       on: () => undefined,
@@ -387,20 +384,57 @@ describe('browser.ts mocked', () => {
       isConnected: () => true,
     };
     chromium.launch = async opts => {
-      chromiumArgs = (opts ?? {}) as Record<string, unknown>;
+      launchChannel = opts?.channel;
       return fakeChromiumBrowser as unknown as Awaited<
         ReturnType<typeof chromium.launch>
       >;
     };
 
-    await (manager as unknown as BrowserManagerLike).launchBrowser();
-
-    assert.ok(chromiumArgs);
-    assert.strictEqual(
-      (chromiumArgs as Record<string, unknown>)['channel'],
-      'bidi-chrome',
-      'bidi-* channels must pass through verbatim so patchright dispatches to BidiChromium',
-    );
+    for (const [channel, canonical] of [
+      ['chrome', 'stable'],
+      ['chrome-beta', 'beta'],
+      ['chrome-dev', 'dev'],
+      ['chrome-canary', 'canary'],
+      ['bidi-chrome', 'bidi-chrome'],
+    ]) {
+      const env = {BROWSERCLI_NO_CONFIG_DISCOVERY: 'true'};
+      const patched = SessionConfig.create({env});
+      patched
+        .previewBrowserPatch(normalizeBrowserConnectPatch({channel}))
+        .commit();
+      const sources = [
+        SessionConfig.fromDaemonPlan(
+          {spawnFlags: ['--channel', channel]},
+          {env},
+        ),
+        SessionConfig.create({env: {BROWSER_CHANNEL: channel}}),
+        SessionConfig.create({
+          env,
+          fileArgs: parseConfigFileContent(JSON.stringify({channel}), {
+            strict: true,
+          }),
+        }),
+        SessionConfig.create({
+          env,
+          fileArgs: parseConfigFileContent(
+            JSON.stringify({browser: {channel}}),
+          ),
+        }),
+        patched,
+      ];
+      for (const source of sources) {
+        const config = source.toBrowserManagerConfig();
+        assert.strictEqual(config.channel, canonical);
+        const manager = new BrowserManager({...config, isolated: true});
+        launchChannel = undefined;
+        try {
+          await manager.ensureBrowser();
+          assert.strictEqual(launchChannel, channel);
+        } finally {
+          await manager.close();
+        }
+      }
+    }
   });
 
   it('injectStealth supports duplicate skip and targetcreated injection', async () => {
