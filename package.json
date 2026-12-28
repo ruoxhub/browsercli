@@ -1,6 +1,6 @@
 {
   "name": "@moruoxing/browsercli",
-  "version": "2.2.1",
+  "version": "2.2.1-rc.0",
   "description": "JavaScript reverse engineering and debugging",
   "type": "module",
   "bin": {
