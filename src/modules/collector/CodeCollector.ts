@@ -486,4 +486,10 @@ export class CodeCollector {
   getTopPriorityFiles(topN?: number, maxTotalSize?: number) {
     return this.fileRegistry.getTopPriorityFiles(topN, maxTotalSize);
   }
+  async searchCache(
+    query: string,
+    options?: {caseSensitive?: boolean; isRegex?: boolean; urlFilter?: string},
+  ) {
+    return await this.cache.searchInCache(query, options);
+  }
 }

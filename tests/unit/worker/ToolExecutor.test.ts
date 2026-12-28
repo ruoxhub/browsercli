@@ -13,10 +13,10 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, it, mock} from 'node:test';
+import vm from 'node:vm';
 
 import type {Page} from 'patchright';
 
-import {BrowserManager} from '../../../src/modules/browser/index.js';
 import {ToolCategory} from '../../../src/tools/categories.js';
 import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
 import {
@@ -34,7 +34,6 @@ import {
   ErrorCodes,
   ToolError,
 } from '../../../src/utils/errors.js';
-import {connectBrowser} from '../../../src/worker/BrowserConnectionManager.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 import {ToolResultRecorder} from '../../../src/worker/ToolResponse.js';
@@ -371,7 +370,7 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
 
     try {
       await assert.rejects(
-        connectBrowser(session, {channel: 'stable'}),
+        session.connectBrowser({channel: 'stable'}),
         (error: unknown) => (error as {code?: string}).code === 'WORKER_BUSY',
       );
     } finally {
@@ -584,22 +583,20 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
 
   it('passes params objects through hook management tools', async () => {
     const session = new SessionContext();
-    const evaluateCalls: Array<{
-      kind: 'reader' | 'cleanup';
-      hookId?: string;
-      script?: string;
-    }> = [];
+    const scripts: string[] = [];
+    const sandbox: Record<string, unknown> = {
+      __hookStore: {
+        hook_from_params: [{event: 'call', target: 'window.fetch'}],
+      },
+      __mcp_hooks__: {},
+    };
+    sandbox.window = sandbox;
+    const vmContext = vm.createContext(sandbox);
     const frame = {
-      evaluate: async (arg: unknown, hookId?: string) => {
-        if (typeof arg === 'function') {
-          evaluateCalls.push({kind: 'reader', hookId});
-          return {
-            [hookId || 'all']: [{event: 'call', target: 'window.fetch'}],
-          };
-        }
-
-        evaluateCalls.push({kind: 'cleanup', script: String(arg)});
-        return true;
+      evaluate: async (arg: string) => {
+        assert.equal(typeof arg, 'string');
+        scripts.push(arg);
+        return vm.runInContext(arg, vmContext);
       },
     };
     const page = {
@@ -664,24 +661,12 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
       },
     });
 
-    const readerHookIds = evaluateCalls
-      .filter(call => call.kind === 'reader')
-      .map(call => call.hookId);
-    assert.ok(readerHookIds.length >= 1);
-    assert.ok(
-      readerHookIds.every(id => id === 'hook_from_params'),
-      `reader 应以 params 的 hookId 过滤，实际: ${readerHookIds.join(',')}`,
-    );
-
-    const cleanupScripts = evaluateCalls
-      .filter(call => call.kind === 'cleanup')
-      .map(call => call.script ?? '');
-    const removeCleanupScript = cleanupScripts.find(script =>
-      script.includes('window.__hookStore'),
+    const removeCleanupScript = scripts.find(script =>
+      script.includes('delete s[hookId]'),
     );
     assert.ok(
       removeCleanupScript,
-      `remove_hook 应执行清理 __hookStore 的脚本，实际: ${JSON.stringify(cleanupScripts)}`,
+      `remove_hook 应执行清理 __hookStore 的脚本，实际: ${JSON.stringify(scripts)}`,
     );
     assert.ok(removeCleanupScript.includes('"hook_from_params"'));
   });

@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import assert from 'node:assert';
-import {HookManager} from '../../../src/modules/hook/HookManager.js';
 import {describe, it} from 'node:test';
+import vm from 'node:vm';
+
+import {HookManager} from '../../../src/modules/hook/HookManager.js';
 
 import {collectCode as toolCollectCode} from '../../../src/tools/collector.js';
 import {
@@ -22,6 +24,24 @@ import {
 } from '../../../src/tools/hook.js';
 import {ToolError} from '../../../src/utils/errors.js';
 import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
+
+function createVmFrame(
+  store: Record<string, unknown[]> = {},
+  onEvaluate?: (expression: string) => void,
+) {
+  const sandbox: Record<string, unknown> = {
+    __hookStore: store,
+    __mcp_hooks__: {},
+  };
+  sandbox.window = sandbox;
+  const ctx = vm.createContext(sandbox);
+  return {
+    evaluate: async (script: string) => {
+      onEvaluate?.(script);
+      return vm.runInContext(script, ctx);
+    },
+  };
+}
 
 async function collectCode(runtime: any, params?: any) {
   const request = {params: params || {}};
@@ -178,22 +198,20 @@ describe('collector/hook regressions', () => {
 
   it('get_hook_data should sync data from window.__hookStore', async () => {
     const created = {hookId: 'fetch_hook'};
-    const frame = {
-      evaluate: async (_fn: unknown, hookId?: string) => ({
-        [hookId || created.hookId]: [
-          {
-            hookId: hookId || created.hookId,
-            target: 'fetch',
-            event: 'request',
-            method: 'GET',
-            url: 'https://example.com/api',
-            status: 200,
-            body: '{"ok":true}',
-            timestamp: Date.now(),
-          },
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      [created.hookId]: [
+        {
+          hookId: created.hookId,
+          target: 'fetch',
+          event: 'request',
+          method: 'GET',
+          url: 'https://example.com/api',
+          status: 200,
+          body: '{"ok":true}',
+          timestamp: Date.now(),
+        },
+      ],
+    });
 
     const result = await getHookData(frame as never, {hookId: created.hookId});
 
@@ -220,24 +238,22 @@ describe('collector/hook regressions', () => {
 
   it('get_hook_data summary should respect maxRecords and produce summary rows', async () => {
     const created = {hookId: 'fetch_hook'};
-    const frame = {
-      evaluate: async (_fn: unknown, hookId?: string) => ({
-        [hookId || created.hookId]: [
-          {
-            hookId: hookId || created.hookId,
-            target: 'fetch',
-            event: 'request',
-            timestamp: 1,
-          },
-          {
-            hookId: hookId || created.hookId,
-            target: 'fetch',
-            event: 'response',
-            timestamp: 2,
-          },
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      [created.hookId]: [
+        {
+          hookId: created.hookId,
+          target: 'fetch',
+          event: 'request',
+          timestamp: 1,
+        },
+        {
+          hookId: created.hookId,
+          target: 'fetch',
+          event: 'response',
+          timestamp: 2,
+        },
+      ],
+    });
 
     const result = await getHookData(frame as never, {
       hookId: created.hookId,
@@ -273,20 +289,18 @@ describe('collector/hook regressions', () => {
 
   it('get_hook_data should include hooks that only have raw records', async () => {
     const orphanHookId = 'function_hook_only';
-    const frame = {
-      evaluate: async () => ({
-        [orphanHookId]: [
-          {
-            hookId: orphanHookId,
-            target: 'window.fetch',
-            event: 'call',
-            method: 'GET',
-            url: 'https://example.com/raw',
-            timestamp: Date.now(),
-          },
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      [orphanHookId]: [
+        {
+          hookId: orphanHookId,
+          target: 'window.fetch',
+          event: 'call',
+          method: 'GET',
+          url: 'https://example.com/raw',
+          timestamp: Date.now(),
+        },
+      ],
+    });
 
     const result = await getHookData(frame as never);
 
@@ -310,11 +324,7 @@ describe('collector/hook regressions', () => {
   });
 
   it('get_hook_data should keep explicitly installed hooks even when no records were captured yet', async () => {
-    const frame = {
-      evaluate: async (_fn: unknown, hookId?: string) => ({
-        [hookId || 'hook_fetch']: [],
-      }),
-    };
+    const frame = createVmFrame({hook_fetch: []});
 
     const result = await getHookData(frame as never, {
       hookId: 'hook_fetch',
@@ -358,21 +368,19 @@ describe('collector/hook regressions', () => {
   });
 
   it('get_hook_data detail should normalize records and derive helper views', async () => {
-    const frame = {
-      evaluate: async () => ({
-        legacy_hook: [
-          {
-            target: 'fetch',
-            event: 'request',
-            method: 'post',
-            requestUrl: 'https://example.com/api/login',
-            requestBody: 'token=abc&nonce=xyz',
-            status: 200,
-            timestamp: 10,
-          },
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      legacy_hook: [
+        {
+          target: 'fetch',
+          event: 'request',
+          method: 'post',
+          requestUrl: 'https://example.com/api/login',
+          requestBody: 'token=abc&nonce=xyz',
+          status: 200,
+          timestamp: 10,
+        },
+      ],
+    });
 
     const result = await getHookData(frame as never, {
       view: 'detail',
@@ -449,25 +457,15 @@ describe('collector/hook regressions', () => {
     );
   });
 
-  it('hook browser management tools should accept frame callMode params objects', async () => {
-    const evaluateCalls: Array<{
-      kind: 'reader' | 'cleanup';
-      hookId?: string;
-      script?: string;
-    }> = [];
-    const frame = {
-      evaluate: async (arg: unknown, hookId?: string) => {
-        if (typeof arg === 'function') {
-          evaluateCalls.push({kind: 'reader', hookId});
-          return {
-            [hookId || 'all']: [{event: 'call', target: 'window.fetch'}],
-          };
-        }
-
-        evaluateCalls.push({kind: 'cleanup', script: String(arg)});
-        return undefined;
+  it('hook browser management tools should accept string expressions via frame.evaluate', async () => {
+    const scripts: string[] = [];
+    const frame = createVmFrame(
+      {
+        hook_from_params: [{event: 'call', target: 'window.fetch'}],
+        unrelated_hook: [{event: 'call', target: 'window.alert'}],
       },
-    };
+      script => scripts.push(script),
+    );
 
     const getResult = await getHookData(frame as never, {
       hookId: 'hook_from_params',
@@ -505,30 +503,20 @@ describe('collector/hook regressions', () => {
     assert.strictEqual(removeResult.data.hookId, 'hook_from_params');
     assert.match(removeResult.message, /hook_from_params/);
 
-    const readerHookIds = evaluateCalls
-      .filter(call => call.kind === 'reader')
-      .map(call => call.hookId);
-    assert.deepStrictEqual(readerHookIds, [
-      'hook_from_params',
-      'hook_from_params',
-    ]);
-
-    const cleanupCall = evaluateCalls
-      .filter(call => call.kind === 'cleanup')
-      .at(-1);
-    assert.ok(cleanupCall?.script?.includes('__hookStore'));
-    assert.ok(cleanupCall?.script?.includes('"hook_from_params"'));
+    assert.ok(scripts.length >= 3);
+    assert.ok(scripts.every(s => typeof s === 'string'));
+    const cleanupCall = scripts.at(-1)!;
+    assert.ok(cleanupCall.includes('__hookStore'));
+    assert.ok(cleanupCall.includes('"hook_from_params"'));
   });
 
   it('list_created_hooks should support verbose summaries', async () => {
-    const frame = {
-      evaluate: async () => ({
-        hook_a: [
-          {target: 'window.fetch', event: 'request', timestamp: 1},
-          {target: 'window.fetch', event: 'response', timestamp: 2},
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      hook_a: [
+        {target: 'window.fetch', event: 'request', timestamp: 1},
+        {target: 'window.fetch', event: 'response', timestamp: 2},
+      ],
+    });
 
     const result = await syncHookRecords(frame as never, {verbose: true});
 
@@ -550,11 +538,7 @@ describe('collector/hook regressions', () => {
   });
 
   it('list_created_hooks should include initialized hooks with zero records', async () => {
-    const frame = {
-      evaluate: async () => ({
-        hook_fetch: [],
-      }),
-    };
+    const frame = createVmFrame({hook_fetch: []});
 
     const result = await syncHookRecords(frame as never);
 
@@ -568,35 +552,33 @@ describe('collector/hook regressions', () => {
   });
 
   it('consumer filters should narrow records by type/event/phase', async () => {
-    const frame = {
-      evaluate: async () => ({
-        hook_a: [
-          {
-            type: 'fetch',
-            target: 'window.fetch',
-            event: 'request',
-            phase: 'before',
-            timestamp: 1,
-          },
-          {
-            type: 'fetch',
-            target: 'window.fetch',
-            event: 'response',
-            phase: 'success',
-            timestamp: 2,
-          },
-        ],
-        hook_b: [
-          {
-            type: 'xhr',
-            target: 'XMLHttpRequest.open',
-            event: 'open',
-            phase: 'before',
-            timestamp: 3,
-          },
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      hook_a: [
+        {
+          type: 'fetch',
+          target: 'window.fetch',
+          event: 'request',
+          phase: 'before',
+          timestamp: 1,
+        },
+        {
+          type: 'fetch',
+          target: 'window.fetch',
+          event: 'response',
+          phase: 'success',
+          timestamp: 2,
+        },
+      ],
+      hook_b: [
+        {
+          type: 'xhr',
+          target: 'XMLHttpRequest.open',
+          event: 'open',
+          phase: 'before',
+          timestamp: 3,
+        },
+      ],
+    });
 
     const hookDataResult = await getHookData(frame as never, {
       view: 'summary',
@@ -707,41 +689,39 @@ describe('collector/hook regressions', () => {
   });
 
   it('get_hook_data detail should normalize autoHook crypto/eval/timer records', async () => {
-    const frame = {
-      evaluate: async () => ({
-        hook_cryptojs_auto: [
-          {
-            hookId: 'hook_cryptojs_auto',
-            target: 'Function.prototype.apply',
-            event: 'encrypt',
-            phase: 'before',
-            algorithm: 'AES',
-            ciphertext: 'cipher-abc',
-            timestamp: 11,
-          },
-        ],
-        hook_eval_auto: [
-          {
-            hookId: 'hook_eval_auto',
-            target: 'window.eval',
-            event: 'eval',
-            phase: 'before',
-            code: 'localStorage.getItem("token")',
-            timestamp: 12,
-          },
-        ],
-        hook_timers_auto: [
-          {
-            hookId: 'hook_timers_auto',
-            target: 'window.setTimeout',
-            event: 'setTimeout',
-            phase: 'before',
-            fnSnippet: '() => fetch("/sign")',
-            timestamp: 13,
-          },
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      hook_cryptojs_auto: [
+        {
+          hookId: 'hook_cryptojs_auto',
+          target: 'Function.prototype.apply',
+          event: 'encrypt',
+          phase: 'before',
+          algorithm: 'AES',
+          ciphertext: 'cipher-abc',
+          timestamp: 11,
+        },
+      ],
+      hook_eval_auto: [
+        {
+          hookId: 'hook_eval_auto',
+          target: 'window.eval',
+          event: 'eval',
+          phase: 'before',
+          code: 'localStorage.getItem("token")',
+          timestamp: 12,
+        },
+      ],
+      hook_timers_auto: [
+        {
+          hookId: 'hook_timers_auto',
+          target: 'window.setTimeout',
+          event: 'setTimeout',
+          phase: 'before',
+          fnSnippet: '() => fetch("/sign")',
+          timestamp: 13,
+        },
+      ],
+    });
 
     const result = await getHookData(frame as never, {
       view: 'detail',
@@ -843,35 +823,33 @@ describe('collector/hook regressions', () => {
   });
 
   it('get_hook_data detail should collapse fetch request/response into one requestBinding', async () => {
-    const frame = {
-      evaluate: async () => ({
-        hook_fetch_auto: [
-          {
-            hookId: 'hook_fetch_auto',
-            type: 'fetch',
-            target: 'window.fetch',
-            event: 'request',
-            phase: 'before',
-            method: 'POST',
-            url: 'https://example.com/api/login',
-            body: '{"user":"a"}',
-            timestamp: 21,
-          },
-          {
-            hookId: 'hook_fetch_auto',
-            type: 'fetch',
-            target: 'window.fetch',
-            event: 'response',
-            phase: 'success',
-            method: 'POST',
-            url: 'https://example.com/api/login',
-            status: 200,
-            statusText: 'OK',
-            timestamp: 22,
-          },
-        ],
-      }),
-    };
+    const frame = createVmFrame({
+      hook_fetch_auto: [
+        {
+          hookId: 'hook_fetch_auto',
+          type: 'fetch',
+          target: 'window.fetch',
+          event: 'request',
+          phase: 'before',
+          method: 'POST',
+          url: 'https://example.com/api/login',
+          body: '{"user":"a"}',
+          timestamp: 21,
+        },
+        {
+          hookId: 'hook_fetch_auto',
+          type: 'fetch',
+          target: 'window.fetch',
+          event: 'response',
+          phase: 'success',
+          method: 'POST',
+          url: 'https://example.com/api/login',
+          status: 200,
+          statusText: 'OK',
+          timestamp: 22,
+        },
+      ],
+    });
 
     const result = await getHookData(frame as never, {
       view: 'detail',

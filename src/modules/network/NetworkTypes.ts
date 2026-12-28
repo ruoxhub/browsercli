@@ -1,6 +1,5 @@
 /**
  * @license
- * @license
  * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -8,16 +7,37 @@
 /**
  * Network 模块类型定义。
  *
- * 迁移自 `tools/network/types.ts` 与 `tools/network/WebSocketCollector.ts` 中的纯类型，
- * 并新增 `NetworkServices` 接口（对齐 `ToolContextProvider` 的网络方法子集）。
- *
  * 注意：本文件不得 import `worker/` 或 `tools/`，以避免循环依赖。
- * `TrafficSummary` 由 `modules/network/wsAnalyzer.ts` / `modules/network/types.ts` 拥有。
  */
 
 import type {HTTPRequest, ResourceType} from '../../third_party/index.js';
 
-import type {TrafficSummary, WsDecodeMode} from './types.js';
+export type SizeCategory = 'tiny' | 'small' | 'medium' | 'large' | 'xlarge';
+
+export interface MessageGroupV2 {
+  id: string;
+  direction: 'sent' | 'received';
+  head4B: string;
+  sizeCategory: SizeCategory;
+  count: number;
+  minSize: number;
+  maxSize: number;
+  hint: string;
+  sampleIndices: number[];
+}
+
+export interface TrafficSummary {
+  wsid: number;
+  url: string;
+  durationMs: number;
+  totalFrames: number;
+  sentCount: number;
+  receivedCount: number;
+  groups: MessageGroupV2[];
+  groupToIndices: Map<string, number[]>;
+}
+
+export type WsDecodeMode = 'auto' | 'protobuf' | 'json' | 'raw';
 
 // ─── 可过滤的资源类型 ──────────────────────────────────
 
@@ -45,13 +65,9 @@ export const FILTERABLE_RESOURCE_TYPES: [ResourceType, ...ResourceType[]] = [
 // ─── 运行时服务接口 ──────────────────────────────────
 
 /**
- * Network 运行时服务接口。
+ * Network 单页运行时服务接口。
  *
- * `NetworkModule` 的方法通过此接口访问网络请求数据，调用方（tool handler）
- * 负责传入具体实现（`ToolContextProvider` 结构化满足此接口）。
- *
- * 对齐 `ToolContextProvider` 的网络方法子集（注意：不是 `DefineToolContextFactory.Context`，
- * 后者方法名不同且只暴露部分 API）。
+ * 每个 `BrowserPage` 结构化满足此接口，并独占懒持有绑定自身的 `NetworkModule`。
  */
 export interface NetworkPageServices {
   readonly id: string;
@@ -388,5 +404,14 @@ export interface NetworkMethodResult<T> {
   data: T;
 }
 
-/** 重新导出共享 WebSocket 类型 */
-export type {TrafficSummary, WsDecodeMode};
+/** `getWebSocketMessage` 返回值：原始帧作为伴随字段透传，避免混入 `result` 泄露到 structuredContent。 */
+export interface WebSocketMessageOutcome {
+  result: NetworkMethodResult<GetWebSocketMessageData | null>;
+  rawFrame?: WebSocketFrame;
+}
+
+/** `getWebSocketMessages` 返回值：过滤后的原始帧数组作为伴随字段透传。 */
+export interface WebSocketMessagesOutcome {
+  result: NetworkMethodResult<GetWebSocketMessagesData | null>;
+  rawFrames?: WebSocketFrame[];
+}

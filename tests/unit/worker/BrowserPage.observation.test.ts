@@ -12,25 +12,24 @@ import type {Page} from 'patchright';
 
 import {PageSnapshotManager} from '../../../src/modules/snapshot/PageSnapshotManager.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
-import {BrowserPage} from '../../../src/worker/BrowserPage.js';
-import type {CollectorContextProvider} from '../../../src/worker/context/CollectorContextProvider.js';
+import {
+  BrowserPage,
+  type PageCollectors,
+} from '../../../src/worker/BrowserPage.js';
+import {
+  ConsoleMessageCollector,
+  NetworkRequestCollector,
+  WsCollector,
+} from '../../../src/worker/collectors.js';
 import {PageHealthTracker} from '../../../src/worker/context/PageHealthTracker.js';
 import {createFakeCdpSession} from '../helpers/fakeCdpSession.js';
 
-interface TrackedEntry {
-  stableId: number;
-  request?: unknown;
-  message?: unknown;
-}
-
-function makeCollectors(state: {
-  requests: TrackedEntry[];
-  console: TrackedEntry[];
-}): CollectorContextProvider {
+function makeCollectors(): PageCollectors {
   return {
-    getTrackedRequests: () => state.requests,
-    getTrackedConsoleMessages: () => state.console,
-  } as unknown as CollectorContextProvider;
+    network: new NetworkRequestCollector(),
+    console: new ConsoleMessageCollector(),
+    ws: new WsCollector(),
+  };
 }
 
 function makeRawPage(emitter: EventEmitter, session?: unknown): Page {
@@ -59,29 +58,24 @@ function makeRawPage(emitter: EventEmitter, session?: unknown): Page {
 
 describe('BrowserPage action-window observation', () => {
   it('reports only real page errors, not console.error log entries', async () => {
-    const state = {
-      requests: [] as TrackedEntry[],
-      console: [] as TrackedEntry[],
-    };
-    const bp = new BrowserPage('page-1', makeRawPage(new EventEmitter()), {
-      collectors: makeCollectors(state),
+    const emitter = new EventEmitter();
+    const rawPage = makeRawPage(emitter);
+    const collectors = makeCollectors();
+    collectors.network.attachToPage(rawPage);
+    collectors.console.attachToPage(rawPage);
+    const bp = new BrowserPage('page-1', rawPage, {
+      collectors,
       snapshotManager: new PageSnapshotManager(),
       healthTracker: new PageHealthTracker(),
     });
 
     const result = await bp.waitForEventsAfterAction(
       async () => {
-        state.console.push({
-          stableId: 1,
-          message: {
-            type: () => 'error',
-            text: () => 'console.error log line',
-          },
+        emitter.emit('console', {
+          type: () => 'error',
+          text: () => 'console.error log line',
         });
-        state.console.push({
-          stableId: 2,
-          message: new Error('TypeError: boom'),
-        });
+        emitter.emit('pageerror', new Error('TypeError: boom'));
       },
       {timeout: 2000, observe: true, waitForStableDom: false},
     );
@@ -102,19 +96,15 @@ describe('BrowserPage action-window observation', () => {
       send: async () => undefined,
       detach: async () => undefined,
     };
-    const state = {
-      requests: [] as TrackedEntry[],
-      console: [] as TrackedEntry[],
-    };
-    const bp = new BrowserPage(
-      'page-1',
-      makeRawPage(emitter, debuggerSession),
-      {
-        collectors: makeCollectors(state),
-        snapshotManager: new PageSnapshotManager(),
-        healthTracker: new PageHealthTracker(),
-      },
-    );
+    const rawPage = makeRawPage(emitter, debuggerSession);
+    const collectors = makeCollectors();
+    collectors.network.attachToPage(rawPage);
+    collectors.console.attachToPage(rawPage);
+    const bp = new BrowserPage('page-1', rawPage, {
+      collectors,
+      snapshotManager: new PageSnapshotManager(),
+      healthTracker: new PageHealthTracker(),
+    });
 
     const result = await bp.waitForEventsAfterAction(
       async () => {
@@ -155,7 +145,7 @@ describe('BrowserPage action-window observation', () => {
     const snapshotManager = new PageSnapshotManager();
     const rawPage = makeRawPage(emitter, session);
     const bp = new BrowserPage('page-1', rawPage, {
-      collectors: makeCollectors({requests: [], console: []}),
+      collectors: makeCollectors(),
       snapshotManager,
       healthTracker: new PageHealthTracker(),
     });

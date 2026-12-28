@@ -28,6 +28,10 @@ import {
   type BrowserManagerConfig,
   BrowserTargetInspector,
 } from '../modules/browser/index.js';
+import type {
+  BrowserConnectionMode,
+  BrowserConnectionStatus,
+} from '../types/browser.js';
 import {
   normalizePageId,
   type PageSelector,
@@ -39,7 +43,6 @@ import {
   HookManager,
   type PersistentHookRegistry,
 } from '../modules/hook/index.js';
-import {NetworkModule} from '../modules/network/index.js';
 import {PageSnapshotManager} from '../modules/snapshot/PageSnapshotManager.js';
 import {WasmAnalyzer} from '../modules/wasm/WasmAnalyzer.js';
 import {WasmCollector} from '../modules/wasm/WasmCollector.js';
@@ -54,10 +57,36 @@ import {EventBus} from '../utils/EventBus.js';
 import {validateOutputPath} from '../utils/fsSafe.js';
 import {TokenBudgetManager} from '../utils/TokenBudgetManager.js';
 
-import {BrowserPage} from './BrowserPage.js';
-import {CollectorContextProvider} from './context/CollectorContextProvider.js';
+import {BrowserPage, type PageCollectors} from './BrowserPage.js';
+import {
+  ConsoleMessageCollector,
+  NetworkRequestCollector,
+  WsCollector,
+} from './collectors.js';
+import {
+  BrowserConnectionController,
+  getBrowserConnectionMode,
+  isSameBrowserTarget,
+  type BrowserConnectionAdapter,
+  type BrowserConnectionAdapterFactory,
+  type ConnectBrowserOptions,
+  type ConnectResult,
+  type DisconnectBrowserOptions,
+  type SleepFn,
+} from './context/BrowserConnectionController.js';
 import {PageHealthTracker} from './context/PageHealthTracker.js';
 import {WorkerActivityCoordinator} from './WorkerActivityCoordinator.js';
+
+export {getBrowserConnectionMode, isSameBrowserTarget};
+export type {
+  BrowserConnectionAdapter,
+  BrowserConnectionAdapterFactory,
+  BrowserConnectionMode,
+  BrowserConnectionStatus,
+  ConnectBrowserOptions,
+  ConnectResult,
+  DisconnectBrowserOptions,
+};
 
 export interface ToolTabContext {
   url: string | null;
@@ -71,6 +100,9 @@ export interface SessionContextOptions {
   healthTracker?: PageHealthTracker;
   tokenBudgetManager?: TokenBudgetManager;
   sessionConfig?: SessionConfig;
+  browserAdapterFactory?: BrowserConnectionAdapterFactory;
+  autoConnectBrowser?: boolean;
+  sleep?: SleepFn;
 }
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -82,17 +114,15 @@ const MIME_TO_EXT: Record<string, string> = {
 export class SessionContext {
   private _browser: Browser | null = null;
   private _context: BrowserContext | null = null;
-  private _browserManager: BrowserManager | null = null;
-  private _browserConnector?: () => Promise<Browser | null>;
+  private readonly _connection: BrowserConnectionController;
+  private readonly _autoConnectBrowser: boolean;
   private readonly _sessionConfig: SessionConfig;
 
-  private readonly _collectorContext = new CollectorContextProvider();
+  private readonly _collectors: PageCollectors;
   private readonly _snapshotManager: PageSnapshotManager;
   private readonly _healthTracker: PageHealthTracker;
   private readonly _tokenBudgetManager: TokenBudgetManager;
   private readonly _isolatedContexts = new Map<string, BrowserContext>();
-  inFlightBrowserConnectTarget: BrowserManagerConfig | null = null;
-  inFlightBrowserConnectPromise: Promise<unknown> | null = null;
 
   // 1:1 Page -> BrowserPage 聚合根表
   private _browserPages = new WeakMap<Page, BrowserPage>();
@@ -107,7 +137,6 @@ export class SessionContext {
   // Session 级跨页复用服务（按需惰性创建）
   private _codeCollector?: CodeCollector;
   private _hookManager?: HookManager;
-  private _networkModule?: NetworkModule;
   private _wasmAnalyzer?: WasmAnalyzer;
   private _wasmRuntimeInspector?: WasmRuntimeInspector;
   private _wasmCollector?: WasmCollector;
@@ -126,7 +155,51 @@ export class SessionContext {
       options.tokenBudgetManager ?? new TokenBudgetManager();
     this._sessionConfig =
       options.sessionConfig ?? SessionConfig.create({validate: false});
+    const maxNavigationSaved = this._sessionConfig.resolved.maxNavigationSaved;
+    this._collectors = {
+      network: new NetworkRequestCollector(maxNavigationSaved),
+      console: new ConsoleMessageCollector(maxNavigationSaved),
+      ws: new WsCollector(maxNavigationSaved),
+    };
+    this._autoConnectBrowser = options.autoConnectBrowser === true;
     this.eventBus = new EventBus<AppEventMap>(createAppEventBusOptions());
+    this._connection = new BrowserConnectionController(
+      {
+        activityCoordinator: this.activityCoordinator,
+        isBrowserConnected: () => this.isBrowserConnected(),
+        getBrowser: () => this.getBrowser(),
+        getContext: () => this.getContext(),
+        applyConnection: (browser, context) => {
+          this.setBrowser(browser);
+          if (context) {
+            this.setContext(context);
+          } else {
+            this.clearContext();
+          }
+        },
+        clearConnection: () => {
+          this.setBrowser(null);
+          this.clearContext();
+        },
+        onConnected: async () => {
+          await this.init();
+        },
+        onReconnected: (browser, context) => {
+          this.setBrowser(browser);
+          const resolvedContext = context ?? browser.contexts()[0];
+          if (resolvedContext) {
+            this.setContext(resolvedContext);
+          } else {
+            this.clearContext();
+          }
+          void this.syncPages().catch(() => undefined);
+        },
+      },
+      {
+        adapterFactory: options.browserAdapterFactory,
+        sleep: options.sleep,
+      },
+    );
   }
 
   get sessionConfig(): SessionConfig {
@@ -135,15 +208,6 @@ export class SessionContext {
 
   getTokenBudgetManager(): TokenBudgetManager {
     return this._tokenBudgetManager;
-  }
-
-  getOrCreateBrowserManager(): BrowserManager {
-    if (!this._browserManager) {
-      this.setBrowserManager(
-        new BrowserManager(this._sessionConfig.toBrowserManagerConfig()),
-      );
-    }
-    return this._browserManager!;
   }
 
   // ─── 生命周期 ────────────────────────────────────────
@@ -156,14 +220,32 @@ export class SessionContext {
     this.syncBrowserState();
   }
 
+  private startCollectors(context: BrowserContext): void {
+    this._collectors.network.startContextCollection(context);
+    this._collectors.console.startContextCollection(context);
+    this._collectors.ws.startContextCollection(context);
+  }
+
+  private attachPageCollectors(page: Page): void {
+    this._collectors.network.attachToPage(page);
+    this._collectors.console.attachToPage(page);
+    this._collectors.ws.attachToPage(page);
+  }
+
+  private disposeCollectors(): void {
+    this._collectors.network.dispose();
+    this._collectors.console.dispose();
+    this._collectors.ws.dispose();
+  }
+
   private syncBrowserState(): void {
     const context = this.getContext();
     if (context) {
-      this._collectorContext.start(context);
+      this.startCollectors(context);
     }
 
     if (!this._selectedPage) {
-      const currentPage = this._browserManager?.getCurrentPage();
+      const currentPage = this._connection.getAdapter()?.getCurrentPage();
       if (currentPage && !currentPage.isClosed()) {
         this._selectedPage = this.getOrCreateBrowserPage(currentPage);
       }
@@ -181,7 +263,7 @@ export class SessionContext {
       });
     }
 
-    this._collectorContext.dispose();
+    this.disposeCollectors();
     // 关闭本会话新建的页面（接入已有浏览器时避免残留标签页；用户原有页面不在其中）
     for (const page of Array.from(this._createdPages)) {
       this._createdPages.delete(page);
@@ -193,16 +275,18 @@ export class SessionContext {
         // 页面可能已被关闭
       }
     }
-    this.clearContext();
     for (const isoCtx of this._isolatedContexts.values()) {
       void isoCtx.close().catch(() => undefined);
     }
     this._isolatedContexts.clear();
+    await this._connection.dispose().catch(err => {
+      console.error('[SessionContext] 关闭浏览器连接失败:', err);
+    });
   }
 
   // ─── Browser / BrowserContext 管理 ───────────────────
 
-  setBrowser(browser: Browser | null): void {
+  private setBrowser(browser: Browser | null): void {
     if (this._browser === browser) return;
     this._browser = browser;
     if (browser && typeof browser.once === 'function') {
@@ -219,55 +303,32 @@ export class SessionContext {
     if (this._browser && this._browser.isConnected()) {
       return this._browser;
     }
-    const mgrBrowser = this._browserManager?.getBrowser();
+    const adapter = this._connection.getAdapter();
+    const mgrBrowser = adapter?.getBrowser();
     if (mgrBrowser && mgrBrowser.isConnected()) {
       this._browser = mgrBrowser;
-      this._context =
-        this._browserManager?.getContext() ?? mgrBrowser.contexts()[0] ?? null;
+      this._context = adapter?.getContext() ?? mgrBrowser.contexts()[0] ?? null;
       return mgrBrowser;
     }
     return null;
   }
 
-  setBrowserManager(browserManager: BrowserManager | null): void {
-    this._browserManager = browserManager;
-    if (!browserManager) return;
-    browserManager.onDisconnected = () => {
-      this._browser = null;
-      this.clearContext();
-    };
-    browserManager.onReconnected = (browser, context) => {
-      this.setBrowser(browser);
-      if (context) {
-        this.setContext(context);
-      } else {
-        const ctx = browser.contexts()[0];
-        if (ctx) this.setContext(ctx);
-      }
-      void this.syncPages().catch(() => undefined);
-    };
-  }
-
   getBrowserManager(): BrowserManager | null {
-    return this._browserManager;
+    return this._connection.getAdapter() as BrowserManager | null;
   }
 
-  setBrowserConnector(connector: () => Promise<Browser | null>): void {
-    this._browserConnector = connector;
-  }
-
-  setContext(context: BrowserContext): void {
+  private setContext(context: BrowserContext): void {
     if (this._context !== context) {
       this.resetPageIdentityState();
       this._context = context;
-      this._collectorContext.start(context);
+      this.startCollectors(context);
       return;
     }
     this._context = context;
-    this._collectorContext.start(context);
+    this.startCollectors(context);
   }
 
-  clearContext(): void {
+  private clearContext(): void {
     this._context = null;
     this.resetPageIdentityState();
   }
@@ -279,7 +340,9 @@ export class SessionContext {
     const browser = this.getBrowser();
     if (browser && browser.isConnected()) {
       this._context =
-        this._browserManager?.getContext() ?? browser.contexts()[0] ?? null;
+        this._connection.getAdapter()?.getContext() ??
+        browser.contexts()[0] ??
+        null;
       return this._context;
     }
     return null;
@@ -292,40 +355,49 @@ export class SessionContext {
   isBrowserConnected(): boolean {
     return (
       (this._browser?.isConnected() ?? false) ||
-      (this._browserManager?.isConnected() ?? false)
+      (this._connection.getAdapter()?.isConnected() ?? false)
     );
+  }
+
+  async connectBrowser(
+    config: BrowserManagerConfig = this._sessionConfig.toBrowserManagerConfig(),
+    options?: ConnectBrowserOptions,
+  ): Promise<ConnectResult> {
+    return await this._connection.connect(config, options);
+  }
+
+  async disconnectBrowser(options?: DisconnectBrowserOptions): Promise<void> {
+    await this._connection.disconnect(options);
+  }
+
+  getBrowserConnectionStatus(
+    fallbackConfig: BrowserManagerConfig = this._sessionConfig.toBrowserManagerConfig(),
+  ): BrowserConnectionStatus {
+    return this._connection.getStatus(fallbackConfig);
+  }
+
+  isConnectingTarget(config: BrowserManagerConfig): boolean {
+    return this._connection.isConnectingTarget(config);
   }
 
   async ensureConnectedBrowser(): Promise<Browser | null> {
     if (this.isBrowserConnected()) {
       return this.getBrowser();
     }
-    if (this._browserManager) {
-      try {
-        const browser = await this._browserManager.ensureBrowser();
-        if (browser && browser.isConnected()) {
-          this.setBrowser(browser);
-          const context =
-            this._browserManager.getContext() ?? browser.contexts()[0] ?? null;
-          if (context) {
-            this.setContext(context);
-          }
-          await this.syncPages();
-          this.syncBrowserState();
-          return browser;
-        }
-      } catch {
-        // 连接失败保持未连接状态
-      }
+    const activeAdapter = this._connection.getAdapter();
+    if (!activeAdapter && !this._autoConnectBrowser) {
+      return null;
     }
-    if (this._browserConnector) {
-      const browser = await this._browserConnector().catch(() => null);
-      if (browser) {
-        this.syncBrowserState();
-      }
-      return browser;
+    try {
+      await this._connection.connect(
+        activeAdapter?.getConfig() ??
+          this._sessionConfig.toBrowserManagerConfig(),
+        {allowActiveTools: true},
+      );
+      return this.getBrowser();
+    } catch {
+      return null;
     }
-    return null;
   }
 
   async isCollectorRunning(): Promise<boolean> {
@@ -339,7 +411,7 @@ export class SessionContext {
     if (!bp) {
       const pageId = String(this._nextPageId++);
       bp = new BrowserPage(pageId, page, {
-        collectors: this._collectorContext,
+        collectors: this._collectors,
         snapshotManager: this._snapshotManager,
         healthTracker: this._healthTracker,
       });
@@ -495,7 +567,7 @@ export class SessionContext {
     bp.ensureFocusEmulation();
     this._selectedPage = bp;
     this._detachedSelectedFrame = null;
-    this._browserManager?.setCurrentPage(page);
+    this._connection.getAdapter()?.setCurrentPage(page);
     this._codeCollector?.setPageResolver?.(() => page);
   }
 
@@ -584,9 +656,7 @@ export class SessionContext {
     if (!options?.background || !this._selectedPage) {
       this.selectPage(page);
     }
-    if (!this._collectorContext.isStarted()) {
-      this._collectorContext.attachPage(page);
-    }
+    this.attachPageCollectors(page);
     return page;
   }
 
@@ -630,7 +700,9 @@ export class SessionContext {
 
   getCodeCollector(): CodeCollector {
     if (this._codeCollector) return this._codeCollector;
-    const mgr = this._browserManager ?? this.getOrCreateBrowserManager();
+    const mgr =
+      this.getBrowserManager() ??
+      new BrowserManager(this._sessionConfig.toBrowserManagerConfig());
     const config = {
       timeout: 30000,
       maxCollectedUrls: 10000,
@@ -653,10 +725,6 @@ export class SessionContext {
 
   getPersistentHookRegistry(): PersistentHookRegistry {
     return this.getHookManager().getPersistentHookRegistry();
-  }
-
-  getNetworkModule(): NetworkModule {
-    return (this._networkModule ??= new NetworkModule());
   }
 
   getWasmAnalyzer(): WasmAnalyzer {
@@ -756,7 +824,6 @@ export class SessionContext {
       getBrowserManager: () => this.getBrowserManager(),
       getCodeCollector: () => this.getCodeCollector(),
       getHookManager: () => this.getHookManager(),
-      getNetworkModule: () => this.getNetworkModule(),
       isCollectorRunning: () => this.isCollectorRunning(),
       getWasmCollector: () => this.getWasmCollector(),
     };

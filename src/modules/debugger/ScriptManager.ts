@@ -346,11 +346,11 @@ export class ScriptManager {
         matches.push({
           scriptId: script.scriptId,
           url: script.url || 'inline',
-          line: i + 1,
+          line: i,
           column: m.index || 0,
           matchText: m[0],
           context: ctx,
-          lineNumber: i + 1,
+          lineNumber: i,
           lineContent: line,
         });
       }

@@ -216,6 +216,7 @@ export class CodeCache {
       return results;
     }
 
+    const seenPositions = new Set<string>();
     const searchEntry = async (files: CodeFile[], entryUrl?: string) => {
       for (const file of files) {
         const fileUrl = file.url ?? entryUrl ?? '';
@@ -231,13 +232,19 @@ export class CodeCache {
         if (!content) continue;
         const lines = content.split('\n');
         for (let i = 0; i < lines.length; i++) {
-          if (pattern.test(lines[i]!))
-            results.push({
-              scriptId: fileUrl || `cache:line:${i}`,
-              url: fileUrl || undefined,
-              lineNumber: i,
-              lineContent: lines[i]!,
-            });
+          if (pattern.test(lines[i]!)) {
+            const scriptId = fileUrl || `cache:line:${i}`;
+            const dedupeKey = `${scriptId}\0${i}`;
+            if (!seenPositions.has(dedupeKey)) {
+              seenPositions.add(dedupeKey);
+              results.push({
+                scriptId,
+                url: fileUrl || undefined,
+                lineNumber: i,
+                lineContent: lines[i]!,
+              });
+            }
+          }
           if ((i + 1) % 250 === 0) await waitForImmediate();
         }
         await waitForImmediate();

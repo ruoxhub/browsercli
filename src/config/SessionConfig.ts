@@ -9,7 +9,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 
-import {yargs} from '../third_party/index.js';
 import type {BrowserManagerConfig} from '../types/browser.js';
 import {getErrorMessage} from '../utils/errors.js';
 
@@ -17,19 +16,24 @@ import type {ConfigLocator} from './ConfigLocator.js';
 import {defaultConfigLocator} from './ConfigLocator.js';
 import {CHANNELS} from './constants.js';
 import {
-  CONFIG_OPTIONS,
-  type ConfigOption,
+  type ConfigOptionSpec,
   DEFAULT_FILESYSTEM_ROOT,
+  getBrowserConnectPatchSpecs,
+  getCliFlagSpecs,
+  getConfigAliasMap,
+  getHoistableBrowserKeyPairs,
   getKnownConfigKeys,
+  getOptionDefaults,
+  getTopLevelEnvEntries,
   isReloadableOption,
-  type ServerOptions,
-  serverOptions,
-  serverOptionsForViaCli,
-  stripYargsPositionalArgs,
+  normalizeBrowserUrl,
+  parseOptionValue,
+  SESSION_OPTION_SPECS,
+  SessionConfigError,
+  type SessionOptionKey,
   toKebabCase,
   validateConfigConflicts,
   validateConfigImplications,
-  withoutDefaults,
 } from './options.js';
 import {
   type BrowserConfig,
@@ -41,18 +45,11 @@ import {
   validateSessionConfig,
 } from './schema.js';
 
-export type ConfigValidationErrorCode =
-  | 'VALIDATION'
-  | 'BROWSER_CONFIG_CONFLICT';
-
-export class SessionConfigError extends Error {
-  constructor(
-    readonly code: ConfigValidationErrorCode,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export {
+  type ConfigValidationErrorCode,
+  normalizeBrowserUrl,
+  SessionConfigError,
+} from './options.js';
 
 export interface ResolvedToolResultRecordingConfig {
   enabled: boolean;
@@ -80,8 +77,11 @@ export interface SessionConfigCreateOptions {
 }
 
 const DEEP_MERGE_KEYS = new Set<string>(['browser', 'toolResultRecording']);
-const KNOWN_CONFIG_KEYS = new Set<string>(Object.keys(serverOptions));
+const KNOWN_CONFIG_KEYS = new Set<string>(Object.keys(SESSION_OPTION_SPECS));
 const KNOWN_STRICT_FILE_KEYS = getKnownConfigKeys();
+const CONFIG_ALIAS_MAP = getConfigAliasMap();
+const HOISTABLE_BROWSER_KEYS = getHoistableBrowserKeyPairs();
+const BROWSER_CONNECT_PATCH_SPECS = getBrowserConnectPatchSpecs();
 const FORBIDDEN_FILE_KEYS = new Set(['config', 'help', 'version']);
 const FORBIDDEN_SET_KEYS = new Set([
   'config',
@@ -94,7 +94,7 @@ const FORBIDDEN_SET_KEYS = new Set([
 const CHANNEL_SET = new Set<string>(CHANNELS);
 const OUTPUT_FORMAT_SET = new Set<string>(OUTPUT_FORMATS);
 
-const isKnownConfigKey = (key: string): key is keyof ServerOptions =>
+const isKnownConfigKey = (key: string): key is SessionOptionKey =>
   KNOWN_CONFIG_KEYS.has(key);
 
 function readEnvString(
@@ -117,35 +117,6 @@ function readEnvNumber(
 
 function readEnvBool(env: NodeJS.ProcessEnv, key: string): boolean | undefined {
   return parseEnvBoolean(env[key]);
-}
-
-function hasScheme(raw: string): boolean {
-  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw);
-}
-
-/**
- * 规范化并校验浏览器端点 URL（允许 http(s) 省略协议头自动补全 http://）。
- */
-export function normalizeBrowserUrl(
-  raw: string,
-  protocols: readonly string[],
-  label: string,
-): string {
-  const normalized =
-    !hasScheme(raw) && protocols.includes('http:') ? `http://${raw}` : raw;
-  let protocol: string;
-  try {
-    protocol = new URL(normalized).protocol;
-  } catch {
-    throw new SessionConfigError('VALIDATION', `${label} is not a valid URL`);
-  }
-  if (!protocols.includes(protocol)) {
-    throw new SessionConfigError(
-      'VALIDATION',
-      `${label} must use ${protocols.join(' or ')}`,
-    );
-  }
-  return normalized;
 }
 
 function hasActiveBrowserTarget(
@@ -186,35 +157,6 @@ function clearBrowserTargets(target: Partial<SessionConfigData>): void {
     target.browser = nextBrowser;
   }
 }
-
-/**
- * 在同一优先级内，将嵌套 `browser` 中的共享键回填到顶层（不覆盖已有顶层键），
- * 以便更高优先级（如 CLI）的顶层配置能够自然覆盖低优先级（如 config.json）的嵌套 `browser` 配置。
- */
-const HOISTABLE_BROWSER_KEYS: ReadonlyArray<
-  readonly [keyof BrowserConfig, keyof SessionConfigData]
-> = [
-  ['browserURL', 'browserUrl'],
-  ['wsEndpoint', 'wsEndpoint'],
-  ['wsHeaders', 'wsHeaders'],
-  ['autoConnect', 'autoConnect'],
-  ['channel', 'channel'],
-  ['executablePath', 'executablePath'],
-  ['headless', 'headless'],
-  ['isolated', 'isolated'],
-  ['userDataDir', 'userDataDir'],
-  ['proxyServer', 'proxyServer'],
-  ['chromeArg', 'chromeArg'],
-  ['ignoreDefaultChromeArg', 'ignoreDefaultChromeArg'],
-  ['acceptInsecureCerts', 'acceptInsecureCerts'],
-  ['viewport', 'viewport'],
-  ['cloak', 'cloak'],
-  ['minimalStealth', 'minimalStealth'],
-  ['fullStealthArgs', 'fullStealthArgs'],
-  ['jsStealth', 'jsStealth'],
-  ['screencastFps', 'screencastFps'],
-  ['experimentalScreencastFps', 'experimentalScreencastFps'],
-];
 
 function normalizeTier(
   tier: Readonly<Partial<SessionConfigData>>,
@@ -285,7 +227,7 @@ function mergeReloadableTier(
   next: Readonly<Partial<SessionConfigData>>,
 ): Partial<SessionConfigData> {
   const merged: Partial<SessionConfigData> = {...prev};
-  for (const name of Object.keys(serverOptions)) {
+  for (const name of Object.keys(SESSION_OPTION_SPECS)) {
     if (isKnownConfigKey(name) && isReloadableOption(name)) {
       copyOption(merged, next, name as keyof SessionConfigData);
     }
@@ -302,36 +244,16 @@ export function parseEnvConfig(
   const out: Partial<SessionConfigData> = {};
   const browser: BrowserConfig = {};
 
-  const topBoolEntries: ReadonlyArray<
-    readonly [keyof SessionConfigData, string]
-  > = [
-    ['headless', 'BROWSER_HEADLESS'],
-    ['isolated', 'BROWSER_ISOLATED'],
-    ['jsStealth', 'BROWSER_JS_STEALTH'],
-    ['cloak', 'BROWSER_CLOAK'],
-    ['fullStealthArgs', 'BROWSER_FULL_STEALTH_ARGS'],
-    ['minimalStealth', 'BROWSER_MINIMAL_STEALTH'],
-    ['autoConnect', 'BROWSER_AUTO_CONNECT'],
-    ['acceptInsecureCerts', 'BROWSER_ACCEPT_INSECURE_CERTS'],
-  ];
-  for (const [key, envKey] of topBoolEntries) {
-    const val = readEnvBool(env, envKey);
-    if (val !== undefined) (out as Record<string, unknown>)[key] = val;
-  }
-
-  const topStrEntries: ReadonlyArray<
-    readonly [keyof SessionConfigData, string]
-  > = [
-    ['executablePath', 'BROWSER_EXECUTABLE_PATH'],
-    ['channel', 'BROWSER_CHANNEL'],
-    ['browserUrl', 'BROWSER_URL'],
-    ['wsEndpoint', 'BROWSER_WS_ENDPOINT'],
-    ['userDataDir', 'BROWSER_USER_DATA_DIR'],
-    ['proxyServer', 'BROWSER_PROXY_SERVER'],
-  ];
-  for (const [key, envKey] of topStrEntries) {
-    const val = readEnvString(env, envKey);
-    if (val !== undefined) (out as Record<string, unknown>)[key] = val;
+  for (const {key, envKey, type} of getTopLevelEnvEntries()) {
+    const val =
+      type === 'boolean'
+        ? readEnvBool(env, envKey)
+        : type === 'number'
+          ? readEnvNumber(env, envKey)
+          : readEnvString(env, envKey);
+    if (val !== undefined) {
+      (out as Record<string, unknown>)[key] = val;
+    }
   }
 
   const workerEntry =
@@ -433,29 +355,16 @@ export function parseEnvConfig(
 }
 
 // ---------------------------------------------------------------------------
-// CLI flag parser (replaces src/worker/WorkerArgs.ts)
+// CLI flag parser (driven strictly by getCliFlagSpecs(), excluding viaCli)
 // ---------------------------------------------------------------------------
 
-const NON_CLI_FLAG_KEYS = new Set<keyof SessionConfigData>([
-  'browser',
-  'toolResultRecording',
-  'runtimeDirName',
-  'debug',
-  'logLevel',
-  'outputDir',
-  'workerEntry',
-  'isolate_workspace',
-  'outputFormat',
-]);
+const BOOLEAN_FLAG_MAP: Record<string, SessionOptionKey> = {};
+const VALUE_FLAG_MAP: Record<string, SessionOptionKey> = {};
+const ARRAY_FLAG_MAP: Record<string, SessionOptionKey> = {};
 
-const BOOLEAN_FLAG_MAP: Record<string, keyof SessionConfigData> = {};
-const VALUE_FLAG_MAP: Record<string, keyof SessionConfigData> = {};
-const ARRAY_FLAG_MAP: Record<string, keyof SessionConfigData> = {};
-
-for (const [key, meta] of Object.entries(CONFIG_OPTIONS) as Array<
-  [keyof SessionConfigData, ConfigOption]
+for (const [key, meta] of Object.entries(getCliFlagSpecs()) as Array<
+  [SessionOptionKey, ConfigOptionSpec]
 >) {
-  if (NON_CLI_FLAG_KEYS.has(key)) continue;
   const targetMap =
     meta.type === 'boolean'
       ? BOOLEAN_FLAG_MAP
@@ -478,6 +387,7 @@ for (const [key, meta] of Object.entries(CONFIG_OPTIONS) as Array<
 
 /**
  * 解析 daemon spawn 透传的 CLI flag 为 `Partial<SessionConfigData>`。
+ * 复用 SESSION_OPTION_SPECS 的幂等 parseOptionValue，确保与 CLI 端 URL/数值/JSON 规范化一致。
  */
 export function parseCliFlagArgs(
   args: readonly string[],
@@ -533,14 +443,17 @@ export function parseCliFlagArgs(
         value = args[++i];
       }
       const existing = (cliConfig as Record<string, unknown>)[arrayKey];
-      const items = Array.isArray(existing) ? existing : [];
-      items.push(
+      const merged = [
+        ...(Array.isArray(existing) ? existing : []),
         ...value
           .split(',')
           .map(s => s.trim())
           .filter(Boolean),
+      ];
+      (cliConfig as Record<string, unknown>)[arrayKey] = parseOptionValue(
+        arrayKey,
+        merged,
       );
-      (cliConfig as Record<string, unknown>)[arrayKey] = items;
       continue;
     }
 
@@ -554,7 +467,10 @@ export function parseCliFlagArgs(
         }
         value = args[++i];
       }
-      (cliConfig as Record<string, unknown>)[valueKey] = value;
+      (cliConfig as Record<string, unknown>)[valueKey] = parseOptionValue(
+        valueKey,
+        value,
+      );
       continue;
     }
 
@@ -577,35 +493,30 @@ export function parseConfigFileContent(
     throw new Error('Config must be a JSON object');
   }
   if (options.strict) {
-    for (const key of Object.keys(parsed)) {
+    const rawEntries = parsed as Record<string, unknown>;
+    for (const key of Object.keys(rawEntries)) {
       if (FORBIDDEN_FILE_KEYS.has(key)) {
         throw new Error(
           `Option "${key}" cannot be specified inside a config file`,
         );
       }
     }
-    const unknownKeys = Object.keys(parsed).filter(
+    const unknownKeys = Object.keys(rawEntries).filter(
       key => !KNOWN_STRICT_FILE_KEYS.has(key),
     );
     if (unknownKeys.length > 0) {
       throw new Error(`Unknown config option(s): ${unknownKeys.join(', ')}`);
     }
-    const configOptions = withoutDefaults(serverOptions);
-    delete configOptions.config;
-    const yargsParsed = yargs([])
-      .parserConfiguration({
-        'strip-aliased': true,
-        'camel-case-expansion': false,
-      })
-      .options(configOptions)
-      .help(false)
-      .version(false)
-      .config(parsed as Record<string, unknown>)
-      .strict()
-      .fail(false)
-      .exitProcess(false)
-      .parseSync([]);
-    return validateSessionConfig(stripYargsPositionalArgs(yargsParsed));
+    const normalized: Record<string, unknown> = {};
+    for (const [rawKey, rawValue] of Object.entries(rawEntries)) {
+      const canonical = CONFIG_ALIAS_MAP.get(rawKey) ?? rawKey;
+      if (!isKnownConfigKey(canonical)) continue;
+      const coerced = parseOptionValue(canonical, rawValue);
+      if (coerced !== undefined) {
+        normalized[canonical] = coerced;
+      }
+    }
+    return validateSessionConfig(normalized);
   }
   return validateSessionConfig(parsed);
 }
@@ -646,7 +557,9 @@ export function loadUserConfigFile(
 }
 
 export function getSettableConfigKeys(): string[] {
-  return Object.keys(serverOptions).filter(key => !FORBIDDEN_SET_KEYS.has(key));
+  return Object.keys(SESSION_OPTION_SPECS).filter(
+    key => !FORBIDDEN_SET_KEYS.has(key),
+  );
 }
 
 export function isSettableConfigKey(key: string): boolean {
@@ -664,72 +577,32 @@ export function parseConfigSetEntry(
   if (!isSettableConfigKey(key)) {
     throw new SessionConfigError('VALIDATION', `未知配置键：${key}`);
   }
-  const opt = serverOptions[key as keyof ServerOptions] as ConfigOption;
-  let coerced: unknown = rawValue;
-
-  if (opt.type === 'boolean') {
-    const boolVal = parseEnvBoolean(rawValue);
-    if (boolVal === undefined) {
+  const spec = SESSION_OPTION_SPECS[
+    key as SessionOptionKey
+  ] as ConfigOptionSpec;
+  let input: unknown = rawValue;
+  if (
+    spec.type === 'array' &&
+    rawValue.startsWith('[') &&
+    rawValue.endsWith(']')
+  ) {
+    try {
+      const parsed = JSON.parse(rawValue);
+      if (!Array.isArray(parsed)) throw new Error('expected JSON array');
+      input = parsed.map(String);
+    } catch (err) {
       throw new SessionConfigError(
         'VALIDATION',
-        `配置项 ${key} 需要布尔值（true/false），收到：${rawValue}`,
+        `配置项 ${key} 需要字符串数组：${getErrorMessage(err)}`,
       );
-    }
-    coerced = boolVal;
-  } else if (opt.type === 'number') {
-    const numVal = Number(rawValue);
-    if (rawValue.trim() === '' || Number.isNaN(numVal)) {
-      throw new SessionConfigError(
-        'VALIDATION',
-        `配置项 ${key} 需要数字，收到：${rawValue}`,
-      );
-    }
-    try {
-      coerced = typeof opt.coerce === 'function' ? opt.coerce(numVal) : numVal;
-    } catch (err) {
-      throw new SessionConfigError('VALIDATION', getErrorMessage(err));
-    }
-  } else if (opt.type === 'array') {
-    let arr: string[];
-    if (rawValue.startsWith('[') && rawValue.endsWith(']')) {
-      try {
-        const parsed = JSON.parse(rawValue);
-        if (!Array.isArray(parsed)) throw new Error('expected JSON array');
-        arr = parsed.map(String);
-      } catch (err) {
-        throw new SessionConfigError(
-          'VALIDATION',
-          `配置项 ${key} 需要字符串数组：${getErrorMessage(err)}`,
-        );
-      }
-    } else {
-      arr = rawValue
-        .split(',')
-        .map(s => s.trim())
-        .filter(Boolean);
-    }
-    try {
-      coerced = typeof opt.coerce === 'function' ? opt.coerce(arr) : arr;
-    } catch (err) {
-      throw new SessionConfigError('VALIDATION', getErrorMessage(err));
-    }
-  } else if (key === 'browserUrl') {
-    coerced = normalizeBrowserUrl(rawValue, ['http:', 'https:'], 'browserUrl');
-  } else if (key === 'wsEndpoint') {
-    coerced = normalizeBrowserUrl(rawValue, ['ws:', 'wss:'], 'wsEndpoint');
-  } else if (typeof opt.coerce === 'function') {
-    try {
-      coerced = opt.coerce(rawValue);
-    } catch (err) {
-      throw new SessionConfigError('VALIDATION', getErrorMessage(err));
     }
   }
-
-  if (Array.isArray(opt.choices) && !opt.choices.includes(coerced as never)) {
-    throw new SessionConfigError(
-      'VALIDATION',
-      `无效的 ${key} 值：${rawValue}（支持 ${opt.choices.join('、')}）`,
-    );
+  let coerced: unknown;
+  try {
+    coerced = parseOptionValue(key as SessionOptionKey, input);
+  } catch (err) {
+    if (err instanceof SessionConfigError) throw err;
+    throw new SessionConfigError('VALIDATION', getErrorMessage(err));
   }
 
   try {
@@ -767,6 +640,28 @@ const BrowserConnectPatchSchema = BrowserConfigSchema.pick({
   wsEndpoint: true,
   wsHeaders: true,
 }).strict();
+
+export type BrowserConnectPatch = Pick<
+  BrowserConfig,
+  | 'acceptInsecureCerts'
+  | 'autoConnect'
+  | 'browserURL'
+  | 'channel'
+  | 'chromeArg'
+  | 'cloak'
+  | 'executablePath'
+  | 'fullStealthArgs'
+  | 'headless'
+  | 'ignoreDefaultChromeArg'
+  | 'isolated'
+  | 'jsStealth'
+  | 'minimalStealth'
+  | 'proxyServer'
+  | 'userDataDir'
+  | 'viewport'
+  | 'wsEndpoint'
+  | 'wsHeaders'
+>;
 
 function assertNoBrowserTargetConflict(body: Record<string, unknown>): void {
   const hasBrowserUrl =
@@ -1056,29 +951,12 @@ export class SessionConfig implements ReadonlySessionConfig {
   ): SessionConfigData {
     const env = options?.env ?? process.env;
     const isViaCli = explicitArgs.viaCli === true;
-    const baseOptions: Record<string, ConfigOption> = isViaCli
-      ? serverOptionsForViaCli
-      : serverOptions;
-    const parsed = yargs([])
-      .parserConfiguration({
-        'strip-aliased': true,
-        'camel-case-expansion': false,
-      })
-      .options(baseOptions)
-      .parseSync([]);
-    const defaults = {
-      ...(stripYargsPositionalArgs(parsed) as Partial<SessionConfigData>),
-      filesystemRoot: DEFAULT_FILESYSTEM_ROOT,
-    };
+    const defaults = getOptionDefaults(isViaCli);
     const filtered: Partial<SessionConfigData> = {};
     for (const key of Object.keys(explicitArgs)) {
       if (!isKnownConfigKey(key)) continue;
       const typedKey = key as keyof SessionConfigData;
-      if (
-        explicitArgs[typedKey] === undefined &&
-        baseOptions[key] &&
-        'default' in baseOptions[key]
-      ) {
+      if (explicitArgs[typedKey] === undefined && key in defaults) {
         continue;
       }
       copyOption(filtered, explicitArgs, typedKey);
@@ -1372,7 +1250,7 @@ export class SessionConfig implements ReadonlySessionConfig {
     next: SessionConfig,
   ): Array<keyof SessionConfigData> {
     const changed: Array<keyof SessionConfigData> = [];
-    for (const name of Object.keys(serverOptions)) {
+    for (const name of Object.keys(SESSION_OPTION_SPECS)) {
       if (!isKnownConfigKey(name) || isReloadableOption(name)) continue;
       const k = name as keyof SessionConfigData;
       if (
@@ -1426,152 +1304,38 @@ export function isWorkspaceIsolationEnabled(): boolean {
   return cfg.isolate_workspace === true;
 }
 
-function parseBool(val: unknown): boolean | undefined {
-  if (typeof val === 'boolean') return val;
-  if (typeof val === 'string') return parseEnvBoolean(val);
-  return undefined;
-}
-
-function parseStringArray(val: unknown): string[] | undefined {
-  if (val === undefined) return undefined;
-  const items = Array.isArray(val) ? val.map(String) : [String(val)];
-  return items
-    .flatMap(item => item.split(','))
-    .map(s => s.trim())
-    .filter(Boolean);
-}
-
-function parseCliBrowserTier(
-  argv: Record<string, unknown>,
-): Partial<SessionConfigData> {
-  const cli: Partial<SessionConfigData> = {};
-
-  if (typeof argv.browserUrl === 'string') {
-    cli.browserUrl = normalizeBrowserUrl(
-      argv.browserUrl,
-      ['http:', 'https:'],
-      '--browserUrl',
-    );
-  }
-  if (typeof argv.wsEndpoint === 'string') {
-    cli.wsEndpoint = normalizeBrowserUrl(
-      argv.wsEndpoint,
-      ['ws:', 'wss:'],
-      '--wsEndpoint',
-    );
-  }
-  const autoConnect = parseBool(argv.autoConnect);
-  if (autoConnect !== undefined) cli.autoConnect = autoConnect;
-  if (typeof argv.channel === 'string') cli.channel = argv.channel;
-  if (typeof argv.executablePath === 'string') {
-    cli.executablePath = argv.executablePath;
-  }
-
-  if (typeof argv.wsHeaders === 'string') {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(argv.wsHeaders);
-    } catch {
-      throw new Error('--ws-headers 必须是合法 JSON');
-    }
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      Array.isArray(parsed) ||
-      Object.values(parsed).some(v => typeof v !== 'string')
-    ) {
-      throw new Error('--ws-headers 必须是字符串键值对象');
-    }
-    cli.wsHeaders = parsed as Record<string, string>;
-  }
-
-  if (typeof argv.viewport === 'string') {
-    const m = /^(\d+)x(\d+)$/.exec(argv.viewport);
-    if (!m) throw new Error('--viewport 格式必须为 宽x高');
-    const width = Number(m[1]);
-    const height = Number(m[2]);
-    if (width < 1 || height < 1) throw new Error('--viewport 宽高必须大于 0');
-    cli.viewport = {width, height};
-  }
-
-  if (typeof argv.userDataDir === 'string') cli.userDataDir = argv.userDataDir;
-  if (typeof argv.proxyServer === 'string') cli.proxyServer = argv.proxyServer;
-
-  const chromeArg = parseStringArray(argv.chromeArg);
-  if (chromeArg !== undefined) cli.chromeArg = chromeArg;
-  const ignoreDefaultChromeArg = parseStringArray(argv.ignoreDefaultChromeArg);
-  if (ignoreDefaultChromeArg !== undefined) {
-    cli.ignoreDefaultChromeArg = ignoreDefaultChromeArg;
-  }
-
-  const boolKeys = [
-    'acceptInsecureCerts',
-    'cloak',
-    'fullStealthArgs',
-    'headless',
-    'isolated',
-    'jsStealth',
-    'minimalStealth',
-  ] as const;
-  for (const prop of boolKeys) {
-    const val = parseBool(argv[prop]);
-    if (val !== undefined) {
-      (cli as Record<string, unknown>)[prop] = val;
-    }
-  }
-
-  return cli;
-}
-
 export interface ResolveBrowserConnectPatchOptions {
   argv?: Record<string, unknown>;
   fileArgs?: Partial<SessionConfigData>;
   env?: NodeJS.ProcessEnv;
 }
 
-/** 按 ADR-0004（CLI > env > config.json）解析并规范化 `browser.connect` 补丁。 */
+/** 按 ADR-0004（CLI > env > config.json）解析并规范化 `browser.connect` 补丁（唯一 18 键真源派生）。 */
 export function resolveBrowserConnectPatch(
   options: ResolveBrowserConnectPatchOptions = {},
-): BrowserConfig {
-  const cliTier = options.argv ? parseCliBrowserTier(options.argv) : {};
+): BrowserConnectPatch {
+  const cliTier: Partial<SessionConfigData> = {};
+  if (options.argv) {
+    for (const {topKey} of BROWSER_CONNECT_PATCH_SPECS) {
+      const raw = options.argv[topKey];
+      if (raw !== undefined) {
+        (cliTier as Record<string, unknown>)[topKey] = parseOptionValue(
+          topKey,
+          raw,
+        );
+      }
+    }
+  }
   const envTier = parseEnvConfig(options.env ?? process.env);
   const merged = mergeConfigTiers(options.fileArgs ?? {}, envTier, cliTier);
 
   const candidate: Record<string, unknown> = {};
-  if (merged.browserUrl !== undefined) candidate.browserURL = merged.browserUrl;
-  if (merged.wsEndpoint !== undefined) candidate.wsEndpoint = merged.wsEndpoint;
-  if (merged.autoConnect !== undefined) {
-    candidate.autoConnect = merged.autoConnect;
-  }
-  if (merged.channel !== undefined) candidate.channel = merged.channel;
-  if (merged.executablePath !== undefined) {
-    candidate.executablePath = merged.executablePath;
-  }
-  if (merged.wsHeaders !== undefined) candidate.wsHeaders = merged.wsHeaders;
-  if (merged.viewport !== undefined) candidate.viewport = merged.viewport;
-  if (merged.userDataDir !== undefined) {
-    candidate.userDataDir = merged.userDataDir;
-  }
-  if (merged.proxyServer !== undefined) {
-    candidate.proxyServer = merged.proxyServer;
-  }
-  if (merged.chromeArg !== undefined) candidate.chromeArg = merged.chromeArg;
-  if (merged.ignoreDefaultChromeArg !== undefined) {
-    candidate.ignoreDefaultChromeArg = merged.ignoreDefaultChromeArg;
-  }
-  for (const prop of [
-    'acceptInsecureCerts',
-    'cloak',
-    'fullStealthArgs',
-    'headless',
-    'isolated',
-    'jsStealth',
-    'minimalStealth',
-  ] as const) {
-    if (merged[prop] !== undefined) {
-      candidate[prop] = merged[prop];
+  for (const {topKey, browserKey} of BROWSER_CONNECT_PATCH_SPECS) {
+    const val = merged[topKey as keyof SessionConfigData];
+    if (val !== undefined) {
+      candidate[browserKey] = val;
     }
   }
 
-  return normalizeBrowserConnectPatch(candidate);
+  return normalizeBrowserConnectPatch(candidate) as BrowserConnectPatch;
 }

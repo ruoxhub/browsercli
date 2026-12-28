@@ -291,6 +291,39 @@ describe('SessionConfig (deep module interface)', () => {
       assert.equal(negated.minimalStealth, false);
     });
 
+    it('regression: --no-via-cli cannot override viaCli: true and daemon flags normalize values identically to CLI', () => {
+      const cfg = SessionConfig.fromDaemonPlan(
+        {
+          spawnFlags: [
+            '--no-via-cli',
+            '--browser-url=127.0.0.1:9222',
+            '--viewport=1280x720',
+            '--ws-headers={"X-Test":"1"}',
+            '--max-navigation-saved=5',
+          ],
+        },
+        {
+          env: {},
+          locator: {locate: () => undefined} as unknown as ConfigLocator,
+        },
+      );
+      assert.equal(cfg.resolved.viaCli, true);
+      assert.equal(cfg.resolved.headless, true);
+      assert.equal(cfg.resolved.browserUrl, 'http://127.0.0.1:9222');
+      assert.deepEqual(cfg.resolved.viewport, {width: 1280, height: 720});
+      assert.deepEqual(cfg.resolved.wsHeaders, {'X-Test': '1'});
+      assert.equal(cfg.resolved.maxNavigationSaved, 5);
+
+      assert.throws(
+        () => parseCliFlagArgs(['--browser-url=ftp://bad']),
+        err => err instanceof SessionConfigError && err.code === 'VALIDATION',
+      );
+      assert.throws(
+        () => parseCliFlagArgs(['--max-navigation-saved=99']),
+        err => err instanceof SessionConfigError && err.code === 'VALIDATION',
+      );
+    });
+
     it('fromDaemonPlan merges explicit --config file, env, and CLI flags in strict ADR-0004 order', () => {
       const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'bcli-sc-'));
       try {

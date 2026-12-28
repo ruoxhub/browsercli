@@ -37,9 +37,7 @@ import type {
   AnalyzeWebSocketMessagesData,
   GetWebSocketMessageData,
   GetWebSocketMessagesData,
-  ListWebSocketConnectionsData,
   NetworkMethodResult,
-  WebSocketFrame,
 } from '../modules/network/NetworkTypes.js';
 import {
   buildObservation,
@@ -79,9 +77,7 @@ export function materializeResponseIntent(
     case 'websocket':
       switch (intent.tooltype) {
         case 'list_websocket_connections':
-          return formatWebSocketConnectionsEnvelope(
-            intent.result as NetworkMethodResult<ListWebSocketConnectionsData>,
-          );
+          return formatWebSocketConnectionsEnvelope(intent.result);
         case 'analyze_websocket_messages':
           return formatWebSocketAnalysisEnvelope(
             intent.result as NetworkMethodResult<AnalyzeWebSocketMessagesData>,
@@ -89,13 +85,13 @@ export function materializeResponseIntent(
         case 'get_websocket_messages':
           return formatWebSocketMessagesEnvelope(
             intent.result as NetworkMethodResult<GetWebSocketMessagesData>,
-            intent.rawFrames as WebSocketFrame[] | undefined,
+            intent.rawFrames,
             intent.filteredIndices,
           );
         case 'get_websocket_message':
           return formatWebSocketMessageEnvelope(
             intent.result as NetworkMethodResult<GetWebSocketMessageData>,
-            intent.rawFrame as WebSocketFrame | undefined,
+            intent.rawFrame,
           );
       }
       break;

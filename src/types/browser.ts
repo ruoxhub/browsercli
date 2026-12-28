@@ -18,6 +18,18 @@ export type Channel =
   | 'firefox'
   | 'moz-firefox';
 
+export type BrowserConnectionMode =
+  | 'attach'
+  | 'ws-endpoint'
+  | 'launch'
+  | 'disconnected';
+
+export interface BrowserConnectionStatus {
+  connected: boolean;
+  mode: BrowserConnectionMode;
+  pages: number;
+}
+
 export interface BrowserManagerConfig {
   autoConnect?: boolean;
   headless?: boolean;

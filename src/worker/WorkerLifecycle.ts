@@ -4,12 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {BrowserManager} from '../modules/browser/index.js';
 import {withTimeout} from '../utils/withTimeout.js';
 
 interface ShutdownDependencies {
-  browserManager: BrowserManager;
-  contextProvider?: {dispose(): void | Promise<void>};
+  contextProvider: {dispose(): void | Promise<void>};
   exit?: (code: number) => never;
   timeoutMs?: number;
 }
@@ -18,7 +16,6 @@ interface ShutdownDependencies {
  * 创建带本地状态的优雅关闭处理器，避免入口文件持有关闭细节。
  */
 export function createGracefulShutdown({
-  browserManager,
   contextProvider,
   exit = process.exit,
   timeoutMs = 10000,
@@ -31,24 +28,15 @@ export function createGracefulShutdown({
 
     console.log(`[Worker] 收到 ${signal}，开始优雅关闭...`);
 
-    if (contextProvider) {
-      try {
-        await withTimeout(
-          Promise.resolve(contextProvider.dispose()),
-          timeoutMs,
-          '释放 ContextProvider 超时',
-        );
-        console.log('[Worker] ContextProvider 已释放');
-      } catch (err) {
-        console.error('[Worker] 释放 ContextProvider 失败:', err);
-      }
-    }
-
     try {
-      await withTimeout(browserManager.close(), timeoutMs, '关闭浏览器超时');
-      console.log('[Worker] 浏览器已关闭');
+      await withTimeout(
+        Promise.resolve(contextProvider.dispose()),
+        timeoutMs,
+        '释放 ContextProvider 超时',
+      );
+      console.log('[Worker] ContextProvider 与浏览器已释放');
     } catch (err) {
-      console.error('[Worker] 关闭浏览器失败:', err);
+      console.error('[Worker] 释放 ContextProvider 失败:', err);
     }
 
     console.log('[Worker] 已关闭');

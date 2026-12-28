@@ -21,10 +21,11 @@ import {
   SocketConnection,
   type DaemonMessage,
 } from '../../../src/ipc/socketConnection.js';
-import {BrowserManager} from '../../../src/modules/browser/index.js';
 import type {ToolMeta} from '../../../src/tools/tools-meta.js';
+import type {BrowserManagerConfig} from '../../../src/types/browser.js';
 import {JobStore} from '../../../src/worker/JobStore.js';
-import {WorkerActivityCoordinator} from '../../../src/worker/WorkerActivityCoordinator.js';
+import {SessionContext} from '../../../src/worker/SessionContext.js';
+import {createFakeBrowserAdapter} from '../helpers/fakeBrowserFixtures.js';
 
 interface Gate {
   resolve: (value: unknown) => void;
@@ -118,72 +119,44 @@ interface Fixture {
   adapter: ReturnType<typeof createStubExecutor>;
   jobStore: JobStore;
   stopCalls: {count: number};
+  connectConfigs: BrowserManagerConfig[];
 }
 
-/**
- * A contextProvider that satisfies `connectBrowser()` without touching a browser.
- *
- * `connectBrowser()` only ever calls these methods, so a plain object is enough.
- * `isBrowserConnected()` reports whatever manager `connectBrowser()` installed, so
- * the idempotent-reuse fast path never short-circuits the connect under test while
- * `browser.status` still sees the resulting mode.
- */
-function createStubContextProvider(): DaemonDeps['contextProvider'] {
-  let manager: {getConfig: () => unknown; isConnected: () => boolean} | null =
-    null;
-  return {
-    activityCoordinator: new WorkerActivityCoordinator(),
-    isBrowserConnected: () => manager?.isConnected() === true,
-    getBrowser: () => null,
-    getBrowserManager: () => manager,
-    getContext: () => ({pages: () => []}),
-    setBrowser: () => undefined,
-    setBrowserManager: (next: typeof manager) => {
-      manager = next;
-    },
-    setContext: () => undefined,
-    clearContext: () => {
-      manager = null;
-    },
-    init: async () => undefined,
-  } as unknown as DaemonDeps['contextProvider'];
-}
-
-/**
- * Booby-trap the browser lifecycle: a real `ensureBrowser()` would launch Chrome.
- * Every `browser.connect` test goes through these two statics.
- */
-function stubBrowserManager(): {restore: () => void; configs: unknown[]} {
-  const configs: unknown[] = [];
+function createTestSessionContext(
+  connectConfigs: BrowserManagerConfig[],
+): SessionContext {
+  const fakeContext = {
+    pages: () => [],
+    on: () => undefined,
+    off: () => undefined,
+  };
   const fakeBrowser = {
     isConnected: () => true,
-    contexts: () => [{pages: () => []}],
+    contexts: () => [fakeContext],
+    once: () => undefined,
   };
-  const mocks = [
-    mock.method(BrowserManager.prototype, 'ensureBrowser', async () => fakeBrowser as never),
-    mock.method(BrowserManager.prototype, 'getContext', () => fakeBrowser.contexts()[0] as never),
-    mock.method(BrowserManager.prototype, 'getBrowser', () => fakeBrowser as never),
-    mock.method(BrowserManager.prototype, 'isConnected', () => true),
-    mock.method(BrowserManager.prototype, 'close', async () => undefined),
-  ];
-  return {
-    configs,
-    restore: () => {
-      for (const stub of mocks) stub.mock.restore();
+  return new SessionContext({
+    browserAdapterFactory: config => {
+      connectConfigs.push(config);
+      return createFakeBrowserAdapter({
+        browser: fakeBrowser as never,
+        context: fakeContext as never,
+        config,
+      });
     },
-  };
+  });
 }
 
 async function startFixture(): Promise<Fixture> {
   const adapter = createStubExecutor();
   const jobStore = new JobStore();
   const stopCalls = {count: 0};
-  const deps = {
+  const connectConfigs: BrowserManagerConfig[] = [];
+  const deps: DaemonDeps = {
     sessionName: 't',
     version: '9.9.9',
     startedAt: Date.now(),
-    runtime: {contextProvider: {}, browserManager: {}},
-    contextProvider: createStubContextProvider(),
+    contextProvider: createTestSessionContext(connectConfigs),
     toolExecutor: adapter,
     jobStore,
     wsHub: new WsHub(),
@@ -193,12 +166,12 @@ async function startFixture(): Promise<Fixture> {
     onStop: async () => {
       stopCalls.count += 1;
     },
-  } as unknown as DaemonDeps;
+  };
   const handle = await startDaemonServer(
     deps,
     makePipePath(cryptoRandom(), 't'),
   );
-  return {deps, handle, adapter, jobStore, stopCalls};
+  return {deps, handle, adapter, jobStore, stopCalls, connectConfigs};
 }
 
 function cryptoRandom(): string {
@@ -387,44 +360,38 @@ describe('daemonServer', () => {
   });
 
   it('a rejected connect leaves no trace: later status/disconnect still work', async () => {
-    const stub = stubBrowserManager();
-    try {
-      await withFixture(async (_fixture, client) => {
-        const rejectedId = await client.request('browser.connect', {
-          body: {browserURL: 'ftp://invalid-url'},
-        });
-        const rejected = await client.responseFor(rejectedId);
-        const rejectedError = rejected['error'] as {
-          code?: string;
-          message?: string;
-        };
-        assert.equal(rejectedError.code, 'VALIDATION');
-
-        const statusId = await client.request('browser.status');
-        const status = await client.responseFor(statusId);
-        assert.deepStrictEqual(
-          status['error'],
-          undefined,
-          'browser.status must keep working after a rejected connect',
-        );
-
-        const disconnectId = await client.request('browser.disconnect', {
-          body: {},
-        });
-        const disconnect = await client.responseFor(disconnectId);
-        assert.deepStrictEqual(
-          disconnect['error'],
-          undefined,
-          'browser.disconnect must keep working after a rejected connect',
-        );
+    await withFixture(async (_fixture, client) => {
+      const rejectedId = await client.request('browser.connect', {
+        body: {browserURL: 'ftp://invalid-url'},
       });
-    } finally {
-      stub.restore();
-    }
+      const rejected = await client.responseFor(rejectedId);
+      const rejectedError = rejected['error'] as {
+        code?: string;
+        message?: string;
+      };
+      assert.equal(rejectedError.code, 'VALIDATION');
+
+      const statusId = await client.request('browser.status');
+      const status = await client.responseFor(statusId);
+      assert.deepStrictEqual(
+        status['error'],
+        undefined,
+        'browser.status must keep working after a rejected connect',
+      );
+
+      const disconnectId = await client.request('browser.disconnect', {
+        body: {},
+      });
+      const disconnect = await client.responseFor(disconnectId);
+      assert.deepStrictEqual(
+        disconnect['error'],
+        undefined,
+        'browser.disconnect must keep working after a rejected connect',
+      );
+    });
   });
 
   it('a store commit failure is not reported as a connect failure', async () => {
-    const stub = stubBrowserManager();
     const preview = mock.method(
       SessionConfig.prototype,
       'previewBrowserPatch',
@@ -436,7 +403,7 @@ describe('daemonServer', () => {
       }),
     );
     try {
-      await withFixture(async (_fixture, client) => {
+      await withFixture(async (fixture, client) => {
         const id = await client.request('browser.connect', {
           body: {headless: true},
         });
@@ -444,45 +411,51 @@ describe('daemonServer', () => {
         const error = response['error'] as {code?: string; message?: string};
         assert.equal(error.code, 'BROWSER_CONFIG_COMMIT_FAILED');
         assert.match(error.message ?? '', /persist/);
-        assert.strictEqual(stub.configs.length, 0);
+        assert.strictEqual(fixture.connectConfigs.length, 0);
       });
     } finally {
       preview.mock.restore();
-      stub.restore();
     }
   });
 
-  it('browser.disconnect validates force as an optional literal boolean with no extra keys', async () => {
-    const stub = stubBrowserManager();
-    try {
-      await withFixture(async (_fixture, client) => {
-        for (const body of [{}, {force: false}, {force: true}]) {
-          const id = await client.request('browser.disconnect', {body});
-          const response = await client.responseFor(id);
-          assert.deepStrictEqual(
-            response['error'],
-            undefined,
-            `expected valid disconnect body for ${JSON.stringify(body)}`,
-          );
-        }
-
-        for (const body of [
-          {force: 'true'},
-          {force: 1},
-          {force: true, extra: 1},
-        ]) {
-          const id = await client.request('browser.disconnect', {body});
-          const response = await client.responseFor(id);
-          const error = response['error'] as {code?: string};
-          assert.equal(
-            error.code,
-            'VALIDATION',
-            `expected VALIDATION for ${JSON.stringify(body)}`,
-          );
-        }
+  it('browser.connect updates live status and browser.disconnect validates force', async () => {
+    await withFixture(async (fixture, client) => {
+      const connectId = await client.request('browser.connect', {
+        body: {headless: true},
       });
-    } finally {
-      stub.restore();
-    }
+      const connected = await client.responseFor(connectId);
+      assert.deepStrictEqual(connected['error'], undefined);
+      assert.deepStrictEqual(connected['result'], {
+        connected: true,
+        mode: 'launch',
+        pages: 0,
+      });
+      assert.strictEqual(fixture.connectConfigs.length, 1);
+
+      for (const body of [{}, {force: false}, {force: true}]) {
+        const id = await client.request('browser.disconnect', {body});
+        const response = await client.responseFor(id);
+        assert.deepStrictEqual(
+          response['error'],
+          undefined,
+          `expected valid disconnect body for ${JSON.stringify(body)}`,
+        );
+      }
+
+      for (const body of [
+        {force: 'true'},
+        {force: 1},
+        {force: true, extra: 1},
+      ]) {
+        const id = await client.request('browser.disconnect', {body});
+        const response = await client.responseFor(id);
+        const error = response['error'] as {code?: string};
+        assert.equal(
+          error.code,
+          'VALIDATION',
+          `expected VALIDATION for ${JSON.stringify(body)}`,
+        );
+      }
+    });
   });
 });

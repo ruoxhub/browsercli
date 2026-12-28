@@ -6,11 +6,8 @@
 
 /**
  * HookRecordAnalyzer — Hook 采集记录归一化、过滤、摘要、请求绑定与环境需求推断
- * （从 tools/hook.ts 下沉至 L1 modules/hook）。
+ * （纯进程内模块，零 Frame/eval 依赖；从 tools/hook.ts 下沉至 L1 modules/hook）。
  */
-
-import type {Frame} from '../../third_party/index.js';
-import {evaluateInPageRuntime} from '../debugger/evaluateInPageRuntime.js';
 
 // ─── record-utils.ts ─────────────────────────────────────
 
@@ -371,8 +368,6 @@ function requestEventPriority(event: string): number {
 
 // ─── store-utils.ts ──────────────────────────────────────
 
-export const HOOK_STORE_KEY = '__hookStore';
-
 export interface HookStoreSummaryItem {
   hookId: string;
   type: string;
@@ -394,120 +389,6 @@ export interface HookStoreFilterParams {
   event?: string;
   phase?: string;
   preserveEmpty?: boolean;
-}
-
-export async function readHookStore(
-  frame: Frame,
-  hookId?: string,
-): Promise<Record<string, unknown[]>> {
-  const readViaFrameEvaluate = async () =>
-    await frame.evaluate((id?: string) => {
-      const hookStoreKey = '__hookStore';
-      const rawStore = (window as typeof window & Record<string, unknown>)[
-        hookStoreKey
-      ];
-      const store =
-        rawStore && typeof rawStore === 'object'
-          ? (rawStore as Record<string, unknown>)
-          : {};
-
-      const normalize = (value: unknown) => (Array.isArray(value) ? value : []);
-
-      if (typeof id === 'string' && id.length > 0) {
-        return {[id]: normalize(store[id])};
-      }
-
-      const all: Record<string, unknown[]> = {};
-      for (const [key, value] of Object.entries(store)) {
-        if (Array.isArray(value)) {
-          all[key] = value;
-        }
-      }
-      return all;
-    }, hookId);
-
-  if (typeof (frame as Frame & {page?: () => unknown}).page !== 'function') {
-    return readViaFrameEvaluate();
-  }
-
-  // 使用 CDP Runtime.evaluate（不带 contextId）从页面默认上下文读取
-  // frame.evaluate() 在 Playwright 的隔离 utility world 中执行，
-  // 无法读取页面主 world 的 window.__hookStore
-  const hookIdJson = JSON.stringify(hookId ?? '');
-  const expression = `(function() {
-  var hookStoreKey = '__hookStore';
-  var rawStore = window[hookStoreKey];
-  var store = rawStore && typeof rawStore === 'object' ? rawStore : {};
-  var normalize = function(value) { return Array.isArray(value) ? value : []; };
-  var id = ${hookIdJson};
-  if (typeof id === 'string' && id.length > 0) {
-    var result = {};
-    result[id] = normalize(store[id]);
-    return result;
-  }
-  var all = {};
-  var keys = Object.keys(store);
-  for (var i = 0; i < keys.length; i++) {
-    var key = keys[i];
-    var value = store[key];
-    if (Array.isArray(value)) {
-      all[key] = value;
-    }
-  }
-  return all;
-})()`;
-
-  try {
-    return await evaluateInPageRuntime<Record<string, unknown[]>>(
-      frame,
-      expression,
-    );
-  } catch {
-    // CDP Runtime.evaluate 不可用时，回退到 frame.evaluate
-    return readViaFrameEvaluate();
-  }
-}
-
-/**
- * 读取浏览器端活跃 PageHook 注册表 window.__mcp_hooks__。
- *
- * 与 __hookStore（仅存记录）不同，__mcp_hooks__ 保存的是活跃 PageHook 的
- * 目标标识与还原句柄（target / restore，兼容旧 obj / methodName / original），
- * 即使某个 Hook 尚无任何调用记录也应出现在 list_created_hooks 中。
- */
-export async function readMcpHookRegistry(
-  frame: Frame,
-): Promise<Array<{id: string; target: string}>> {
-  const expression = `(function() {
-  var reg = window.__mcp_hooks__;
-  if (!reg || typeof reg !== 'object') return [];
-  var out = [];
-  var keys = Object.keys(reg);
-  for (var i = 0; i < keys.length; i++) {
-    var id = keys[i];
-    var hook = reg[id];
-    var target = id;
-    try {
-      if (hook && typeof hook.target === 'string' && hook.target) {
-        target = hook.target;
-      } else if (hook && hook.obj && hook.methodName) {
-        var ctorName = (hook.obj.constructor && hook.obj.constructor.name) || 'window';
-        target = ctorName + '.' + hook.methodName;
-      }
-    } catch (e) {}
-    out.push({ id: id, target: target });
-  }
-  return out;
-})()`;
-
-  try {
-    const result = await evaluateInPageRuntime<
-      Array<{id: string; target: string}>
-    >(frame, expression);
-    return Array.isArray(result) ? result : [];
-  } catch {
-    return [];
-  }
 }
 
 export function limitRecords(

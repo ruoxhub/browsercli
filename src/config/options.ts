@@ -4,16 +4,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/**
+ * 框架无关的 L0 会话配置单一真源（SESSION_OPTION_SPECS）。
+ *
+ * 严禁依赖 yargs 或任何 L1-L3 模块（由 scripts/check-arch.ts 守卫）。
+ * L3 `src/cli/startOptions.ts` 作为全仓唯一正向投影适配器，负责映射为 yargs Options。
+ */
+
 import os from 'node:os';
 import path from 'node:path';
-
-import type {YargsOptions} from '../third_party/index.js';
 
 import {CHANNELS, type ChannelInput, RUNTIME_DIR_NAME} from './constants.js';
 import {
   type BrowserConfig,
   BrowserConfigSchema,
   OUTPUT_FORMATS,
+  parseEnvBoolean,
   type SessionConfigData,
   type ToolResultRecordingConfig,
   ToolResultRecordingConfigSchema,
@@ -21,20 +27,44 @@ import {
 
 export {CHANNELS, type ChannelInput};
 
-export interface ConfigOption extends YargsOptions {
-  reloadable?: boolean;
-  envKey?: string;
-  browserKey?: keyof BrowserConfig;
-}
-export type ConfigOptionMeta = ConfigOption;
+export type ConfigValidationErrorCode =
+  | 'VALIDATION'
+  | 'BROWSER_CONFIG_CONFLICT';
 
-export interface CategoryOption {
-  type: 'boolean';
+export class SessionConfigError extends Error {
+  constructor(
+    readonly code: ConfigValidationErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type ConfigOptionType = 'boolean' | 'string' | 'number' | 'array';
+
+export interface ConfigOptionSpec {
+  type: ConfigOptionType;
   describe: string;
-  default?: boolean;
+  default?: unknown;
   defaultDescription?: string;
+  alias?: string | readonly string[];
+  choices?: readonly (string | number)[];
   hidden?: boolean;
   reloadable?: boolean;
+  /** 设为 false 表示内部/嵌套/环境专属选项，不暴露为 CLI flag */
+  cliFlag?: false;
+  /** 对应的顶层环境变量名 */
+  envKey?: string;
+  /** 对应的嵌套 `browser.*` 键名（用于同优先级回填与 patch 投影） */
+  browserKey?: keyof BrowserConfig;
+  /** 是否属于运行期 `browser.connect` 18 键补丁集合 */
+  connectPatch?: boolean;
+  /** 幂等值解析/校验函数（服务于 CLI、config.json strict、config --set、daemon spawn） */
+  parse?: (value: unknown) => unknown;
+}
+
+export interface CategoryOptionSpec extends ConfigOptionSpec {
+  type: 'boolean';
 }
 
 export enum ConfigToolCategory {
@@ -57,7 +87,7 @@ export type CategoryFlagName<
   T extends ConfigToolCategory = ConfigToolCategory,
 > = `category${Capitalize<T>}`;
 export type CategoryFlags = {
-  [K in ConfigToolCategory as CategoryFlagName<K>]: CategoryOption;
+  [K in ConfigToolCategory as CategoryFlagName<K>]: CategoryOptionSpec;
 };
 
 const categoryOverrides: Partial<
@@ -136,6 +166,37 @@ export function getOffByDefaultCategories(): ConfigToolCategory[] {
   return Object.values(ConfigToolCategory).filter(isCategoryOffByDefault);
 }
 
+// ─── 校验与幂等解析原语 ──────────────────────────────────
+
+function hasScheme(raw: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw);
+}
+
+/**
+ * 规范化并校验浏览器端点 URL（允许 http(s) 省略协议头自动补全 http://）。
+ */
+export function normalizeBrowserUrl(
+  raw: string,
+  protocols: readonly string[],
+  label: string,
+): string {
+  const normalized =
+    !hasScheme(raw) && protocols.includes('http:') ? `http://${raw}` : raw;
+  let protocol: string;
+  try {
+    protocol = new URL(normalized).protocol;
+  } catch {
+    throw new SessionConfigError('VALIDATION', `${label} is not a valid URL`);
+  }
+  if (!protocols.includes(protocol)) {
+    throw new SessionConfigError(
+      'VALIDATION',
+      `${label} must use ${protocols.join(' or ')}`,
+    );
+  }
+  return normalized;
+}
+
 export function validateUrlPatterns(
   patterns: string[],
   flagName: string,
@@ -158,7 +219,10 @@ export function validateUrlPatterns(
     }
   ).URLPattern;
   const fail = (raw: string, msg: string): never => {
-    throw new Error(`Invalid ${flagName} "${raw}": ${msg}`);
+    throw new SessionConfigError(
+      'VALIDATION',
+      `Invalid ${flagName} "${raw}": ${msg}`,
+    );
   };
   for (const raw of patterns) {
     const hostPort = (/:\/\/([^/?#]+)/.exec(raw)?.[1] ?? '').replace(
@@ -186,16 +250,17 @@ export function validateUrlPatterns(
     try {
       p = new Ctor(raw);
     } catch (err) {
-      throw new Error(
+      throw new SessionConfigError(
+        'VALIDATION',
         `Invalid ${flagName} "${raw}": ${err instanceof Error ? err.message : String(err)}`,
-        {cause: err},
       );
     }
-    if (p.hasRegExpGroups)
+    if (p.hasRegExpGroups) {
       fail(
         raw,
         'a regexp group is not enforced on redirects or subresources. Use an exact value or a "*" wildcard instead.',
       );
+    }
     if (
       [
         p.protocol,
@@ -216,13 +281,16 @@ export function validateUrlPatterns(
   }
 }
 
-const intCoerce =
+const intParser =
   (name: string, min: number, max?: number) =>
-  (v: number | undefined): number | undefined => {
-    if (v === undefined) return undefined;
+  (raw: unknown): number | undefined => {
+    if (raw === undefined) return undefined;
+    const v =
+      typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number(raw);
     if (!Number.isInteger(v) || v < min || (max !== undefined && v > max)) {
-      throw new Error(
-        `Invalid ${name} ${v}. Expected ${max !== undefined ? `an integer between ${min} and ${max}` : 'a positive integer'}.`,
+      throw new SessionConfigError(
+        'VALIDATION',
+        `Invalid ${name} ${String(raw)}. Expected ${max !== undefined ? `an integer between ${min} and ${max}` : 'a positive integer'}.`,
       );
     }
     return v;
@@ -234,155 +302,281 @@ function parseJsonObject<T>(
   parse: (v: Record<string, unknown>) => T,
 ): T | undefined {
   if (raw === undefined) return undefined;
-  const v: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (typeof v !== 'object' || v === null || Array.isArray(v))
-    throw new Error(`${label} must be a JSON object`);
+  let v: unknown;
+  try {
+    v = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch (err) {
+    throw new SessionConfigError(
+      'VALIDATION',
+      `Invalid JSON for ${label}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+    throw new SessionConfigError(
+      'VALIDATION',
+      `${label} must be a JSON object`,
+    );
+  }
   return parse(v as Record<string, unknown>);
+}
+
+function parseBrowserUrlOption(raw: unknown): string | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  if (typeof raw !== 'string') {
+    throw new SessionConfigError('VALIDATION', 'browserUrl must be a string');
+  }
+  return normalizeBrowserUrl(raw, ['http:', 'https:'], 'browserUrl');
+}
+
+function parseWsEndpointOption(raw: unknown): string | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  if (typeof raw !== 'string') {
+    throw new SessionConfigError('VALIDATION', 'wsEndpoint must be a string');
+  }
+  return normalizeBrowserUrl(raw, ['ws:', 'wss:'], 'wsEndpoint');
+}
+
+function parseWsHeadersOption(
+  raw: unknown,
+): Record<string, string> | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  let parsed: unknown;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new SessionConfigError(
+        'VALIDATION',
+        'Invalid wsHeaders: 必须是合法 JSON',
+      );
+    }
+  } else {
+    parsed = raw;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SessionConfigError(
+      'VALIDATION',
+      'Invalid wsHeaders: 必须是字符串键值对象',
+    );
+  }
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof v !== 'string') {
+      throw new SessionConfigError(
+        'VALIDATION',
+        `Invalid wsHeaders: 必须是字符串键值对象（Header "${k}" must have a string value）`,
+      );
+    }
+  }
+  return parsed as Record<string, string>;
+}
+
+function parseViewportOption(
+  raw: unknown,
+): {width: number; height: number} | undefined {
+  if (raw === undefined) return undefined;
+  let w: number;
+  let h: number;
+  if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+    w = Number((raw as Record<string, unknown>).width);
+    h = Number((raw as Record<string, unknown>).height);
+  } else if (typeof raw === 'string') {
+    const m = /^(\d+)x(\d+)$/.exec(raw);
+    if (!m) {
+      throw new SessionConfigError(
+        'VALIDATION',
+        'Invalid viewport: 格式必须为 宽x高（如 1280x720）',
+      );
+    }
+    w = Number(m[1]);
+    h = Number(m[2]);
+  } else {
+    w = NaN;
+    h = NaN;
+  }
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+    throw new SessionConfigError(
+      'VALIDATION',
+      'Invalid viewport: 宽x高必须为正整数（如 1280x720）',
+    );
+  }
+  return {width: w, height: h};
+}
+
+function parseStringArrayOption(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  const items = Array.isArray(raw) ? raw.map(String) : [String(raw)];
+  return items
+    .flatMap(item => item.split(','))
+    .map(s => s.trim())
+    .filter(Boolean);
 }
 
 const boolOpt = (
   describe: string,
   def = false,
-  extra?: Partial<ConfigOption>,
-): ConfigOption => ({type: 'boolean', describe, default: def, ...extra});
+  extra?: Partial<ConfigOptionSpec>,
+): ConfigOptionSpec => ({type: 'boolean', describe, default: def, ...extra});
 const strOpt = (
   describe: string,
-  extra?: Partial<ConfigOption>,
-): ConfigOption => ({type: 'string', describe, ...extra});
+  extra?: Partial<ConfigOptionSpec>,
+): ConfigOptionSpec => ({type: 'string', describe, ...extra});
 const arrOpt = (
   describe: string,
-  extra?: Partial<ConfigOption>,
-): ConfigOption => ({type: 'array', string: true, describe, ...extra});
+  extra?: Partial<ConfigOptionSpec>,
+): ConfigOptionSpec => ({type: 'array', describe, ...extra});
 
-function urlError(prefix: string, url: string, msg: string): never {
-  throw new Error(`${prefix} ${url} ${msg}`);
-}
+export const DEFAULT_FILESYSTEM_ROOT: string[] = [os.tmpdir()];
+export const DEFAULT_MAX_NAVIGATION_SAVED = 3;
+export const MAX_NAVIGATION_SAVED_LIMIT = 25;
 
-export const browserOptions = {
-  autoConnect: boolOpt('自动连接到本地运行中的 Chrome 实例 (Chrome 144+)'),
+// ─── 单一真源规格表 ──────────────────────────────────────
+
+export const SESSION_OPTION_SPECS = {
+  ...getCategoryOptions(),
+
+  // Browser connection & launch options
+  autoConnect: boolOpt(
+    '自动连接到本地运行中的 Chrome 实例 (Chrome 144+)',
+    false,
+    {
+      envKey: 'BROWSER_AUTO_CONNECT',
+      browserKey: 'autoConnect',
+      connectPatch: true,
+    },
+  ),
   browserUrl: strOpt(
     '连接运行中的 Chrome 远程调试地址（如 http://127.0.0.1:9222）',
     {
       alias: 'u',
-      coerce: (url: string | undefined): string | undefined => {
-        if (!url) return undefined;
-        try {
-          new URL(url);
-          return url;
-        } catch {
-          urlError('Provided browserUrl', url, 'is not valid URL.');
-        }
-      },
+      envKey: 'BROWSER_URL',
+      browserKey: 'browserURL',
+      connectPatch: true,
+      parse: parseBrowserUrlOption,
     },
   ),
   wsEndpoint: strOpt(
     'WebSocket 端点地址（如 ws://127.0.0.1:9222/devtools/browser/...）',
     {
       alias: 'w',
-      coerce: (url: string | undefined): string | undefined => {
-        if (!url) return undefined;
-        let parsed: URL;
-        try {
-          parsed = new URL(url);
-        } catch {
-          urlError('Provided wsEndpoint', url, 'is not valid URL.');
-        }
-        if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:')
-          urlError(
-            'Provided wsEndpoint',
-            url,
-            'must use ws:// or wss:// protocol.',
-          );
-        return url;
-      },
+      envKey: 'BROWSER_WS_ENDPOINT',
+      browserKey: 'wsEndpoint',
+      connectPatch: true,
+      parse: parseWsEndpointOption,
     },
   ),
-  wsHeaders: {
-    type: 'string',
-    describe: 'WebSocket 连接自定义请求头（JSON 对象）',
-    coerce: (val: unknown): Record<string, string> | undefined => {
-      if (!val) return undefined;
-      try {
-        return parseJsonObject(val, 'Headers', parsed => {
-          for (const [k, v] of Object.entries(parsed))
-            if (typeof v !== 'string')
-              throw new Error(`Header "${k}" must have a string value`);
-          return parsed as Record<string, string>;
-        });
-      } catch (err) {
-        throw new Error(
-          `Invalid JSON for wsHeaders: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    },
-  },
-  headless: boolOpt('以无头模式运行浏览器'),
-  executablePath: strOpt('本地自定义浏览器可执行文件路径', {alias: 'e'}),
+  wsHeaders: strOpt('WebSocket 连接自定义请求头（JSON 对象）', {
+    browserKey: 'wsHeaders',
+    connectPatch: true,
+    parse: parseWsHeadersOption,
+  }),
+  headless: boolOpt('以无头模式运行浏览器', false, {
+    envKey: 'BROWSER_HEADLESS',
+    browserKey: 'headless',
+    connectPatch: true,
+  }),
+  executablePath: strOpt('本地自定义浏览器可执行文件路径', {
+    alias: 'e',
+    envKey: 'BROWSER_EXECUTABLE_PATH',
+    browserKey: 'executablePath',
+    connectPatch: true,
+  }),
   isolated: boolOpt(
     '创建临时 user-data-dir（连接已有浏览器时为本会话创建隔离 BrowserContext），退出后清理',
+    false,
+    {
+      envKey: 'BROWSER_ISOLATED',
+      browserKey: 'isolated',
+      connectPatch: true,
+    },
   ),
-  userDataDir: strOpt('指定 Chrome 用户数据目录'),
+  userDataDir: strOpt('指定 Chrome 用户数据目录', {
+    envKey: 'BROWSER_USER_DATA_DIR',
+    browserKey: 'userDataDir',
+    connectPatch: true,
+  }),
   channel: strOpt(
     '本地启动浏览器渠道（stable, beta, dev, canary, chrome, firefox 等）',
-    {choices: CHANNELS, default: 'stable'},
-  ),
-  proxyServer: strOpt('代理服务器配置'),
-  chromeArg: arrOpt('传递给 Chrome 启动进程的附加参数'),
-  ignoreDefaultChromeArg: arrOpt('禁用指定的 Chrome 默认参数'),
-  cloak: boolOpt('启用 CloakBrowser 源码级反检测二进制'),
-  minimalStealth: boolOpt('启用最小反检测启动参数', true),
-  fullStealthArgs: boolOpt('启用全量隐身启动参数'),
-  jsStealth: boolOpt('注入 StealthScripts2025 JS 脚本'),
-} satisfies Record<string, ConfigOption>;
-
-export type BrowserOptions = typeof browserOptions;
-
-export const runtimeOptions = {
-  viewport: {
-    type: 'string',
-    describe: '窗口视口尺寸（如 1280x720）',
-    coerce: (arg: unknown): {width: number; height: number} | undefined => {
-      const errMsg =
-        'Invalid viewport. Expected format is `1280x720` with positive integer width and height.';
-      if (arg === undefined) return undefined;
-      const [w, h] =
-        typeof arg === 'object' && arg !== null && !Array.isArray(arg)
-          ? [
-              Number((arg as Record<string, unknown>).width),
-              Number((arg as Record<string, unknown>).height),
-            ]
-          : typeof arg === 'string' && arg.split('x').length === 2
-            ? arg.split('x').map(Number)
-            : [NaN, NaN];
-      if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0)
-        throw new Error(errMsg);
-      return {width: w, height: h};
+    {
+      choices: CHANNELS,
+      default: 'stable',
+      envKey: 'BROWSER_CHANNEL',
+      browserKey: 'channel',
+      connectPatch: true,
     },
-  },
-  acceptInsecureCerts: boolOpt('忽略自签名和过期证书错误'),
+  ),
+  proxyServer: strOpt('代理服务器配置', {
+    envKey: 'BROWSER_PROXY_SERVER',
+    browserKey: 'proxyServer',
+    connectPatch: true,
+  }),
+  chromeArg: arrOpt('传递给 Chrome 启动进程的附加参数', {
+    browserKey: 'chromeArg',
+    connectPatch: true,
+    parse: parseStringArrayOption,
+  }),
+  ignoreDefaultChromeArg: arrOpt('禁用指定的 Chrome 默认参数', {
+    browserKey: 'ignoreDefaultChromeArg',
+    connectPatch: true,
+    parse: parseStringArrayOption,
+  }),
+  cloak: boolOpt('启用 CloakBrowser 源码级反检测二进制', false, {
+    envKey: 'BROWSER_CLOAK',
+    browserKey: 'cloak',
+    connectPatch: true,
+  }),
+  minimalStealth: boolOpt('启用最小反检测启动参数', true, {
+    envKey: 'BROWSER_MINIMAL_STEALTH',
+    browserKey: 'minimalStealth',
+    connectPatch: true,
+  }),
+  fullStealthArgs: boolOpt('启用全量隐身启动参数', false, {
+    envKey: 'BROWSER_FULL_STEALTH_ARGS',
+    browserKey: 'fullStealthArgs',
+    connectPatch: true,
+  }),
+  jsStealth: boolOpt('注入 StealthScripts2025 JS 脚本', false, {
+    envKey: 'BROWSER_JS_STEALTH',
+    browserKey: 'jsStealth',
+    connectPatch: true,
+  }),
+
+  // Runtime options
+  viewport: strOpt('窗口视口尺寸（如 1280x720）', {
+    browserKey: 'viewport',
+    connectPatch: true,
+    parse: parseViewportOption,
+  }),
+  acceptInsecureCerts: boolOpt('忽略自签名和过期证书错误', false, {
+    envKey: 'BROWSER_ACCEPT_INSECURE_CERTS',
+    browserKey: 'acceptInsecureCerts',
+    connectPatch: true,
+  }),
   blockedUrlPattern: arrOpt('阻止指定 URL Pattern', {
     reloadable: true,
-    coerce: (arg: string[] | undefined) => {
-      if (!arg?.length) return undefined;
-      validateUrlPatterns(arg, '--blockedUrlPattern');
-      return arg;
+    parse: (raw: unknown) => {
+      const arr = parseStringArrayOption(raw);
+      if (!arr?.length) return undefined;
+      validateUrlPatterns(arr, '--blockedUrlPattern');
+      return arr;
     },
   }),
   allowedUrlPattern: arrOpt('仅允许指定 URL Pattern', {
     reloadable: true,
-    coerce: (arg: string[] | undefined) => {
-      if (arg === undefined) return undefined;
-      if (arg.length === 0)
-        throw new Error(
+    parse: (raw: unknown) => {
+      if (raw === undefined) return undefined;
+      const arr = parseStringArrayOption(raw);
+      if (!arr || arr.length === 0) {
+        throw new SessionConfigError(
+          'VALIDATION',
           'Invalid --allowedUrlPattern: at least one pattern is required.',
         );
-      validateUrlPatterns(arg, '--allowedUrlPattern');
-      return arg;
+      }
+      validateUrlPatterns(arr, '--allowedUrlPattern');
+      return arr;
     },
   }),
-} satisfies Record<string, ConfigOption>;
 
-export const toolOptions = {
+  // Tool & screenshot options
   screenshotFormat: strOpt('默认截图格式', {
     default: 'png',
     choices: ['jpeg', 'png', 'webp'],
@@ -392,31 +586,22 @@ export const toolOptions = {
     type: 'number',
     describe: '截图压缩质量（0-100）',
     reloadable: true,
-    coerce: intCoerce('screenshotQuality', 0, 100),
+    parse: intParser('screenshotQuality', 0, 100),
   },
   screenshotMaxWidth: {
     type: 'number',
     describe: '截图最大宽度（px）',
     reloadable: true,
-    coerce: intCoerce('screenshotMaxWidth', 1),
+    parse: intParser('screenshotMaxWidth', 1),
   },
   screenshotMaxHeight: {
     type: 'number',
     describe: '截图最大高度（px）',
     reloadable: true,
-    coerce: intCoerce('screenshotMaxHeight', 1),
+    parse: intParser('screenshotMaxHeight', 1),
   },
-} satisfies Record<string, ConfigOption>;
 
-export const DEFAULT_FILESYSTEM_ROOT: string[] = [os.tmpdir()];
-export const DEFAULT_MAX_NAVIGATION_SAVED = 3;
-export const MAX_NAVIGATION_SAVED_LIMIT = 25;
-
-export const serverOptions = {
-  ...getCategoryOptions(),
-  ...browserOptions,
-  ...runtimeOptions,
-  ...toolOptions,
+  // Server / daemon options
   logFile: strOpt('调试日志写入文件路径'),
   pageIdRouting: boolOpt(
     'Require pageId on page-scoped tools and route requests by page ID.',
@@ -444,7 +629,8 @@ export const serverOptions = {
     alias: 'experimentalScreencastFps',
     describe: '录屏帧率',
     reloadable: true,
-    coerce: intCoerce('screencastFps', 1),
+    browserKey: 'screencastFps',
+    parse: intParser('screencastFps', 1),
   },
   performanceCrux: boolOpt('启用 CrUX 性能数据集成', true, {
     hidden: true,
@@ -458,7 +644,7 @@ export const serverOptions = {
     type: 'number',
     default: DEFAULT_MAX_NAVIGATION_SAVED,
     describe: `每个页面保留日志的导航次数（1-${MAX_NAVIGATION_SAVED_LIMIT}）`,
-    coerce: intCoerce('maxNavigationSaved', 1, MAX_NAVIGATION_SAVED_LIMIT),
+    parse: intParser('maxNavigationSaved', 1, MAX_NAVIGATION_SAVED_LIMIT),
   },
   redactNetworkHeaders: boolOpt('脱敏敏感网络请求头', false, {
     reloadable: true,
@@ -471,25 +657,42 @@ export const serverOptions = {
     default: DEFAULT_FILESYSTEM_ROOT,
     defaultDescription: 'OS temp directory',
     reloadable: true,
+    parse: parseStringArrayOption,
   }),
   viaCli: boolOpt('Mark that the daemon was launched via CLI client.', false, {
     hidden: true,
+    cliFlag: false,
   }),
   config: strOpt('指定 JSON 配置文件路径', {
-    coerce: (p: string | undefined) => (p ? path.resolve(p) : undefined),
+    parse: (raw: unknown) =>
+      typeof raw === 'string' && raw ? path.resolve(raw) : undefined,
   }),
   watchConfig: boolOpt('监听配置文件变更并热重载'),
   runtimeDirName: strOpt('Worker 运行时目录名称', {
     default: RUNTIME_DIR_NAME,
     hidden: true,
+    cliFlag: false,
   }),
-  debug: boolOpt('启用调试日志', false, {hidden: true, reloadable: true}),
-  logLevel: strOpt('日志级别', {hidden: true, reloadable: true}),
-  outputDir: strOpt('默认产物输出目录', {hidden: true, reloadable: true}),
+  debug: boolOpt('启用调试日志', false, {
+    hidden: true,
+    reloadable: true,
+    cliFlag: false,
+  }),
+  logLevel: strOpt('日志级别', {
+    hidden: true,
+    reloadable: true,
+    cliFlag: false,
+  }),
+  outputDir: strOpt('默认产物输出目录', {
+    hidden: true,
+    reloadable: true,
+    cliFlag: false,
+  }),
   toolResultRecording: strOpt('工具结果落盘记录配置', {
     hidden: true,
     reloadable: true,
-    coerce: (raw: unknown): ToolResultRecordingConfig | undefined =>
+    cliFlag: false,
+    parse: (raw: unknown): ToolResultRecordingConfig | undefined =>
       parseJsonObject(raw, 'toolResultRecording', v =>
         ToolResultRecordingConfigSchema.parse(v),
       ),
@@ -497,60 +700,216 @@ export const serverOptions = {
   browser: strOpt('嵌套浏览器配置对象', {
     hidden: true,
     reloadable: false,
-    coerce: (raw: unknown): BrowserConfig | undefined =>
+    cliFlag: false,
+    parse: (raw: unknown): BrowserConfig | undefined =>
       parseJsonObject(raw, 'browser', v => BrowserConfigSchema.parse(v)),
   }),
   workerEntry: strOpt('自定义 daemon worker 入口脚本路径', {
     hidden: true,
     reloadable: false,
+    cliFlag: false,
   }),
   isolate_workspace: boolOpt('按当前工作目录隔离 daemon 会话注册表', false, {
     hidden: true,
     reloadable: false,
+    cliFlag: false,
   }),
   outputFormat: strOpt('CLI 默认输出格式（md, json, toon）', {
     choices: OUTPUT_FORMATS,
     hidden: true,
     reloadable: true,
+    cliFlag: false,
   }),
-} satisfies Record<string, ConfigOption>;
+} satisfies Record<string, ConfigOptionSpec>;
 
-export type ServerOptions = typeof serverOptions;
+export type SessionOptionKey = keyof typeof SESSION_OPTION_SPECS;
 
-export const serverOptionsForViaCli: ServerOptions = {
-  ...serverOptions,
-  headless: {...serverOptions.headless, default: true},
-  categoryExtensions: {
-    ...serverOptions.categoryExtensions,
-    defaultDescription:
-      'true unless autoConnect, browserUrl or wsEndpoint is set',
-  },
-  isolated: {
-    ...serverOptions.isolated,
-    defaultDescription:
-      'true unless userDataDir, autoConnect, browserUrl or wsEndpoint is set',
-  },
-};
+// ─── 派生投影与查询原语 ──────────────────────────────────
 
-export function getCliOptions(): Partial<
-  Record<keyof ServerOptions, YargsOptions>
+export function parseOptionValue(
+  key: SessionOptionKey,
+  rawValue: unknown,
+): unknown {
+  const spec = SESSION_OPTION_SPECS[key] as ConfigOptionSpec;
+  if (rawValue === undefined) return undefined;
+
+  let value: unknown = rawValue;
+  if (spec.parse) {
+    value = spec.parse(rawValue);
+  } else if (spec.type === 'boolean') {
+    const parsed =
+      typeof rawValue === 'boolean'
+        ? rawValue
+        : typeof rawValue === 'string'
+          ? parseEnvBoolean(rawValue)
+          : undefined;
+    if (parsed === undefined) {
+      throw new SessionConfigError(
+        'VALIDATION',
+        `配置项 ${String(key)} 需要布尔值（true/false），收到：${String(rawValue)}`,
+      );
+    }
+    value = parsed;
+  } else if (spec.type === 'number') {
+    const num =
+      typeof rawValue === 'string' && rawValue.trim() !== ''
+        ? Number(rawValue)
+        : rawValue;
+    if (typeof num !== 'number' || Number.isNaN(num)) {
+      throw new SessionConfigError(
+        'VALIDATION',
+        `配置项 ${String(key)} 需要数字，收到：${String(rawValue)}`,
+      );
+    }
+    value = num;
+  } else if (spec.type === 'array') {
+    value = parseStringArrayOption(rawValue);
+  }
+
+  if (
+    value !== undefined &&
+    Array.isArray(spec.choices) &&
+    !spec.choices.includes(value as never)
+  ) {
+    throw new SessionConfigError(
+      'VALIDATION',
+      `无效的 ${String(key)} 值：${String(rawValue)}（支持 ${spec.choices.join('、')}）`,
+    );
+  }
+  return value;
+}
+
+/** 返回可暴露为 CLI flag 的规格子集（自动排除 viaCli 与内部/嵌套键）。 */
+export function getCliFlagSpecs(): Partial<
+  Record<SessionOptionKey, ConfigOptionSpec>
 > {
-  const options: Partial<Record<keyof ServerOptions, YargsOptions>> =
-    withoutDefaults(serverOptionsForViaCli);
-  for (const k of [
-    'browser',
-    'toolResultRecording',
-    'runtimeDirName',
-    'debug',
-    'logLevel',
-    'outputDir',
-    'viaCli',
-    'workerEntry',
-    'isolate_workspace',
-    'outputFormat',
-  ] as const)
-    delete options[k];
-  return options;
+  const result: Partial<Record<SessionOptionKey, ConfigOptionSpec>> = {};
+  for (const [key, spec] of Object.entries(SESSION_OPTION_SPECS) as Array<
+    [SessionOptionKey, ConfigOptionSpec]
+  >) {
+    if (spec.cliFlag === false) continue;
+    if (key === 'headless') {
+      result[key] = {...spec, default: true};
+    } else if (key === 'categoryExtensions') {
+      result[key] = {
+        ...spec,
+        defaultDescription:
+          'true unless autoConnect, browserUrl or wsEndpoint is set',
+      };
+    } else if (key === 'isolated') {
+      result[key] = {
+        ...spec,
+        defaultDescription:
+          'true unless userDataDir, autoConnect, browserUrl or wsEndpoint is set',
+      };
+    } else {
+      result[key] = spec;
+    }
+  }
+  return result;
+}
+
+/** 返回默认值对象（无 yargs 依赖）。 */
+export function getOptionDefaults(
+  isViaCli: boolean,
+): Partial<SessionConfigData> {
+  const defaults: Record<string, unknown> = {};
+  for (const [key, spec] of Object.entries(SESSION_OPTION_SPECS) as Array<
+    [SessionOptionKey, ConfigOptionSpec]
+  >) {
+    if (key === 'headless' && isViaCli) {
+      defaults[key] = true;
+    } else if (spec.default !== undefined) {
+      defaults[key] = spec.default;
+    }
+  }
+  defaults.filesystemRoot = DEFAULT_FILESYSTEM_ROOT;
+  return defaults as Partial<SessionConfigData>;
+}
+
+/** 派生可热重载选项集合。 */
+const RELOADABLE_KEYS: ReadonlySet<SessionOptionKey> = new Set(
+  (
+    Object.entries(SESSION_OPTION_SPECS) as Array<
+      [SessionOptionKey, ConfigOptionSpec]
+    >
+  )
+    .filter(([, spec]) => spec.reloadable === true)
+    .map(([key]) => key),
+);
+
+export const isReloadableOption = (name: SessionOptionKey): boolean =>
+  RELOADABLE_KEYS.has(name);
+
+/** 派生顶层环境变量映射表（嵌套 `browser.*` 保留在 parseEnvConfig）。 */
+export function getTopLevelEnvEntries(): ReadonlyArray<{
+  key: SessionOptionKey;
+  envKey: string;
+  type: ConfigOptionType;
+}> {
+  const entries: Array<{
+    key: SessionOptionKey;
+    envKey: string;
+    type: ConfigOptionType;
+  }> = [];
+  for (const [key, spec] of Object.entries(SESSION_OPTION_SPECS) as Array<
+    [SessionOptionKey, ConfigOptionSpec]
+  >) {
+    if (spec.envKey) {
+      entries.push({key, envKey: spec.envKey, type: spec.type});
+    }
+  }
+  return entries;
+}
+
+/** 派生同优先级 `browser.* -> topLevel` 回填键对（含实验别名 `experimentalScreencastFps`）。 */
+export function getHoistableBrowserKeyPairs(): ReadonlyArray<
+  readonly [keyof BrowserConfig, keyof SessionConfigData]
+> {
+  const pairs: Array<readonly [keyof BrowserConfig, keyof SessionConfigData]> =
+    [];
+  for (const [key, spec] of Object.entries(SESSION_OPTION_SPECS) as Array<
+    [SessionOptionKey, ConfigOptionSpec]
+  >) {
+    if (spec.browserKey) {
+      pairs.push([spec.browserKey, key as keyof SessionConfigData]);
+    }
+  }
+  pairs.push(['experimentalScreencastFps', 'experimentalScreencastFps']);
+  return pairs;
+}
+
+/** 派生运行期 `browser.connect` 18 键补丁规格列表。 */
+export function getBrowserConnectPatchSpecs(): ReadonlyArray<{
+  topKey: SessionOptionKey;
+  browserKey: keyof BrowserConfig;
+}> {
+  const entries: Array<{
+    topKey: SessionOptionKey;
+    browserKey: keyof BrowserConfig;
+  }> = [];
+  for (const [key, spec] of Object.entries(SESSION_OPTION_SPECS) as Array<
+    [SessionOptionKey, ConfigOptionSpec]
+  >) {
+    if (spec.connectPatch && spec.browserKey) {
+      entries.push({topKey: key, browserKey: spec.browserKey});
+    }
+  }
+  return entries;
+}
+
+/** 派生 alias -> canonical key 映射表。 */
+export function getConfigAliasMap(): Map<string, SessionOptionKey> {
+  const map = new Map<string, SessionOptionKey>();
+  for (const [key, spec] of Object.entries(SESSION_OPTION_SPECS) as Array<
+    [SessionOptionKey, ConfigOptionSpec]
+  >) {
+    if (!spec.alias) continue;
+    for (const alias of Array.isArray(spec.alias) ? spec.alias : [spec.alias]) {
+      map.set(alias, key);
+    }
+  }
+  return map;
 }
 
 export const CLI_EXAMPLES: Array<[string, string]> = [
@@ -571,62 +930,23 @@ export const CLI_EXAMPLES: Array<[string, string]> = [
   ],
 ];
 
-export const CONFLICTING_ARGS: ReadonlyArray<
-  ReadonlyArray<keyof ServerOptions>
-> = [
-  ['channel', 'executablePath', 'browserUrl', 'wsEndpoint'],
-  ['userDataDir', 'browserUrl', 'wsEndpoint'],
-  ['userDataDir', 'isolated'],
-  ['autoConnect', 'isolated'],
-  ['autoConnect', 'executablePath'],
-  ['blockedUrlPattern', 'allowedUrlPattern'],
-  ['allowUnrestrictedPaths', 'filesystemRoot'],
-  ['categoryPwa', 'autoConnect'],
-  ['categoryPwa', 'browserUrl', 'wsEndpoint'],
-];
+export const CONFLICTING_ARGS: ReadonlyArray<ReadonlyArray<SessionOptionKey>> =
+  [
+    ['channel', 'executablePath', 'browserUrl', 'wsEndpoint'],
+    ['userDataDir', 'browserUrl', 'wsEndpoint'],
+    ['userDataDir', 'isolated'],
+    ['autoConnect', 'isolated'],
+    ['autoConnect', 'executablePath'],
+    ['blockedUrlPattern', 'allowedUrlPattern'],
+    ['allowUnrestrictedPaths', 'filesystemRoot'],
+    ['categoryPwa', 'autoConnect'],
+    ['categoryPwa', 'browserUrl', 'wsEndpoint'],
+  ];
 
 export const IMPLICATIONS: ReadonlyArray<
-  readonly [keyof ServerOptions, keyof ServerOptions]
+  readonly [SessionOptionKey, SessionOptionKey]
 > = [['wsHeaders', 'wsEndpoint']];
 
-export function withoutDefaults(
-  options: Record<string, YargsOptions>,
-): Record<string, YargsOptions> {
-  const result: Record<string, YargsOptions> = {};
-  for (const [key, option] of Object.entries(options)) {
-    const copy: YargsOptions = {...option};
-    if (copy.default !== undefined) {
-      copy.defaultDescription ??= JSON.stringify(copy.default);
-      delete copy.default;
-    }
-    result[key] = copy;
-  }
-  return result;
-}
-
-export function stripYargsPositionalArgs<T extends {_?: unknown; $0?: unknown}>(
-  parsed: T,
-): {
-  [K in keyof T as string extends K
-    ? never
-    : K extends '_' | '$0'
-      ? never
-      : K]: T[K];
-} {
-  const copy = {...parsed};
-  delete copy._;
-  delete copy.$0;
-  return copy;
-}
-
-const RELOADABLE_KEYS: ReadonlySet<keyof ServerOptions> = new Set(
-  (Object.entries(serverOptions) as Array<[keyof ServerOptions, ConfigOption]>)
-    .filter(([, m]) => m.reloadable === true)
-    .map(([k]) => k),
-);
-
-export const isReloadableOption = (name: keyof ServerOptions): boolean =>
-  RELOADABLE_KEYS.has(name);
 const isOptionActive = (v: unknown): boolean => v !== undefined && v !== false;
 
 export function validateConfigConflicts(
@@ -640,10 +960,12 @@ export function validateConfigConflicts(
   if (active.has('workspace')) active.add('filesystemRoot');
   for (const group of CONFLICTING_ARGS) {
     const hit = group.filter(arg => active.has(arg));
-    if (hit.length > 1)
-      throw new Error(
+    if (hit.length > 1) {
+      throw new SessionConfigError(
+        'BROWSER_CONFIG_CONFLICT',
         `Arguments ${String(hit[0])} and ${String(hit[1])} are mutually exclusive`,
       );
+    }
   }
 }
 
@@ -655,7 +977,8 @@ export function validateConfigImplications(
       isOptionActive(explicitArgs[key]) &&
       !isOptionActive(explicitArgs[implied])
     ) {
-      throw new Error(
+      throw new SessionConfigError(
+        'VALIDATION',
         `Implications failed:\n  ${String(key)} -> ${String(implied)}`,
       );
     }
@@ -666,17 +989,9 @@ export const toKebabCase = (key: string): string =>
   key.replace(/[A-Z]/g, m => `-${m.toLowerCase()}`);
 
 export function getKnownConfigKeys(): Set<string> {
-  const keys = new Set<string>(Object.keys(serverOptions));
-  for (const option of Object.values(serverOptions) as ConfigOption[]) {
-    if (!option.alias) continue;
-    for (const alias of Array.isArray(option.alias)
-      ? option.alias
-      : [option.alias])
-      keys.add(alias);
+  const keys = new Set<string>(Object.keys(SESSION_OPTION_SPECS));
+  for (const alias of getConfigAliasMap().keys()) {
+    keys.add(alias);
   }
   return keys;
 }
-
-export const CONFIG_OPTIONS: Partial<
-  Record<keyof SessionConfigData, ConfigOption>
-> = serverOptions as Partial<Record<keyof SessionConfigData, ConfigOption>>;

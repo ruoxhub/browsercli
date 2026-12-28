@@ -10,35 +10,9 @@ import {describe, it} from 'node:test';
 import {createGracefulShutdown} from '../../../src/worker/WorkerLifecycle.js';
 
 describe('WorkerLifecycle', () => {
-  it('disconnects client, closes browser, then exits once', async () => {
+  it('disposes contextProvider and exits once', async () => {
     const calls: string[] = [];
     const shutdown = createGracefulShutdown({
-      browserManager: {
-        close: async () => {
-          calls.push('browser.close');
-        },
-      } as never,
-      exit: ((code: number) => {
-        calls.push(`exit.${code}`);
-        throw new Error('exit');
-      }) as never,
-      timeoutMs: 100,
-    });
-
-    await assert.rejects(async () => await shutdown('SIGTERM'), /exit/);
-    await shutdown('SIGINT');
-
-    assert.deepStrictEqual(calls, ['browser.close', 'exit.0']);
-  });
-
-  it('在关闭浏览器前 await contextProvider.dispose()', async () => {
-    const calls: string[] = [];
-    const shutdown = createGracefulShutdown({
-      browserManager: {
-        close: async () => {
-          calls.push('browser.close');
-        },
-      } as never,
       contextProvider: {
         dispose: async () => {
           calls.push('ctx.dispose');
@@ -52,18 +26,14 @@ describe('WorkerLifecycle', () => {
     });
 
     await assert.rejects(async () => await shutdown('SIGTERM'), /exit/);
+    await shutdown('SIGINT');
 
-    assert.deepStrictEqual(calls, ['ctx.dispose', 'browser.close', 'exit.0']);
+    assert.deepStrictEqual(calls, ['ctx.dispose', 'exit.0']);
   });
 
-  it('contextProvider.dispose() 超时/失败时仍继续关闭流程', async () => {
+  it('contextProvider.dispose() 超时/失败时仍继续退出流程', async () => {
     const calls: string[] = [];
     const shutdown = createGracefulShutdown({
-      browserManager: {
-        close: async () => {
-          calls.push('browser.close');
-        },
-      } as never,
       contextProvider: {
         dispose: async () => {
           // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
@@ -79,6 +49,6 @@ describe('WorkerLifecycle', () => {
 
     await assert.rejects(async () => await shutdown('SIGTERM'), /exit/);
 
-    assert.deepStrictEqual(calls, ['browser.close', 'exit.0']);
+    assert.deepStrictEqual(calls, ['exit.0']);
   });
 });

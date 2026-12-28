@@ -68,6 +68,8 @@ interface RuntimeHarness {
     exportData: RuntimeMethod;
     getStats: RuntimeMethod;
     remove: RuntimeMethod;
+    injectPageHook: RuntimeMethod;
+    syncHookData: RuntimeMethod;
     listHooks: RuntimeMethod;
     removeHook: RuntimeMethod;
   };
@@ -171,17 +173,8 @@ const mockFrame = {
 // 需要模拟"无选中页面"的用例可把它临时置空。
 let selectedPageOverride: unknown = defaultMockPage;
 
-const createMockRuntime = (): RuntimeHarness => ({
-  collector: {
-    collect: async () => undefined,
-    getFilesByPattern: () => undefined,
-    getCollectedFilesSummary: () => [],
-    getTopPriorityFiles: () => ({files: [], totalSize: 0, totalFiles: 0}),
-    getActivePage: async () => defaultMockPage,
-    getStatus: async () => ({running: false, pagesCount: 0}),
-    setPageResolver: () => undefined,
-  },
-  hookManager: {
+const createMockRuntime = (): RuntimeHarness => {
+  const hookManager: RuntimeHarness['hookManager'] = {
     create: () => undefined,
     getHook: () => undefined,
     getAllHooks: () => [],
@@ -190,6 +183,17 @@ const createMockRuntime = (): RuntimeHarness => ({
     exportData: () => ({}),
     getStats: () => ({}),
     remove: () => false,
+    injectPageHook: async () => undefined,
+    syncHookData: async (options?: {hookId?: string}) => {
+      const ids = options?.hookId
+        ? [options.hookId]
+        : (hookManager.getAllKnownHookIds() as string[]);
+      const out: Record<string, unknown[]> = {};
+      for (const id of ids) {
+        out[id] = (hookManager.getRecords(id) as unknown[]) ?? [];
+      }
+      return out;
+    },
     listHooks: async () => ({
       message: '共 0 个 Hook',
       data: {
@@ -206,11 +210,23 @@ const createMockRuntime = (): RuntimeHarness => ({
       restored: false,
       browserCleaned: false,
     }),
-  },
-  browserManager: {
-    getBrowser: () => ({isConnected: () => true}),
-  },
-});
+  };
+  return {
+    collector: {
+      collect: async () => undefined,
+      getFilesByPattern: () => undefined,
+      getCollectedFilesSummary: () => [],
+      getTopPriorityFiles: () => ({files: [], totalSize: 0, totalFiles: 0}),
+      getActivePage: async () => defaultMockPage,
+      getStatus: async () => ({running: false, pagesCount: 0}),
+      setPageResolver: () => undefined,
+    },
+    hookManager,
+    browserManager: {
+      getBrowser: () => ({isConnected: () => true}),
+    },
+  };
+};
 
 const createTestContext = (runtime: RuntimeHarness) => ({
   getSelectedFrame: () => mockFrame,

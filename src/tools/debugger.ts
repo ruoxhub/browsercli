@@ -24,15 +24,7 @@ import {
   inspectRuntimeObject,
   readBrowserStorage,
 } from '../modules/debugger/RuntimeInspector.js';
-import {
-  searchAcrossScripts,
-  searchSingleScript,
-} from '../modules/debugger/SourceSearchOrchestrator.js';
-import {
-  installFunctionTrace,
-  sendXhrBreakpointCommand,
-  setBreakpointByText,
-} from '../modules/debugger/TraceAndBreakpointService.js';
+import {SourceIndex} from '../modules/debugger/SourceIndex.js';
 import type {BreakpointInfo} from '../modules/debugger/types.js';
 import {type Frame, zod} from '../third_party/index.js';
 import {
@@ -526,7 +518,7 @@ function defineXhrBreakpointTool(config: {
   name: string;
   description: string;
   title: string;
-  cdpMethod: string;
+  action: 'set' | 'remove';
   buildSuccessMessage: (url: string) => string;
   successData: (url: string) => Record<string, unknown>;
   failurePrefix: string;
@@ -551,12 +543,11 @@ function defineXhrBreakpointTool(config: {
         config.name,
         async () => {
           const debuggerContext = await getDebuggerFromContext(request.page);
-          await sendXhrBreakpointCommand(
-            debuggerContext,
-            config.name,
-            config.cdpMethod,
-            url,
-          );
+          if (config.action === 'set') {
+            await debuggerContext.setXhrBreakpoint(url);
+          } else {
+            await debuggerContext.removeXhrBreakpoint(url);
+          }
           response.emit({
             kind: 'debugger',
             success: true,
@@ -1261,7 +1252,7 @@ export const searchInSources = definePageTool({
         '可选的目录路径。提供时把每个匹配脚本的源码写入该目录下以脚本 ID 命名的文件（<filePath>/<scriptId>.js）并返回其绝对路径；不传则使用内置临时缓存路径。',
       ),
   },
-  handler: async (request, response) => {
+  handler: async (request, response, context) => {
     const {
       query,
       scriptId: rawScriptId,
@@ -1279,38 +1270,15 @@ export const searchInSources = definePageTool({
     const targetScriptId =
       rawScriptId !== undefined ? String(rawScriptId) : undefined;
 
-    if (targetScriptId) {
-      try {
-        const debuggerContext = await getDebuggerFromContext(request.page);
-        const output = await searchSingleScript(debuggerContext, {
-          scriptId: targetScriptId,
-          query,
-          occurrence,
-          contextChars,
-          caseSensitive,
-          isRegex,
-          filePath,
-        });
-        response.emit({
-          kind: 'debugger',
-          success: true,
-          message: output.message,
-          tooltype: 'search_in_sources',
-          data: output.data,
-        });
-        return;
-      } catch (error) {
-        if (error instanceof ToolError) throw error;
-        throw createToolError(
-          ErrorCodes.RUNTIME,
-          `搜索失败: ${error instanceof Error ? error.message : String(error)}`,
-          {toolName: 'search_in_sources', scriptId: targetScriptId, query},
-        );
-      }
-    }
-
-    const output = await searchAcrossScripts({
+    const sourceIndex = new SourceIndex({
+      getLive: () => getDebuggerFromContext(request.page),
+      cache: context.getCodeCollector?.(),
+    });
+    const output = await sourceIndex.search({
       query,
+      scriptId: targetScriptId,
+      occurrence,
+      contextChars,
       caseSensitive,
       isRegex,
       maxResults,
@@ -1318,7 +1286,6 @@ export const searchInSources = definePageTool({
       urlFilter,
       source,
       filePath,
-      getDebugger: () => getDebuggerFromContext(request.page),
     });
     response.emit({
       kind: 'debugger',
@@ -1337,7 +1304,7 @@ export const breakOnXhr = defineXhrBreakpointTool({
   name: 'break_on_xhr',
   description: '在 XHR/Fetch 请求 URL 包含指定字符串时触发断点。',
   title: '设置 XHR 断点',
-  cdpMethod: 'DOMDebugger.setXHRBreakpoint',
+  action: 'set',
   buildSuccessMessage: url => `XHR 断点已设置，URL 模式: "${url}"`,
   successData: url => ({url, hint: '匹配的 XHR/Fetch 请求发出时将暂停执行。'}),
   failurePrefix: '设置 XHR 断点失败',
@@ -1350,7 +1317,7 @@ export const removeXhrBreakpoint = defineXhrBreakpointTool({
   name: 'remove_xhr_breakpoint',
   description: '移除 XHR/Fetch 断点。',
   title: '移除 XHR 断点',
-  cdpMethod: 'DOMDebugger.removeXHRBreakpoint',
+  action: 'remove',
   buildSuccessMessage: url => `XHR 断点已移除: "${url}"`,
   successData: url => ({url}),
   failurePrefix: '移除 XHR 断点失败',
@@ -1409,7 +1376,7 @@ export const traceFunction = definePageTool({
     }
     try {
       const debugger_ = await getDebuggerFromContext(request.page);
-      const data = await installFunctionTrace(debugger_, {
+      const data = await debugger_.installFunctionTrace({
         target,
         urlFilter,
         logArgs,
@@ -1737,7 +1704,7 @@ export const setBreakpointOnText = definePageTool({
     const {text, urlFilter, occurrence = 1, condition} = request.params;
     try {
       const debuggerContext = await getDebuggerFromContext(request.page);
-      const data = await setBreakpointByText(debuggerContext, {
+      const data = await debuggerContext.setBreakpointByText({
         text,
         urlFilter,
         occurrence,

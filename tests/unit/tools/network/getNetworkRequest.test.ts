@@ -44,7 +44,6 @@ function createServices(body: string): NetworkPageServices {
 }
 
 describe('getNetworkRequest body handling', () => {
-  const networkModule = new NetworkModule();
   let tmpDir: string;
 
   before(async () => {
@@ -56,8 +55,8 @@ describe('getNetworkRequest body handling', () => {
   });
 
   it('truncates large bodies by default and reports metadata', async () => {
-    const services = createServices('x'.repeat(5000));
-    const result = await networkModule.getRequest(services, {reqid: 101});
+    const networkModule = new NetworkModule(createServices('x'.repeat(5000)));
+    const result = await networkModule.getRequest({reqid: 101});
     assert.equal(result.success, true);
     assert.equal(result.data.isTruncated, true);
     assert.equal(result.data.totalBodyLength, 5000);
@@ -66,8 +65,8 @@ describe('getNetworkRequest body handling', () => {
   });
 
   it('returns the full body when fullBody is set', async () => {
-    const services = createServices('x'.repeat(5000));
-    const result = await networkModule.getRequest(services, {
+    const networkModule = new NetworkModule(createServices('x'.repeat(5000)));
+    const result = await networkModule.getRequest({
       reqid: 101,
       fullBody: true,
     });
@@ -77,9 +76,9 @@ describe('getNetworkRequest body handling', () => {
 
   it('writes body to disk when saveTo is set', async () => {
     const body = '{"a":1}';
-    const services = createServices(body);
+    const networkModule = new NetworkModule(createServices(body));
     const target = path.join(tmpDir, 'out.json');
-    const result = await networkModule.getRequest(services, {
+    const result = await networkModule.getRequest({
       reqid: 101,
       saveTo: target,
     });
@@ -89,8 +88,8 @@ describe('getNetworkRequest body handling', () => {
   });
 
   it('returns success:false when saveTo write fails', async () => {
-    const services = createServices('body');
-    const result = await networkModule.getRequest(services, {
+    const networkModule = new NetworkModule(createServices('body'));
+    const result = await networkModule.getRequest({
       reqid: 101,
       saveTo: path.join(tmpDir, 'no-such-dir', 'out.json'),
     });

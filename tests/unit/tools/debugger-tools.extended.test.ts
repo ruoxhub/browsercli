@@ -103,6 +103,10 @@ interface DebuggerContextHarness {
     condition?: string,
   ): Promise<BreakpointHarness | {breakpointId: string; locations?: unknown[]}>;
   removeBreakpoint(breakpointId: string): Promise<void>;
+  setXhrBreakpoint?(url: string): Promise<void>;
+  removeXhrBreakpoint?(url: string): Promise<void>;
+  setBreakpointByText?(params: unknown): Promise<unknown>;
+  installFunctionTrace?(params: unknown): Promise<unknown>;
   getBreakpoints(): Array<{
     breakpointId: string;
     url?: string;
@@ -239,6 +243,34 @@ function makeContext(
     }),
     setBreakpointByUrlRegex: async () => ({breakpointId: 'bp2', locations: []}),
     removeBreakpoint: async () => undefined,
+    setXhrBreakpoint: async () => undefined,
+    removeXhrBreakpoint: async () => undefined,
+    setBreakpointByText: async (params: {
+      text: string;
+      condition?: string;
+    }) => ({
+      breakpointId: 'bp-text',
+      url: 'https://a.js',
+      lineNumber: 1,
+      columnNumber: 9,
+      condition: params.condition ?? null,
+      contextPreview: params.text,
+      hint: '',
+    }),
+    installFunctionTrace: async (params: {
+      target: string;
+      hookId?: string;
+    }) => ({
+      traceId: params.hookId ?? params.target,
+      target: params.target,
+      breakpointId: 'trace-bp',
+      url: 'https://a.js',
+      lineNumber: 1,
+      columnNumber: 18,
+      mode: 'Log only (no pause)',
+      hint: '',
+      stopCommand: 'remove_breakpoint(breakpointId: "trace-bp")',
+    }),
     getBreakpoints: () => [],
     getPausedState: () => ({isPaused: false, callFrames: []}),
     isPaused: () => false,

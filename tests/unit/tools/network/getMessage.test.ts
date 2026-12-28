@@ -21,8 +21,6 @@ function binaryFrame(payload: string) {
 }
 
 describe('getWebSocketMessage decoding', () => {
-  const networkModule = new NetworkModule();
-
   function servicesWith(frame: unknown): NetworkPageServices {
     return {
       getWebSocketConnectionById: () => ({
@@ -37,12 +35,15 @@ describe('getWebSocketMessage decoding', () => {
     const jsonBytes = new TextEncoder().encode(json);
     const bytes = new Uint8Array([0x0a, jsonBytes.length, ...jsonBytes]);
     const payload = Buffer.from(bytes).toString('base64');
-    const result = networkModule.getWebSocketMessage(
-      servicesWith(binaryFrame(payload)),
-      {wsid: 1, frameIndex: 0, decode: 'auto'},
-    );
+    const networkModule = new NetworkModule(servicesWith(binaryFrame(payload)));
+    const {result, rawFrame} = networkModule.getWebSocketMessage({
+      wsid: 1,
+      frameIndex: 0,
+      decode: 'auto',
+    });
     assert.equal(result.success, true);
-    assert.equal(result.data.frame?.decodeType, 'protobuf-embedded-json');
-    assert.deepEqual(result.data.frame?.decodedJson, {op: 'login'});
+    assert.ok(rawFrame);
+    assert.equal(result.data?.frame?.decodeType, 'protobuf-embedded-json');
+    assert.deepEqual(result.data?.frame?.decodedJson, {op: 'login'});
   });
 });

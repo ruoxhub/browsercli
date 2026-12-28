@@ -10,10 +10,9 @@ import vm from 'node:vm';
 
 import type {Frame} from 'patchright';
 
-import {injectHook} from '../../../../src/tools/hook.js';
 import {HookManager} from '../../../../src/modules/hook/HookManager.js';
-import {removeHook} from '../../../../src/tools/hook.js';
-import {HOOK_STORE_KEY} from '../../../../src/modules/hook/HookRecordAnalyzer.js';
+import {DEFAULT_HOOK_STORE_KEY} from '../../../../src/modules/hook/HookStore.js';
+import {injectHook, removeHook} from '../../../../src/tools/hook.js';
 import type {Context} from '../../../../src/tools/ToolDefinition.js';
 import {ToolError} from '../../../../src/utils/errors.js';
 import {materializeResponseIntent} from '../../../../src/worker/ToolResponse.js';
@@ -131,7 +130,7 @@ describe('inject_hook 与非持久模式的主 world 注入', () => {
 describe('remove_hook 的浏览器端清理', () => {
   it('deletes the hook entry from the page main world store', async () => {
     const {frame, mainRealm} = createTwoWorldFrame();
-    vm.runInContext(`window.${HOOK_STORE_KEY} = {h1: [1]};`, mainRealm);
+    vm.runInContext(`window.${DEFAULT_HOOK_STORE_KEY} = {h1: [1]};`, mainRealm);
 
     const output = responseHarness();
     await removeHook.handler(
@@ -141,7 +140,7 @@ describe('remove_hook 的浏览器端清理', () => {
     );
 
     assert.equal(
-      vm.runInContext(`window.${HOOK_STORE_KEY}.h1`, mainRealm),
+      vm.runInContext(`window.${DEFAULT_HOOK_STORE_KEY}.h1`, mainRealm),
       undefined,
     );
     assert.equal(output.content.success, true);
@@ -151,7 +150,7 @@ describe('remove_hook 的浏览器端清理', () => {
 
   it('does not claim cleanup when the page had no such entry', async () => {
     const {frame, mainRealm} = createTwoWorldFrame();
-    vm.runInContext(`window.${HOOK_STORE_KEY} = {};`, mainRealm);
+    vm.runInContext(`window.${DEFAULT_HOOK_STORE_KEY} = {};`, mainRealm);
 
     await assert.rejects(
       () =>

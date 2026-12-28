@@ -7,8 +7,7 @@
 /**
  * BrowserPage — 单个浏览器标签页的领域聚合根（ADR-0008）
  *
- * 收敛原分散在 BrowserContextProvider / DebuggerContextProvider / CollectorContextProvider
- * 与全局单例中的全部按页状态与控制器，并在页面关闭时统一释放：
+ * 收敛按页状态与控制器，并在页面关闭时统一释放：
  * - Frame 选择与存活回退
  * - Dialog 监听与状态
  * - 网络/CPU 节流及页面超时配置
@@ -25,6 +24,7 @@ import type {
   Frame,
   Locator,
   Page,
+  Request,
 } from 'patchright';
 
 import {
@@ -56,6 +56,7 @@ import {
   type NetworkMockInput,
   type NetworkOverride,
 } from '../modules/network/NetworkMockManager.js';
+import {NetworkModule} from '../modules/network/NetworkModule.js';
 import type {
   RequestInitiator,
   WebSocketData,
@@ -69,8 +70,18 @@ import type {
 import type {HTTPRequest} from '../third_party/index.js';
 import type {ContextPage} from '../tools/ToolDefinition.js';
 
-import type {CollectorContextProvider} from './context/CollectorContextProvider.js';
+import type {
+  ConsoleMessageCollector,
+  NetworkRequestCollector,
+  WsCollector,
+} from './collectors.js';
 import type {PageHealthTracker} from './context/PageHealthTracker.js';
+
+export interface PageCollectors {
+  network: NetworkRequestCollector;
+  console: ConsoleMessageCollector;
+  ws: WsCollector;
+}
 
 const DEFAULT_TIMEOUT = 5_000;
 const NAVIGATION_TIMEOUT = 10_000;
@@ -93,7 +104,7 @@ export function getNetworkMultiplierFromString(
 }
 
 export interface BrowserPageDeps {
-  collectors: CollectorContextProvider;
+  collectors: PageCollectors;
   snapshotManager: PageSnapshotManager;
   healthTracker: PageHealthTracker;
   maxHookRecords?: number;
@@ -103,7 +114,7 @@ export class BrowserPage implements ContextPage {
   readonly id: string;
   readonly rawPage: Page;
 
-  private readonly collectors: CollectorContextProvider;
+  private readonly collectors: PageCollectors;
   private readonly snapshotManager: PageSnapshotManager;
   private readonly healthTracker: PageHealthTracker;
 
@@ -114,6 +125,7 @@ export class BrowserPage implements ContextPage {
   private cpuThrottlingRate = 1;
 
   private networkMockManager?: NetworkMockManager;
+  private networkModule?: NetworkModule;
   private logpointManager?: LogpointManager;
   private debuggerManager?: DebuggerManager;
   private debuggerSession?: CDPSession;
@@ -423,24 +435,24 @@ export class BrowserPage implements ContextPage {
   private createActionWindowProbe(
     fallbackPageErrors?: readonly string[],
   ): ActionWindowProbe {
-    const requests = this.collectors;
+    const {network, console: consoleCollector} = this.collectors;
     let requestBaseline = new Set<number>();
     let consoleBaseline = new Set<number>();
     return {
       mark: () => {
         requestBaseline = new Set(
-          requests.getTrackedRequests(this.rawPage).map(t => t.stableId),
+          network.getData(this.rawPage, true).map(t => t.stableId),
         );
         consoleBaseline = new Set(
-          requests.getTrackedConsoleMessages(this.rawPage).map(t => t.stableId),
+          consoleCollector.getData(this.rawPage, true).map(t => t.stableId),
         );
       },
       collect: () => {
-        const windowRequests = requests
-          .getTrackedRequests(this.rawPage)
+        const windowRequests = network
+          .getData(this.rawPage, true)
           .filter(t => !requestBaseline.has(t.stableId));
         const pageErrors: string[] = [];
-        for (const item of requests.getTrackedConsoleMessages(this.rawPage)) {
+        for (const item of consoleCollector.getData(this.rawPage, true)) {
           if (consoleBaseline.has(item.stableId)) continue;
           const raw: unknown = item.message;
           const message = raw as {
@@ -616,6 +628,10 @@ export class BrowserPage implements ContextPage {
 
   // ─── Network Mock / Logpoint / HookStore ────────────
 
+  getNetworkModule(): NetworkModule {
+    return (this.networkModule ??= new NetworkModule(this));
+  }
+
   getNetworkMockManager(): NetworkMockManager {
     if (!this.networkMockManager) {
       this.networkMockManager = new NetworkMockManager(this.rawPage);
@@ -683,19 +699,28 @@ export class BrowserPage implements ContextPage {
   }
 
   getNetworkRequests(includePreserved = false): HTTPRequest[] {
-    return this.collectors.getNetworkRequests(this.rawPage, includePreserved);
+    return this.collectors.network
+      .getData(this.rawPage, includePreserved)
+      .map(t => t.request as unknown as HTTPRequest);
   }
 
   getNetworkRequestById(reqid: number): HTTPRequest {
-    return this.collectors.getNetworkRequestById([this.rawPage], reqid);
+    const found = this.collectors.network.getById(this.rawPage, reqid);
+    if (!found) {
+      throw new Error(`请求 ID ${reqid} 未找到`);
+    }
+    return found.request as unknown as HTTPRequest;
   }
 
   getNetworkRequestStableId(request: unknown): number {
-    return this.collectors.getNetworkRequestStableId([this.rawPage], request);
+    return this.collectors.network.findStableId(
+      this.rawPage,
+      t => t.request === (request as Request),
+    );
   }
 
   clearNetworkRequests(): void {
-    this.collectors.clearNetworkRequests(this.rawPage);
+    this.collectors.network.clear(this.rawPage);
   }
 
   getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined {
@@ -704,34 +729,50 @@ export class BrowserPage implements ContextPage {
   }
 
   async ensureConsoleEnabled(): Promise<void> {
-    await this.collectors.ensureConsoleEnabled(this.rawPage);
+    await this.collectors.console.ensureCdpSession(this.rawPage);
   }
 
   getConsoleData(includePreserved = false): Array<ConsoleMessage | Error> {
-    return this.collectors.getConsoleData(this.rawPage, includePreserved);
+    return this.collectors.console
+      .getData(this.rawPage, includePreserved)
+      .map(t => t.message);
   }
 
   getConsoleMessageById(id: number): ConsoleMessage | Error {
-    return this.collectors.getConsoleMessageById(this.rawPage, id);
+    if (!this.collectors.console.hasPage(this.rawPage)) {
+      throw new Error('Console 收集器未初始化');
+    }
+    const found = this.collectors.console.getById(this.rawPage, id);
+    if (!found) {
+      throw new Error(`Console ID ${id} 未找到`);
+    }
+    return found.message;
   }
 
   getConsoleMessageStableId(message: unknown): number {
-    return this.collectors.getConsoleMessageStableId([this.rawPage], message);
-  }
-
-  getWebSocketConnections(includePreserved = false): WebSocketData[] {
-    return this.collectors.getWebSocketConnections(
+    return this.collectors.console.findStableId(
       this.rawPage,
-      includePreserved,
+      t => t.message === message,
     );
   }
 
+  getWebSocketConnections(includePreserved = false): WebSocketData[] {
+    return this.collectors.ws.getData(this.rawPage, includePreserved);
+  }
+
   getWebSocketConnectionById(wsid: number): WebSocketData {
-    return this.collectors.getWebSocketConnectionById(this.rawPage, wsid);
+    if (!this.collectors.ws.hasPage(this.rawPage)) {
+      throw new Error('WebSocket 收集器未初始化');
+    }
+    const found = this.collectors.ws.getById(this.rawPage, wsid);
+    if (!found) {
+      throw new Error(`WebSocket ID ${wsid} 未找到`);
+    }
+    return found;
   }
 
   getWebSocketStableId(ws: unknown): number {
-    return this.collectors.getWebSocketStableId([this.rawPage], ws);
+    return this.collectors.ws.findStableId(this.rawPage, t => t === ws);
   }
 
   recordHealthy(): void {
@@ -771,6 +812,11 @@ export class BrowserPage implements ContextPage {
     if (this.networkMockManager) {
       await this.networkMockManager.dispose().catch(() => undefined);
       this.networkMockManager = undefined;
+    }
+
+    if (this.networkModule) {
+      this.networkModule.clearCaches();
+      this.networkModule = undefined;
     }
 
     if (this.logpointManager) {

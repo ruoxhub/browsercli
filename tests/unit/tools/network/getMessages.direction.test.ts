@@ -29,24 +29,26 @@ function services(): NetworkPageServices {
 }
 
 describe('getWebSocketMessages direction both', () => {
-  const networkModule = new NetworkModule();
-
   it('returns all frames when direction is both', async () => {
-    const result = await networkModule.getWebSocketMessages(services(), {
+    const networkModule = new NetworkModule(services());
+    const {result, rawFrames} = await networkModule.getWebSocketMessages({
       wsid: 1,
       direction: 'both',
       pageSize: 10,
     });
     assert.equal(result.success, true);
-    assert.equal(result.data.pagination?.total, 3);
+    assert.equal(result.data?.pagination?.total, 3);
+    assert.equal(rawFrames?.length, 3);
   });
 
   it('filters to sent when direction is sent', async () => {
-    const result = await networkModule.getWebSocketMessages(services(), {
+    const networkModule = new NetworkModule(services());
+    const {result, rawFrames} = await networkModule.getWebSocketMessages({
       wsid: 1,
       direction: 'sent',
       pageSize: 10,
     });
-    assert.equal(result.data.pagination?.total, 2);
+    assert.equal(result.data?.pagination?.total, 2);
+    assert.equal(rawFrames?.length, 2);
   });
 });

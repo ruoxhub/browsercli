@@ -228,3 +228,4 @@ wiki/
 .code-review-graph/
 artifacts/
 .archify/
+.tmp

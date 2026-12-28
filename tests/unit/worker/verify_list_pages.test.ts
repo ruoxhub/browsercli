@@ -10,6 +10,7 @@ import {describe, it} from 'node:test';
 import {listPages} from '../../../src/tools/navigation.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolResponseAccumulator} from '../../../src/worker/ToolResponse.js';
+import {createConnectedSession} from '../helpers/fakeBrowserFixtures.js';
 
 describe('listPages tool local verification', () => {
   it('handles empty pages without throwing unhandled error', async () => {
@@ -39,18 +40,7 @@ describe('listPages tool local verification', () => {
   });
 
   it('reports normal empty message when browser is connected but has no pages', async () => {
-    const session = new SessionContext();
-    const fakeBrowser = {
-      isConnected: () => true,
-      once: () => undefined,
-    };
-    const fakeContext = {
-      pages: () => [],
-      on: () => undefined,
-      off: () => undefined,
-    };
-    session.setBrowser(fakeBrowser as never);
-    session.setContext(fakeContext as never);
+    const {session} = await createConnectedSession({pages: () => []});
 
     const context = session.toToolContext();
     const response = new ToolResponseAccumulator();

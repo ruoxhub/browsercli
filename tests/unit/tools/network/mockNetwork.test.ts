@@ -137,7 +137,6 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
   });
 
   it('NetworkModule.getRequest saves requestFilePath and responseFilePath independently', async () => {
-    const networkModule = new NetworkModule();
     const request = {
       url: () => 'https://api.example.com/submit',
       method: () => 'POST',
@@ -162,10 +161,11 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
       getWebSocketConnectionById: () => ({connection: {}, frames: []}) as never,
       getWebSocketStableId: () => 0,
     } as unknown as NetworkPageServices;
+    const networkModule = new NetworkModule(services);
 
     const reqFile = path.join(tmpDir, 'nested', 'req.json');
     const respFile = path.join(tmpDir, 'nested', 'resp.json');
-    const result = await networkModule.getRequest(services, {
+    const result = await networkModule.getRequest({
       reqid: 5,
       requestFilePath: reqFile,
       responseFilePath: respFile,

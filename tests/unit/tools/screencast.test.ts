@@ -29,7 +29,11 @@ import {
 } from '../../../src/tools/screencast.js';
 import type {Context, ContextPage} from '../../../src/tools/ToolDefinition.js';
 import {BrowserPage} from '../../../src/worker/BrowserPage.js';
-import {CollectorContextProvider} from '../../../src/worker/context/CollectorContextProvider.js';
+import {
+  ConsoleMessageCollector,
+  NetworkRequestCollector,
+  WsCollector,
+} from '../../../src/worker/collectors.js';
 import {PageHealthTracker} from '../../../src/worker/context/PageHealthTracker.js';
 
 const tempDirs: string[] = [];
@@ -511,7 +515,11 @@ describe('screencast tools', () => {
       } as unknown as Page;
 
       const bp = new BrowserPage('page-1', fakePage, {
-        collectors: new CollectorContextProvider(),
+        collectors: {
+          network: new NetworkRequestCollector(),
+          console: new ConsoleMessageCollector(),
+          ws: new WsCollector(),
+        },
         snapshotManager: new PageSnapshotManager(),
         healthTracker: new PageHealthTracker(),
       });

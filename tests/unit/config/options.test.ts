@@ -8,23 +8,22 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {
-  browserOptions,
   categoryToFlagName,
   ConfigToolCategory,
+  CONFLICTING_ARGS,
+  getBrowserConnectPatchSpecs,
   getCategoryOptions,
-  getCliOptions,
+  getCliFlagSpecs,
   getOffByDefaultCategories,
+  getOptionDefaults,
   isCategoryOffByDefault,
   isReloadableOption,
-  runtimeOptions,
-  serverOptions,
-  stripYargsPositionalArgs,
-  toolOptions,
+  parseOptionValue,
+  SESSION_OPTION_SPECS,
   validateUrlPatterns,
-  withoutDefaults,
 } from '../../../src/config/options.js';
 
-describe('modular config options', () => {
+describe('SESSION_OPTION_SPECS (framework-free L0 single source)', () => {
   describe('urlPattern', () => {
     it('accepts valid URL patterns', () => {
       validateUrlPatterns(
@@ -69,7 +68,7 @@ describe('modular config options', () => {
     });
   });
 
-  describe('category-options', () => {
+  describe('category options', () => {
     it('marks off-by-default categories without a default property', () => {
       const options = getCategoryOptions();
       assert.equal(options.categoryInput.default, true);
@@ -89,101 +88,159 @@ describe('modular config options', () => {
     });
   });
 
-  describe('coercions and helpers', () => {
-    it('validates browserUrl, wsEndpoint, and wsHeaders', () => {
+  describe('idempotent parseOptionValue', () => {
+    it('normalizes and validates browserUrl, wsEndpoint, and wsHeaders', () => {
       assert.equal(
-        browserOptions.browserUrl.coerce?.('http://127.0.0.1:9222'),
+        parseOptionValue('browserUrl', '127.0.0.1:9222'),
+        'http://127.0.0.1:9222',
+      );
+      assert.equal(
+        parseOptionValue('browserUrl', 'http://127.0.0.1:9222'),
         'http://127.0.0.1:9222',
       );
       assert.throws(
-        () => browserOptions.browserUrl.coerce?.('not-a-url'),
-        /not valid URL/,
+        () => parseOptionValue('browserUrl', 'ftp://127.0.0.1:9222'),
+        /must use http: or https:/,
+      );
+      assert.throws(
+        () => parseOptionValue('browserUrl', 'http://[invalid'),
+        /not a valid URL/,
       );
 
       assert.equal(
-        browserOptions.wsEndpoint.coerce?.(
+        parseOptionValue(
+          'wsEndpoint',
           'ws://127.0.0.1:9222/devtools/browser/1',
         ),
         'ws://127.0.0.1:9222/devtools/browser/1',
       );
       assert.throws(
-        () => browserOptions.wsEndpoint.coerce?.('http://127.0.0.1:9222'),
-        /must use ws:\/\/ or wss:\/\//,
+        () => parseOptionValue('wsEndpoint', 'http://127.0.0.1:9222'),
+        /must use ws: or wss:/,
       );
 
       assert.deepEqual(
-        browserOptions.wsHeaders.coerce('{"Authorization":"Bearer tok"}'),
+        parseOptionValue('wsHeaders', '{"Authorization":"Bearer tok"}'),
+        {Authorization: 'Bearer tok'},
+      );
+      assert.deepEqual(
+        parseOptionValue('wsHeaders', {Authorization: 'Bearer tok'}),
         {Authorization: 'Bearer tok'},
       );
       assert.throws(
-        () => browserOptions.wsHeaders.coerce('{"Authorization":123}'),
-        /Header "Authorization" must have a string value/,
+        () => parseOptionValue('wsHeaders', '{"Authorization":123}'),
+        /字符串键值对象/,
       );
     });
 
-    it('validates viewport, blockedUrlPattern, and allowedUrlPattern', () => {
-      assert.deepEqual(runtimeOptions.viewport.coerce('1280x720'), {
+    it('parses viewport and URL pattern arrays idempotently', () => {
+      assert.deepEqual(parseOptionValue('viewport', '1280x720'), {
         width: 1280,
         height: 720,
       });
       assert.deepEqual(
-        runtimeOptions.viewport.coerce({width: 800, height: 600}),
+        parseOptionValue('viewport', {width: 800, height: 600}),
         {width: 800, height: 600},
       );
       assert.throws(
-        () => runtimeOptions.viewport.coerce('1280x0'),
+        () => parseOptionValue('viewport', '1280x0'),
         /Invalid viewport/,
       );
-
-      assert.equal(runtimeOptions.blockedUrlPattern.coerce?.([]), undefined);
+      assert.equal(parseOptionValue('blockedUrlPattern', []), undefined);
       assert.throws(
-        () => runtimeOptions.allowedUrlPattern.coerce?.([]),
+        () => parseOptionValue('allowedUrlPattern', []),
         /at least one pattern is required/,
       );
     });
 
-    it('validates tool and server numeric bounds', () => {
-      assert.equal(toolOptions.screenshotQuality.coerce?.(85), 85);
+    it('validates numeric bounds from string or number input', () => {
+      assert.equal(parseOptionValue('screenshotQuality', '85'), 85);
+      assert.equal(parseOptionValue('screenshotQuality', 85), 85);
       assert.throws(
-        () => toolOptions.screenshotQuality.coerce?.(101),
+        () => parseOptionValue('screenshotQuality', 101),
         /Invalid screenshotQuality/,
       );
       assert.throws(
-        () => toolOptions.screenshotMaxWidth.coerce?.(0),
+        () => parseOptionValue('screenshotMaxWidth', 0),
         /Invalid screenshotMaxWidth/,
       );
       assert.throws(
-        () => toolOptions.screenshotMaxHeight.coerce?.(-5),
+        () => parseOptionValue('screenshotMaxHeight', -5),
         /Invalid screenshotMaxHeight/,
       );
       assert.throws(
-        () => serverOptions.screencastFps.coerce?.(0),
+        () => parseOptionValue('screencastFps', 0),
         /Invalid screencastFps/,
       );
       assert.throws(
-        () => serverOptions.maxNavigationSaved.coerce?.(26),
+        () => parseOptionValue('maxNavigationSaved', 26),
         /Invalid maxNavigationSaved/,
       );
     });
+  });
 
-    it('strips defaults and positional metadata cleanly', () => {
-      const stripped = withoutDefaults(serverOptions);
-      assert.equal('default' in stripped.headless, false);
-      assert.equal(stripped.headless.defaultDescription, 'false');
-
-      const cliOpts = getCliOptions();
-      assert.equal('browser' in cliOpts, false);
-      assert.equal('toolResultRecording' in cliOpts, false);
-      assert.equal('viaCli' in cliOpts, false);
-      assert.equal('headless' in cliOpts, true);
-
-      assert.deepEqual(
-        stripYargsPositionalArgs({_: ['a'], $0: 'cli', headless: true}),
-        {headless: true},
-      );
-
+  describe('invariant guards', () => {
+    it('excludes viaCli and all internal/nested keys from getCliFlagSpecs()', () => {
+      const cliSpecs = getCliFlagSpecs();
+      for (const forbidden of [
+        'browser',
+        'toolResultRecording',
+        'runtimeDirName',
+        'debug',
+        'logLevel',
+        'outputDir',
+        'viaCli',
+        'workerEntry',
+        'isolate_workspace',
+        'outputFormat',
+      ] as const) {
+        assert.equal(
+          forbidden in cliSpecs,
+          false,
+          `${forbidden} must not be a CLI flag`,
+        );
+      }
+      assert.equal('headless' in cliSpecs, true);
+      assert.equal(cliSpecs.headless?.default, true);
+      assert.equal(getOptionDefaults(false).headless, false);
+      assert.equal(getOptionDefaults(true).headless, true);
       assert.equal(isReloadableOption('screenshotFormat'), true);
       assert.equal(isReloadableOption('headless'), false);
+    });
+
+    it('keeps browser.connect patch specs at the exact 18 keys matching BrowserConfig', () => {
+      const patchSpecs = getBrowserConnectPatchSpecs();
+      assert.deepEqual(patchSpecs.map(s => s.browserKey).sort(), [
+        'acceptInsecureCerts',
+        'autoConnect',
+        'browserURL',
+        'channel',
+        'chromeArg',
+        'cloak',
+        'executablePath',
+        'fullStealthArgs',
+        'headless',
+        'ignoreDefaultChromeArg',
+        'isolated',
+        'jsStealth',
+        'minimalStealth',
+        'proxyServer',
+        'userDataDir',
+        'viewport',
+        'wsEndpoint',
+        'wsHeaders',
+      ]);
+    });
+
+    it('ensures all CONFLICTING_ARGS keys exist in SESSION_OPTION_SPECS', () => {
+      for (const group of CONFLICTING_ARGS) {
+        for (const key of group) {
+          assert.ok(
+            key in SESSION_OPTION_SPECS,
+            `conflicting arg ${key} missing from SESSION_OPTION_SPECS`,
+          );
+        }
+      }
     });
   });
 });

@@ -19,11 +19,23 @@ const CACHE_DIR = path.join(os.tmpdir(), 'browsercli-scripts');
 function createSession(scriptId: string, source: string) {
   const state = {sourceCalls: 0};
   const session = {
-    send: async (method: string, params?: {scriptId?: string}) => {
+    send: async (
+      method: string,
+      params?: {scriptId?: string; query?: string},
+    ) => {
       if (method === 'Debugger.getScriptSource') {
         state.sourceCalls += 1;
         assert.strictEqual(params?.scriptId, scriptId);
         return {scriptSource: source};
+      }
+      if (method === 'Debugger.searchInContent') {
+        const q = params?.query ?? '';
+        return {
+          result:
+            q && source.includes(q)
+              ? [{lineNumber: 0, lineContent: source}]
+              : [],
+        };
       }
       return {};
     },
@@ -108,5 +120,21 @@ describe('ScriptManager 磁盘缓存生命周期', () => {
 
     assert.strictEqual(existsSync(staleFile), false);
     assert.strictEqual(existsSync(freshFile), true);
+  });
+
+  it('searchInScripts returns 0-based lineNumber matching CDP and CodeCache', async () => {
+    const {manager} = createManager(
+      '9103',
+      'https://example.com/search-lines.js',
+    );
+
+    const firstLine = await manager.searchInScripts('const token');
+    const secondLine = await manager.searchInScripts('function test');
+
+    assert.strictEqual(firstLine.matches.length, 1);
+    assert.strictEqual(firstLine.matches[0]?.lineNumber, 0);
+    assert.strictEqual(firstLine.matches[0]?.column, 0);
+    assert.strictEqual(secondLine.matches.length, 1);
+    assert.strictEqual(secondLine.matches[0]?.lineNumber, 1);
   });
 });

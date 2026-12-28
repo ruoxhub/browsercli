@@ -9,36 +9,14 @@
  * 协议方法集与 worker 侧 src/ipc/daemonServer.ts 配对。
  */
 
-export type BrowserConnectionMode =
-  | 'attach'
-  | 'ws-endpoint'
-  | 'launch'
-  | 'disconnected';
+import type {BrowserConnectPatch} from '../config/SessionConfig.js';
+import type {
+  BrowserConnectionMode,
+  BrowserConnectionStatus,
+} from '../types/browser.js';
 
-export interface BrowserConnectionStatus {
-  connected: boolean;
-  mode: BrowserConnectionMode;
-  pages: number;
-}
+export type {BrowserConnectionMode, BrowserConnectionStatus};
 
-export interface BrowserConnectOptions {
-  acceptInsecureCerts?: boolean;
-  autoConnect?: boolean;
-  browserURL?: string;
-  channel?: string;
-  chromeArg?: string[];
-  cloak?: boolean;
-  executablePath?: string;
+export interface BrowserConnectOptions extends BrowserConnectPatch {
   force?: boolean;
-  fullStealthArgs?: boolean;
-  headless?: boolean;
-  ignoreDefaultChromeArg?: string[];
-  isolated?: boolean;
-  jsStealth?: boolean;
-  minimalStealth?: boolean;
-  proxyServer?: string;
-  userDataDir?: string;
-  viewport?: {width: number; height: number};
-  wsEndpoint?: string;
-  wsHeaders?: Record<string, string>;
 }

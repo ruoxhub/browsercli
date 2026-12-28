@@ -18,11 +18,13 @@
  * - 可扩展：运行时注册新的 hook 类型
  */
 
+import type {Frame} from '../../third_party/index.js';
+import {evaluateInPageRuntime} from '../debugger/evaluateInPageRuntime.js';
+
 import {HookCodeBuilder, type BuilderConfig} from './HookCodeBuilder.js';
-import {summarizeHookStore} from './HookRecordAnalyzer.js';
+import {summarizeHookStore, toHookRecordArray} from './HookRecordAnalyzer.js';
 import {DEFAULT_HOOK_STORE_KEY, HookStore} from './HookStore.js';
 import {HookTypeRegistry, type HookTypePlugin} from './HookTypeRegistry.js';
-import {type PageHookStorageAdapter} from './PageHookStorageAdapter.js';
 import {PersistentHookRegistry} from './PersistentHookRegistry.js';
 
 // ==================== 公共类型 ====================
@@ -106,6 +108,25 @@ export interface HookManagerStats {
   }>;
 }
 
+/** 页面主 world 纯字符串求值 seam（单测可直接注入 vm.runInContext）。 */
+export type PageEvalFn = <T = unknown>(expression: string) => Promise<T>;
+
+/** PageHook 运行时桥接目标：真实 Frame 或内存 PageEvalFn。 */
+export type PageHookTarget = Frame | PageEvalFn;
+
+export interface PageHookStoreSink {
+  clear(hookId?: string): void;
+  add(hookId: string, record: HookDataRecord): void;
+  get(hookId: string): HookDataRecord[];
+  getHookIds(): string[];
+}
+
+export interface SyncHookDataOptions {
+  hookId?: string;
+  target?: PageHookTarget;
+  pageHookStore?: PageHookStoreSink;
+}
+
 export interface ListHooksOptions {
   hookId?: string;
   verbose?: boolean;
@@ -113,7 +134,7 @@ export interface ListHooksOptions {
   type?: string;
   event?: string;
   phase?: string;
-  adapter?: PageHookStorageAdapter;
+  target?: PageHookTarget;
 }
 
 export interface ListHooksResult {
@@ -123,7 +144,7 @@ export interface ListHooksResult {
 
 export interface RemoveHookOptions {
   cleanBrowser?: boolean;
-  adapter?: PageHookStorageAdapter;
+  target?: PageHookTarget;
   pageHookStore?: {clear?(hookId?: string): void};
 }
 
@@ -131,6 +152,101 @@ export interface RemoveHookResult {
   removed: boolean;
   restored: boolean;
   browserCleaned: boolean;
+}
+
+function resolvePageEval(target: PageHookTarget): PageEvalFn {
+  if (typeof target === 'function') {
+    return target;
+  }
+  return <T = unknown>(expression: string) =>
+    evaluateInPageRuntime<T>(target, expression);
+}
+
+function buildReadHookStoreExpression(hookId?: string): string {
+  const hookIdJson = JSON.stringify(hookId ?? '');
+  return `(function() {
+  var hookStoreKey = ${JSON.stringify(DEFAULT_HOOK_STORE_KEY)};
+  var rawStore = window[hookStoreKey];
+  var store = rawStore && typeof rawStore === 'object' ? rawStore : {};
+  var normalize = function(value) { return Array.isArray(value) ? value : []; };
+  var id = ${hookIdJson};
+  if (typeof id === 'string' && id.length > 0) {
+    var result = {};
+    result[id] = normalize(store[id]);
+    return result;
+  }
+  var all = {};
+  var keys = Object.keys(store);
+  for (var i = 0; i < keys.length; i++) {
+    var key = keys[i];
+    var value = store[key];
+    if (Array.isArray(value)) {
+      all[key] = value;
+    }
+  }
+  return all;
+})()`;
+}
+
+function buildReadHookRegistryExpression(): string {
+  return `(function() {
+  var reg = window.__mcp_hooks__;
+  if (!reg || typeof reg !== 'object') return [];
+  var out = [];
+  var keys = Object.keys(reg);
+  for (var i = 0; i < keys.length; i++) {
+    var id = keys[i];
+    var hook = reg[id];
+    var target = id;
+    try {
+      if (hook && typeof hook.target === 'string' && hook.target) {
+        target = hook.target;
+      } else if (hook && hook.obj && hook.methodName) {
+        var ctorName = (hook.obj.constructor && hook.obj.constructor.name) || 'window';
+        target = ctorName + '.' + hook.methodName;
+      }
+    } catch (e) {}
+    out.push({ id: id, target: target });
+  }
+  return out;
+})()`;
+}
+
+function buildRestoreHookExpression(hookId: string): string {
+  const serializedHookId = JSON.stringify(hookId);
+  return `(function(){
+  var hookId = ${serializedHookId};
+  var restored = false;
+  var storeCleaned = false;
+  var failed = false;
+  var reg = window.__mcp_hooks__;
+  if (reg && reg[hookId]) {
+    var entry = reg[hookId];
+    try {
+      if (typeof entry.restore === 'function') {
+        entry.restore();
+        restored = true;
+      } else if (entry.obj && entry.methodName && 'original' in entry) {
+        entry.obj[entry.methodName] = entry.original;
+        restored = true;
+      }
+    } catch (e) {
+      failed = true;
+    }
+    if (!failed) {
+      delete reg[hookId];
+    }
+  }
+  if (failed) {
+    return { restored: false, storeCleaned: false };
+  }
+  var s = window.${DEFAULT_HOOK_STORE_KEY};
+  if (s && s[hookId]) {
+    delete s[hookId];
+    storeCleaned = true;
+  }
+  return { restored: restored, storeCleaned: storeCleaned };
+})()`;
 }
 
 // ==================== HookManager ====================
@@ -611,6 +727,68 @@ export class HookManager {
   }
 
   /**
+   * 向页面主 world 注入一次性 PageHook 脚本。
+   */
+  async injectPageHook(target: PageHookTarget, script: string): Promise<void> {
+    const evalInPage = resolvePageEval(target);
+    await evalInPage(script);
+  }
+
+  /**
+   * 从页面主 world 读取 window.__hookStore 并双写同步至单页 PageHookStore 与 HookManager。
+   * 保留 HookManager.hookStore 的 `sample` 事件通知；页面不可用时回退至本地存储。
+   */
+  async syncHookData(
+    options: SyncHookDataOptions = {},
+  ): Promise<Record<string, unknown[]>> {
+    const {hookId, target, pageHookStore} = options;
+    if (target) {
+      try {
+        const evalInPage = resolvePageEval(target);
+        const browserData = await evalInPage<Record<string, unknown[]>>(
+          buildReadHookStoreExpression(hookId),
+        );
+        if (browserData && typeof browserData === 'object') {
+          for (const [id, records] of Object.entries(browserData)) {
+            pageHookStore?.clear(id);
+            this.clearRecords(id);
+            for (const record of toHookRecordArray(records)) {
+              const normalizedRecord: HookDataRecord = {
+                hookId: id,
+                timestamp:
+                  typeof record.timestamp === 'number'
+                    ? record.timestamp
+                    : Date.now(),
+                ...record,
+              };
+              pageHookStore?.add(id, normalizedRecord);
+              this.addRecord(id, normalizedRecord);
+            }
+          }
+          return browserData;
+        }
+      } catch {
+        // 浏览器不可用，回退到单页 PageHookStore / HookManager 已有数据
+      }
+    }
+
+    const fallback: Record<string, unknown[]> = {};
+    const allIds = hookId
+      ? [hookId]
+      : Array.from(
+          new Set([
+            ...(pageHookStore?.getHookIds() ?? []),
+            ...this.getAllKnownHookIds(),
+          ]),
+        );
+    for (const id of allIds) {
+      const pageRecords = pageHookStore?.get(id) ?? [];
+      fallback[id] = pageRecords.length > 0 ? pageRecords : this.getRecords(id);
+    }
+    return fallback;
+  }
+
+  /**
    * 合并三处存储（HookManager / __mcp_hooks__ / __hookStore）并列出 Hook。
    * 浏览器不可用时忽略页面同步错误，仅返回进程内数据。
    */
@@ -622,15 +800,23 @@ export class HookManager {
       type,
       event,
       phase,
-      adapter,
+      target,
     } = options;
 
     let browserStore: Record<string, unknown[]> | null = null;
     let browserRegistry: Array<{id: string; target: string}> = [];
-    if (syncFromBrowser && adapter) {
+    if (syncFromBrowser && target) {
       try {
-        browserStore = await adapter.readStore(hookId);
-        browserRegistry = await adapter.readRegistry();
+        const evalInPage = resolvePageEval(target);
+        const rawStore = await evalInPage<Record<string, unknown[]> | null>(
+          buildReadHookStoreExpression(hookId),
+        );
+        browserStore =
+          rawStore && typeof rawStore === 'object' ? rawStore : null;
+        const rawRegistry = await evalInPage<
+          Array<{id: string; target: string}>
+        >(buildReadHookRegistryExpression());
+        browserRegistry = Array.isArray(rawRegistry) ? rawRegistry : [];
       } catch {
         // 浏览器不可用，跳过同步，仅返回进程内 HookManager 数据
       }
@@ -638,7 +824,7 @@ export class HookManager {
 
     // 统一合并三个来源，按 hookId 去重：
     //   1) 进程内 HookManager（create_hook / inject_hook / auto_hook 等注册）
-    //   2) 浏览器 window.__mcp_hooks__（hook_function 的活跃注册表，含 0 记录 Hook）
+    //   2) 浏览器 window.__mcp_hooks__（活跃 PageHook 注册表，含 0 记录 Hook）
     //   3) 浏览器 window.__hookStore（各类 Hook 的调用记录）
     const merged = new Map<string, Record<string, unknown>>();
 
@@ -692,14 +878,17 @@ export class HookManager {
       }
     }
 
-    // 3) window.__hookStore（调用记录）
-    if (browserStore && typeof browserStore === 'object') {
-      const summary = summarizeHookStore(browserStore, {
-        preserveEmpty: Boolean(hookId) || (!type && !event && !phase),
-        type,
-        event,
-        phase,
-      });
+    // 3) window.__hookStore（调用记录，单次 summarizeHookStore 计算复用）
+    const summary =
+      browserStore && typeof browserStore === 'object'
+        ? summarizeHookStore(browserStore, {
+            preserveEmpty: Boolean(hookId) || (!type && !event && !phase),
+            type,
+            event,
+            phase,
+          })
+        : null;
+    if (summary) {
       for (const h of summary.hooks) {
         if (hookId && h.hookId !== hookId) {
           continue;
@@ -736,13 +925,7 @@ export class HookManager {
       0,
     );
 
-    if (browserStore && typeof browserStore === 'object') {
-      const summary = summarizeHookStore(browserStore, {
-        preserveEmpty: Boolean(hookId) || (!type && !event && !phase),
-        type,
-        event,
-        phase,
-      });
+    if (summary) {
       const browserIds = new Set(summary.hooks.map(h => h.hookId));
       const extraHooks = hooks.filter(h => !browserIds.has(String(h.hookId)));
       const syncedHooks = verbose
@@ -788,22 +971,30 @@ export class HookManager {
 
   /**
    * 移除 Hook：清理进程内存储、页面进程内 store，并可选还原/清理页面端存储。
+   * 若页面侧 restore() 抛错，保留 __mcp_hooks__ 与 __hookStore 现场并返回 false。
    */
   async removeHook(
     hookId: string,
     options: RemoveHookOptions = {},
   ): Promise<RemoveHookResult> {
-    const {cleanBrowser = true, adapter, pageHookStore} = options;
+    const {cleanBrowser = true, target, pageHookStore} = options;
     const removed = this.remove(hookId);
     pageHookStore?.clear?.(hookId);
 
     let restored = false;
     let browserCleaned = false;
-    if (cleanBrowser && adapter) {
+    if (cleanBrowser && target) {
       try {
-        const cleanup = await adapter.restoreHook(hookId);
-        restored = cleanup.restored;
-        browserCleaned = cleanup.browserCleaned;
+        const evalInPage = resolvePageEval(target);
+        const cleanup = await evalInPage<
+          boolean | {restored?: boolean; storeCleaned?: boolean}
+        >(buildRestoreHookExpression(hookId));
+        if (typeof cleanup === 'boolean') {
+          browserCleaned = cleanup;
+        } else {
+          restored = cleanup?.restored === true;
+          browserCleaned = restored || cleanup?.storeCleaned === true;
+        }
       } catch {
         // 页面可能已关闭、调试器暂停或不可用，忽略浏览器端清理错误
       }

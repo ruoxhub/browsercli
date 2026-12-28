@@ -9,13 +9,13 @@
  * Presentation formatting lives in `src/formatters/websocketFormatter.ts`.
  */
 
-import type {WebSocketFrame} from './NetworkTypes.js';
 import type {
   MessageGroupV2,
   SizeCategory,
   TrafficSummary,
+  WebSocketFrame,
   WsDecodeMode,
-} from './types.js';
+} from './NetworkTypes.js';
 
 export type {MessageGroupV2, SizeCategory, TrafficSummary, WsDecodeMode};
 

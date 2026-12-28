@@ -178,6 +178,34 @@ function createRuntime() {
         type: 'string',
       },
     }),
+    setXhrBreakpoint: async (url: string) => {
+      clientCalls.push({
+        method: 'DOMDebugger.setXHRBreakpoint',
+        params: {url},
+      });
+    },
+    removeXhrBreakpoint: async (url: string) => {
+      clientCalls.push({
+        method: 'DOMDebugger.removeXHRBreakpoint',
+        params: {url},
+      });
+    },
+    installFunctionTrace: async (params: {target: string}) => {
+      if (!debuggerContext.isEnabled()) {
+        throw new ToolError('PREREQUISITE', '调试器未启用，请先选择页面。');
+      }
+      return {
+        traceId: params.target,
+        target: params.target,
+        breakpointId: 'bp-trace',
+        url: 'https://example.com/app.js',
+        lineNumber: 1,
+        columnNumber: 0,
+        mode: 'Log only (no pause)',
+        hint: '',
+        stopCommand: 'remove_breakpoint(breakpointId: "bp-trace")',
+      };
+    },
     getClient: () => ({
       send: async (method: string, params?: unknown) => {
         clientCalls.push({method, params});
@@ -612,7 +640,13 @@ describe('src/tools/debugger/index.ts', () => {
     const originalGetDebuggerContext = context.getDebuggerContext;
     context.getDebuggerContext = async () => {
       const dc = await originalGetDebuggerContext();
-      return {...dc, isEnabled: () => false};
+      return {
+        ...dc,
+        isEnabled: () => false,
+        installFunctionTrace: async () => {
+          throw new ToolError('PREREQUISITE', '调试器未启用，请先选择页面。');
+        },
+      };
     };
 
     const response = {
@@ -765,8 +799,7 @@ describe('src/tools/debugger/index.ts', () => {
   it('does NOT export or register stub tools startContinuousDebugging / stopContinuousDebugging', async () => {
     // Regression: these stub tools were never implemented and must not
     // appear as exports or in the generated tool registry.
-    const debuggerModule =
-      await import('../../../../src/tools/debugger.js');
+    const debuggerModule = await import('../../../../src/tools/debugger.js');
     assert.equal(
       'startContinuousDebugging' in debuggerModule,
       false,

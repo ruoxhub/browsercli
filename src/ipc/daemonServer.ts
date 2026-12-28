@@ -20,12 +20,6 @@ import {
 } from '../config/SessionConfig.js';
 import type {ToolMeta} from '../tools/tools-meta.js';
 import type {ToolRecovery} from '../utils/errors.js';
-import {
-  connectBrowser,
-  disconnectBrowser,
-  getBrowserConnectionStatus,
-  isSameBrowserTarget,
-} from '../worker/BrowserConnectionManager.js';
 import type {JobStore} from '../worker/JobStore.js';
 import type {SessionContext} from '../worker/SessionContext.js';
 import type {ToolExecutor} from '../worker/ToolExecutor.js';
@@ -275,8 +269,7 @@ export async function startDaemonServer(
       case 'tool.invoke':
         return await handleToolInvoke(conn, params);
       case 'browser.status':
-        return getBrowserConnectionStatus(
-          deps.contextProvider,
+        return deps.contextProvider.getBrowserConnectionStatus(
           sessionConfig.toBrowserManagerConfig(),
         );
       case 'browser.connect':
@@ -370,11 +363,8 @@ export async function startDaemonServer(
       throw error;
     }
     const {commit, config} = sessionConfig.previewBrowserPatch(patch);
-    const inFlightTarget = deps.contextProvider.inFlightBrowserConnectTarget;
     const isConnectingSameTarget =
-      !force &&
-      inFlightTarget != null &&
-      isSameBrowserTarget(inFlightTarget, config);
+      !force && deps.contextProvider.isConnectingTarget(config);
 
     if (!isConnectingSameTarget) {
       rejectIfBusy(
@@ -392,8 +382,8 @@ export async function startDaemonServer(
       });
     }
     try {
-      await connectBrowser(deps.contextProvider, config, {force});
-      const status = getBrowserConnectionStatus(deps.contextProvider, config);
+      await deps.contextProvider.connectBrowser(config, {force});
+      const status = deps.contextProvider.getBrowserConnectionStatus(config);
       deps.wsHub.broadcast('worker.status', {browser: status});
       return status;
     } catch (error) {
@@ -427,9 +417,8 @@ export async function startDaemonServer(
         force,
         'job cancelled by browser disconnect',
       );
-      await disconnectBrowser(deps.contextProvider, {force});
-      const status = getBrowserConnectionStatus(
-        deps.contextProvider,
+      await deps.contextProvider.disconnectBrowser({force});
+      const status = deps.contextProvider.getBrowserConnectionStatus(
         sessionConfig.toBrowserManagerConfig(),
       );
       deps.wsHub.broadcast('worker.status', {browser: status});

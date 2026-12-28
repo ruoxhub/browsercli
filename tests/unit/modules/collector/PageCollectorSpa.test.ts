@@ -69,12 +69,24 @@ function makePage() {
 
 class TestCollector extends PageCollector<Tracked> {
   splitCount = 0;
-  // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-  protected attachListeners(): void {}
-  // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-  protected detachListeners(): void {}
-  protected override splitOnNavigation(): void {
+  useRealSplit = false;
+  attachedCount = 0;
+  detachedCount = 0;
+  protected attachListeners(page: unknown, navigations: Tracked[][]): void {
+    this.attachedCount++;
+    void page;
+    void navigations;
+  }
+  protected detachListeners(): void {
+    this.detachedCount++;
+  }
+  protected override splitOnNavigation(page: never): void {
     this.splitCount++;
+    if (this.useRealSplit) super.splitOnNavigation(page);
+  }
+  record(page: unknown, stableId: number): void {
+    const navs = this.storage.get(page as never);
+    if (navs?.[0]) navs[0].push({stableId});
   }
 }
 
@@ -204,5 +216,112 @@ describe('PageCollector SPA navigation handling', () => {
       1,
       'dispose 必须解挂已注册页面的 CDP 会话（重连路径不再泄漏）',
     );
+  });
+
+  it('startContextCollection is idempotent on same context and disposes old context on switch', async () => {
+    const p1 = makePage();
+    const p2 = makePage();
+    const makeContext = (pages: unknown[]) => {
+      const pageHandlers: Array<(p: unknown) => void> = [];
+      return {
+        pageHandlers,
+        pages: () => pages,
+        on: (event: string, fn: (p: unknown) => void) => {
+          if (event === 'page') pageHandlers.push(fn);
+        },
+        off: (event: string, fn: (p: unknown) => void) => {
+          if (event === 'page') {
+            const idx = pageHandlers.indexOf(fn);
+            if (idx >= 0) pageHandlers.splice(idx, 1);
+          }
+        },
+      };
+    };
+    const ctx1 = makeContext([p1.page]);
+    const ctx2 = makeContext([p2.page]);
+    const collector = new TestCollector();
+
+    collector.startContextCollection(ctx1 as never);
+    collector.startContextCollection(ctx1 as never);
+    assert.equal(ctx1.pageHandlers.length, 1);
+    assert.equal(collector.attachedCount, 1);
+
+    await flush();
+    p1.detachCalls.length = 0;
+
+    collector.startContextCollection(ctx2 as never);
+    assert.equal(ctx1.pageHandlers.length, 0);
+    assert.equal(p1.detachCalls.length, 1);
+    assert.equal(collector.detachedCount, 1);
+    assert.equal(ctx2.pageHandlers.length, 1);
+    assert.equal(collector.attachedCount, 2);
+    assert.equal(collector.hasPage(p1.page as never), false);
+    assert.equal(collector.hasPage(p2.page as never), true);
+
+    collector.dispose();
+  });
+
+  it('disposes manually attached pages outside the default context', async () => {
+    const iso = makePage();
+    const collector = new TestCollector();
+    const defaultCtx = {
+      pages: () => [],
+      on: () => undefined,
+      off: () => undefined,
+    };
+    collector.startContextCollection(defaultCtx as never);
+    collector.attachToPage(iso.page as never);
+    await flush();
+    iso.detachCalls.length = 0;
+
+    collector.dispose();
+    assert.equal(iso.detachCalls.length, 1);
+    assert.equal(collector.hasPage(iso.page as never), false);
+  });
+
+  it('caps navigation buckets strictly at maxNavigationSaved and supports single-page queries', async () => {
+    const {page, emitFrameNav, mainFrame} = makePage();
+    const other = makePage();
+    const collector = new TestCollector(3);
+    collector.useRealSplit = true;
+    collector.attachToPage(page as never);
+    collector.attachToPage(other.page as never);
+    await flush();
+
+    for (let nav = 1; nav <= 4; nav++) {
+      collector.record(page, nav);
+      if (nav < 4) {
+        emitFrameNav(mainFrame);
+        await flush();
+      }
+    }
+    collector.record(other.page, 99);
+
+    assert.deepEqual(
+      collector.getData(page as never, false).map(t => t.stableId),
+      [4],
+    );
+    assert.deepEqual(
+      collector.getData(page as never, true).map(t => t.stableId),
+      [2, 3, 4],
+    );
+    assert.equal(collector.getById(page as never, 1), undefined);
+    assert.equal(collector.getById(page as never, 2)?.stableId, 2);
+    assert.equal(collector.getById(page as never, 99), undefined);
+    assert.equal(
+      collector.findStableId(page as never, t => t.stableId === 3),
+      3,
+    );
+    assert.equal(
+      collector.findStableId(page as never, t => t.stableId === 99),
+      -1,
+    );
+
+    collector.clear(page as never);
+    assert.deepEqual(collector.getData(page as never, true), []);
+    collector.record(page, 10);
+    assert.equal(collector.getById(page as never, 10)?.stableId, 10);
+
+    collector.dispose();
   });
 });

@@ -5,16 +5,22 @@
  */
 
 /**
- * `browsercli start` 选项的 CLI 侧薄适配器：
- * - 从 `src/config/options.ts` 派生 yargs 选项表；
+ * `browsercli start` 选项的唯一 L3 正向投影适配器：
+ * - 从框架无关的 L0 `SESSION_OPTION_SPECS`（`getCliFlagSpecs()`）正向投影为 yargs Options；
+ * - 挂载幂等 `coerce` 实现 `ensureDaemon()` 前 fail-fast 校验，不再剥离 coerce；
  * - 仅将显式传入的 CLI flag 序列化给 daemon spawn（不回填 config.json，ADR-0004）；
- * - 构造 `browser.connect` 负载时将优先级合并、URL 规范化与目标互斥校验统一委托给 `SessionConfig`。
+ * - 构造 `browser.connect` 负载统一委托给 `SessionConfig`。
  */
 
 import type {Options} from 'yargs';
 
 import {CHANNELS} from '../config/constants.js';
-import {getCliOptions, toKebabCase} from '../config/options.js';
+import {
+  type ConfigOptionSpec,
+  getBrowserConnectPatchSpecs,
+  getCliFlagSpecs,
+  toKebabCase,
+} from '../config/options.js';
 import {parseEnvBoolean} from '../config/schema.js';
 import {
   resolveBrowserConnectPatch,
@@ -25,21 +31,40 @@ import type {BrowserConnectOptions} from './types.js';
 
 export {CHANNELS};
 
+function toYargsOption(spec: ConfigOptionSpec): Options {
+  const opt: Options = {
+    type: spec.type,
+    describe: spec.describe,
+  };
+  if (spec.type === 'array') {
+    opt.string = true;
+  }
+  if (spec.alias !== undefined) {
+    opt.alias = Array.isArray(spec.alias) ? [...spec.alias] : spec.alias;
+  }
+  if (spec.choices !== undefined) {
+    opt.choices = [...spec.choices];
+  }
+  if (spec.hidden !== undefined) {
+    opt.hidden = spec.hidden;
+  }
+  // 故意不设置 default：保证 serializeStartFlags 只透传用户显式输入的 flag（ADR-0004）
+  if (spec.defaultDescription !== undefined) {
+    opt.defaultDescription = spec.defaultDescription;
+  } else if (spec.default !== undefined) {
+    opt.defaultDescription = JSON.stringify(spec.default);
+  }
+  if (spec.parse) {
+    opt.coerce = spec.parse;
+  }
+  return opt;
+}
+
 function buildStartYargsOptions(): Record<string, Options> {
   const derived: Record<string, Options> = {};
-  const deferredCoerceKeys = new Set([
-    'browserUrl',
-    'wsEndpoint',
-    'wsHeaders',
-    'viewport',
-  ]);
-  for (const [key, opt] of Object.entries(getCliOptions())) {
-    if (!opt) continue;
-    const copy: Options = {...opt};
-    if (deferredCoerceKeys.has(key)) {
-      delete copy.coerce;
-    }
-    derived[key] = copy;
+  for (const [key, spec] of Object.entries(getCliFlagSpecs())) {
+    if (!spec) continue;
+    derived[key] = toYargsOption(spec);
   }
 
   return {
@@ -54,26 +79,9 @@ function buildStartYargsOptions(): Record<string, Options> {
 export const START_YARGS_OPTIONS: Record<string, Options> =
   buildStartYargsOptions();
 
-const BROWSER_CONNECT_KEYS = new Set([
-  'browserUrl',
-  'wsEndpoint',
-  'wsHeaders',
-  'autoConnect',
-  'channel',
-  'executablePath',
-  'headless',
-  'isolated',
-  'userDataDir',
-  'proxyServer',
-  'chromeArg',
-  'ignoreDefaultChromeArg',
-  'acceptInsecureCerts',
-  'viewport',
-  'cloak',
-  'minimalStealth',
-  'fullStealthArgs',
-  'jsStealth',
-]);
+const BROWSER_CONNECT_KEYS: ReadonlySet<string> = new Set(
+  getBrowserConnectPatchSpecs().map(entry => entry.topKey),
+);
 
 /** 仅 CLI 侧消费、不透传给 daemon spawn 的选项 */
 const NON_SPAWN_KEYS = new Set(['json', 'force', 'viewport']);

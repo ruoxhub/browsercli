@@ -8,7 +8,14 @@
  * 单元测试共享夹具：fake BrowserPage / frame / SessionContext 风格工具上下文与响应器。
  */
 
-import {SessionContext} from '../../../src/worker/SessionContext.js';
+import type {Browser, BrowserContext, Page} from 'patchright';
+
+import type {BrowserManagerConfig} from '../../../src/types/browser.js';
+import {
+  SessionContext,
+  type BrowserConnectionAdapter,
+  type SessionContextOptions,
+} from '../../../src/worker/SessionContext.js';
 
 export interface FakeFrameOptions {
   url?: string | (() => string);
@@ -41,6 +48,15 @@ export function createFakeFrame(options: FakeFrameOptions = {}): any {
   return frame;
 }
 
+const createNoopCdpSession = () => ({
+  on: () => undefined,
+  off: () => undefined,
+  send: async () => ({}),
+  detach: async () => undefined,
+});
+
+const defaultFakeContexts = new WeakSet<object>();
+
 export interface FakeBrowserPageOptions {
   url?: string | (() => string);
   title?: string | (() => string | Promise<string>);
@@ -50,6 +66,7 @@ export interface FakeBrowserPageOptions {
   evaluate?: (...args: any[]) => any;
   goto?: (url: string) => any;
   viewport?: {width: number; height: number} | null;
+  context?: any;
   [key: string]: any;
 }
 
@@ -64,6 +81,10 @@ export function createFakeBrowserPage(
       : (options.url ?? 'https://example.test/');
   let viewport =
     'viewport' in options ? options.viewport : {width: 1280, height: 720};
+  const defaultContext = {
+    newCDPSession: async () => createNoopCdpSession(),
+  };
+  defaultFakeContexts.add(defaultContext);
 
   const emit = (event: string, ...args: unknown[]) => {
     for (const fn of listeners.get(event) ?? []) fn(...args);
@@ -122,6 +143,7 @@ export function createFakeBrowserPage(
       closed = true;
       emit('close');
     },
+    context: 'context' in options ? options.context : () => defaultContext,
   };
 
   for (const [key, value] of Object.entries(options)) {
@@ -135,6 +157,7 @@ export function createFakeBrowserPage(
         'evaluate',
         'goto',
         'viewport',
+        'context',
       ].includes(key)
     ) {
       page[key] = value;
@@ -191,6 +214,105 @@ export function createSessionWithFakePage(
     page.emitDialog?.({type: () => 'alert', message: () => 'hi'});
   }
   return session;
+}
+
+export interface FakeConnectedSessionOptions {
+  browser?: Browser;
+  context?: BrowserContext | null;
+  pages?: () => Page[];
+  newPage?: () => Promise<Page>;
+  config?: BrowserManagerConfig;
+  sessionOptions?: Omit<SessionContextOptions, 'browserAdapterFactory'>;
+}
+
+/**
+ * 通过 SessionContext 的 browserAdapterFactory 窄 seam 构造内存适配器，
+ * 避免测试直接操作私有连接字段或篡改浏览器管理器原型。
+ */
+export function createFakeBrowserAdapter(options: {
+  browser: Browser;
+  context?: BrowserContext | null;
+  config?: BrowserManagerConfig;
+  onClose?: () => void | Promise<void>;
+}): BrowserConnectionAdapter {
+  let connected = true;
+  let currentPage: Page | null = null;
+  const resolvedContext =
+    options.context !== undefined
+      ? options.context
+      : (options.browser.contexts?.()[0] ?? null);
+  const config: BrowserManagerConfig = options.config ?? {channel: 'stable'};
+  return {
+    ensureBrowser: async () => {
+      connected = true;
+      return options.browser;
+    },
+    getBrowser: () => (connected ? options.browser : null),
+    getContext: () => (connected ? resolvedContext : null),
+    getConfig: () => config,
+    getCurrentPage: () => currentPage,
+    setCurrentPage: (page: Page | null) => {
+      currentPage = page;
+    },
+    isConnected: () => connected && options.browser.isConnected(),
+    close: async () => {
+      connected = false;
+      await options.onClose?.();
+    },
+  };
+}
+
+/**
+ * 构造已通过真实 SessionContext.connectBrowser() 建连的内存测试会话。
+ */
+export async function createConnectedSession(
+  options: FakeConnectedSessionOptions = {},
+): Promise<{
+  session: SessionContext;
+  browser: Browser;
+  context: BrowserContext | null;
+}> {
+  const cdpClient = createNoopCdpSession();
+  const context =
+    options.context !== undefined
+      ? options.context
+      : ({
+          pages: options.pages ?? (() => []),
+          newPage: options.newPage,
+          newCDPSession: async () => cdpClient,
+          on: () => undefined,
+          off: () => undefined,
+        } as unknown as BrowserContext);
+  const browser =
+    options.browser ??
+    ({
+      isConnected: () => true,
+      contexts: () => (context ? [context] : []),
+      once: () => undefined,
+    } as unknown as Browser);
+  if (context) {
+    for (const page of context.pages()) {
+      const mutablePage = page as unknown as {context?: () => BrowserContext};
+      const existingContext =
+        typeof mutablePage.context === 'function'
+          ? mutablePage.context()
+          : undefined;
+      if (
+        existingContext === undefined ||
+        defaultFakeContexts.has(existingContext)
+      ) {
+        mutablePage.context = () => context;
+      }
+    }
+  }
+  const config = options.config ?? {channel: 'stable'};
+  const session = new SessionContext({
+    ...options.sessionOptions,
+    browserAdapterFactory: cfg =>
+      createFakeBrowserAdapter({browser, context, config: cfg}),
+  });
+  await session.connectBrowser(config);
+  return {session, browser, context};
 }
 
 export function createFakeResponse(): {

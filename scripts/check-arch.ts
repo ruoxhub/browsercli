@@ -598,6 +598,198 @@ function main() {
     }
   }
 
+  // 1i. Check Rule D9: src/config/ must remain framework-free (no yargs / YargsOptions imports)
+  const configYargsViolations: string[] = [];
+  for (const relPath of files) {
+    const norm = relPath.replace(/\\/g, '/');
+    if (!norm.startsWith('src/config/')) continue;
+    const content = readFileSync(path.join(process.cwd(), relPath), 'utf-8');
+    const sf = ts.createSourceFile(
+      relPath,
+      content,
+      ts.ScriptTarget.Latest,
+      false,
+      ts.ScriptKind.TS,
+    );
+    for (const stmt of sf.statements) {
+      if (
+        !ts.isImportDeclaration(stmt) ||
+        !ts.isStringLiteral(stmt.moduleSpecifier)
+      ) {
+        continue;
+      }
+      const spec = stmt.moduleSpecifier.text;
+      const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1;
+      if (spec === 'yargs' || spec.startsWith('yargs/')) {
+        configYargsViolations.push(`${norm}:${line} imports "${spec}"`);
+        continue;
+      }
+      if (spec.endsWith('/third_party/index.js')) {
+        const clause = stmt.importClause;
+        const bindings = clause?.namedBindings;
+        if (bindings && ts.isNamedImports(bindings)) {
+          for (const el of bindings.elements) {
+            const imported = el.propertyName?.text ?? el.name.text;
+            if (imported === 'yargs' || imported === 'YargsOptions') {
+              configYargsViolations.push(
+                `${norm}:${line} imports "${imported}" from "${spec}"`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  console.log('\n[Rule D9: Framework-Free L0 src/config/ (No yargs)]');
+  if (configYargsViolations.length === 0) {
+    console.log('  PASS: 0 yargs imports inside src/config/');
+  } else {
+    hasError = true;
+    for (const v of configYargsViolations) {
+      console.error(
+        `  FAIL: ${v} (keep L0 src/config/ framework-free; project yargs in src/cli/startOptions.ts)`,
+      );
+    }
+  }
+
+  // 1j. Check Rule D10: no retired GLOSSARY.md _Avoid_ identifiers in src/ top-level declarations & re-exports
+  // Skipped overly generic single words: "Session", "Runtime".
+  // Multi-word prose "MCP Server" is normalized to "McpServer".
+  const RETIRED_GLOSSARY_TERMS: ReadonlyArray<string> = [
+    'WorkerSession',
+    'McpServer',
+    'GlobalConfig',
+    'SystemConfig',
+    'CliConfig',
+    'ServerConfig',
+    'ResolvedConfig',
+    'ToolContextProvider',
+    'ServiceLocator',
+    'GlobalContext',
+    'PageContext',
+    'ActivePage',
+    'SelectedPage',
+    'FunctionHook',
+    'McpHook',
+    'RuntimeHook',
+    'GlobalHook',
+    'ContextHook',
+    'CallMode',
+    'ToolType',
+    'ExecutionMode',
+    'ToolsMeta',
+    'GeneratedIndex',
+    'Accumulator',
+    'RawResult',
+  ];
+  const matchesGlossaryAvoidTerm = (name: string): string | undefined => {
+    for (const term of RETIRED_GLOSSARY_TERMS) {
+      const camel = term[0].toLowerCase() + term.slice(1);
+      if (name.includes(term) || name.startsWith(camel)) {
+        return term;
+      }
+    }
+    return undefined;
+  };
+  // Legacy GLOSSARY.md debt ratchet: remove entries as each symbol is renamed; new uses fail immediately.
+  const LEGACY_GLOSSARY_ALLOWLIST = new Set<string>([
+    'src/cli/commands.ts::writeCliConfig',
+    'src/config/SessionConfig.ts::cliConfigPath',
+    'src/config/SessionConfig.ts::CliConfig',
+    'src/config/SessionConfig.ts::loadCliConfig',
+    'src/tools/tools-meta.ts::toolsMetaCache',
+    'src/tools/tools-meta.ts::getToolsMeta',
+    'src/tools/tools-meta.ts::getCachedToolsMeta',
+    'src/tools/tools-meta.ts::ensureToolsMeta',
+    'src/tools/tools-meta.ts::getAllToolsMeta',
+    'src/worker/ToolResponse.ts::ToolResponseAccumulator',
+  ]);
+  const glossaryViolations: Array<{
+    file: string;
+    line: number;
+    name: string;
+    term: string;
+  }> = [];
+  const hitGlossaryAllowlist = new Set<string>();
+  const checkGlossarySymbol = (
+    norm: string,
+    line: number,
+    name: string,
+  ): void => {
+    const term = matchesGlossaryAvoidTerm(name);
+    if (!term) return;
+    const key = `${norm}::${name}`;
+    if (LEGACY_GLOSSARY_ALLOWLIST.has(key)) {
+      hitGlossaryAllowlist.add(key);
+    } else {
+      glossaryViolations.push({file: norm, line, name, term});
+    }
+  };
+  for (const relPath of files) {
+    const norm = relPath.replace(/\\/g, '/');
+    const content = readFileSync(path.join(process.cwd(), relPath), 'utf-8');
+    const sf = ts.createSourceFile(
+      relPath,
+      content,
+      ts.ScriptTarget.Latest,
+      false,
+      ts.ScriptKind.TS,
+    );
+    for (const stmt of sf.statements) {
+      const line = sf.getLineAndCharacterOfPosition(stmt.getStart(sf)).line + 1;
+      if (ts.isClassDeclaration(stmt) && stmt.name) {
+        checkGlossarySymbol(norm, line, stmt.name.text);
+      } else if (
+        ts.isInterfaceDeclaration(stmt) ||
+        ts.isTypeAliasDeclaration(stmt) ||
+        ts.isEnumDeclaration(stmt)
+      ) {
+        checkGlossarySymbol(norm, line, stmt.name.text);
+      } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+        checkGlossarySymbol(norm, line, stmt.name.text);
+      } else if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name)) {
+            checkGlossarySymbol(norm, line, decl.name.text);
+          }
+        }
+      } else if (
+        ts.isExportDeclaration(stmt) &&
+        stmt.exportClause &&
+        ts.isNamedExports(stmt.exportClause)
+      ) {
+        for (const el of stmt.exportClause.elements) {
+          checkGlossarySymbol(norm, line, el.name.text);
+        }
+      }
+    }
+  }
+  const staleGlossaryAllowlist = [...LEGACY_GLOSSARY_ALLOWLIST].filter(
+    k => !hitGlossaryAllowlist.has(k),
+  );
+
+  console.log(
+    '\n[Rule D10: No Retired Glossary _Avoid_ Identifiers in src/ Declarations]',
+  );
+  if (glossaryViolations.length === 0 && staleGlossaryAllowlist.length === 0) {
+    console.log(
+      `  PASS: 0 new violations (${hitGlossaryAllowlist.size} tracked legacy entries remaining)`,
+    );
+  } else {
+    hasError = true;
+    for (const v of glossaryViolations) {
+      console.error(
+        `  FAIL: ${v.file}:${v.line} declares "${v.name}" matching retired GLOSSARY.md _Avoid_ term "${v.term}"`,
+      );
+    }
+    for (const stale of staleGlossaryAllowlist) {
+      console.error(
+        `  FAIL: stale LEGACY_GLOSSARY_ALLOWLIST entry (remove to tighten ratchet): ${stale}`,
+      );
+    }
+  }
+
   // 2. Check Value-only SCCs (Runtime cycles)
   console.log('\n[Rule no-circular: Runtime Value-only Cycles]');
   const unexpectedSCCs = findSCCs(allEdges);

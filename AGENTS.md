@@ -11,15 +11,16 @@ Daemon + CLI reverse-engineering and browser automation toolchain (ADR-0006; no 
 
 ## Environment & Build Gotchas
 
-- **WSL over Windows `node_modules`**: When working in WSL on a Windows-installed `node_modules`, `@swc/core` and `eslint` (`unrs-resolver`) lack Linux native bindings. Use `npm run build:tsc` + `npm run test:unit:no-build` and `npx prettier --check`, and keep `node_modules` untouched (run full `npm run verify` on the host OS).
-- **Architecture invariants**: `npm run check-arch` enforces L0/L1 purity, zero runtime cycles, ADR-0008 singleton bans, one-way `cli -> ipc`, and no cross-tool imports.
+- **WSL over Windows `node_modules`**: `@swc/core` and `eslint` (`unrs-resolver`) lack Linux native bindings on a Windows-installed `node_modules`. Run `npm run verify:wsl` instead of `npm run verify`, leave `node_modules` untouched, and run host-only ESLint via `npm run verify` on the host OS.
+- **Architecture invariants**: `npm run check-arch` enforces all layer/boundary rules and zero runtime cycles; see `scripts/check-arch.ts` as the single source of truth.
 
 ## Final Verification Gate
 
 Before reporting a code change complete, verify the final diff with the narrowest relevant tests plus:
+
 - `npm run typecheck`
 - `npm run check-arch`
-- `npm run test:unit` (or `npm run build:tsc && npm run test:unit:no-build` in WSL)
-- `npm run check-format` (or `npx prettier --check` in WSL, noting any host-only ESLint check)
+- `npm run test:unit` (or `npm run test:unit:dot` for compact output; `npm run verify:wsl` in WSL)
+- `npm run check-format` (note host-only ESLint in WSL)
 
 Re-run the same check after the last edit; report blockers explicitly instead of citing pre-edit passes.

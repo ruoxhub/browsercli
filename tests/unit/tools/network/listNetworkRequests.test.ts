@@ -32,11 +32,10 @@ function createPage(
 }
 
 describe('listNetworkRequests single-page contract', () => {
-  const networkModule = new NetworkModule();
-
   it('lists requests from the acting page', async () => {
     const request = createRequest('https://example.test/api');
-    const result = await networkModule.listRequests(createPage(request), {});
+    const networkModule = new NetworkModule(createPage(request));
+    const result = await networkModule.listRequests({});
 
     assert.equal(result.success, true);
     assert.equal(result.data.pageIdx, 0);
@@ -53,8 +52,9 @@ describe('listNetworkRequests single-page contract', () => {
       includePreserved = value;
       return [request as never];
     };
+    const networkModule = new NetworkModule(page);
 
-    await networkModule.listRequests(page, {includePreservedRequests: true});
+    await networkModule.listRequests({includePreservedRequests: true});
     assert.equal(includePreserved, true);
   });
 });

@@ -82,4 +82,25 @@ describe('CodeCache.searchInCache', () => {
     const results = await cache.searchInCache('call[A-Z]\\w+', {isRegex: true});
     assert.equal(results.length, 1);
   });
+
+  it('返回 0-based 行号且内存与磁盘同时存在时不重复命中', async () => {
+    const content = 'const header = 1;\nfunction signBody() { return 42; }\n';
+    await cache.set('http://example.com/page', {
+      files: [
+        {
+          url: 'http://example.com/app.js',
+          content,
+          size: content.length,
+          type: 'external',
+        },
+      ],
+      dependencies: {nodes: [], edges: []},
+      totalSize: content.length,
+      collectTime: Date.now(),
+    });
+
+    const results = await cache.searchInCache('signBody');
+    assert.equal(results.length, 1);
+    assert.equal(results[0].lineNumber, 1);
+  });
 });

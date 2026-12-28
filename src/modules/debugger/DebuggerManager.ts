@@ -5,9 +5,16 @@
  */
 import type {CDPSession, Page} from '../../third_party/index.js';
 import type {ScopeVariable} from '../../types/index.js';
+import {createToolError, ErrorCodes} from '../../utils/errors.js';
 import {logger} from '../../utils/logger.js';
 
-import {BreakpointManager} from './BreakpointManager.js';
+import {
+  BreakpointManager,
+  type InstallFunctionTraceParams,
+  type InstallFunctionTraceResult,
+  type SetBreakpointByTextParams,
+  type SetBreakpointByTextResult,
+} from './BreakpointManager.js';
 import {
   createExecutionContextInfo,
   type ExecutionContextInfo,
@@ -15,6 +22,7 @@ import {
 } from './ExecutionContext.js';
 import {ExecutionController} from './ExecutionController.js';
 import {ScriptManager, type ScriptInfo} from './ScriptManager.js';
+import {SourceIndex} from './SourceIndex.js';
 import type {
   AutoRecoveryEvent,
   BreakpointInfo,
@@ -183,6 +191,47 @@ export class DebuggerManager {
   removeBreakpoint(id: string) {
     return this.breakpointManager.removeBreakpoint(id);
   }
+  async setXhrBreakpoint(url: string): Promise<void> {
+    if (!this.cdpSession) {
+      throw createToolError(ErrorCodes.CONNECTION, 'Debugger 客户端不可用。', {
+        toolName: 'break_on_xhr',
+      });
+    }
+    return await this.breakpointManager.setXhrBreakpoint(url);
+  }
+  async removeXhrBreakpoint(url: string): Promise<void> {
+    if (!this.cdpSession) {
+      throw createToolError(ErrorCodes.CONNECTION, 'Debugger 客户端不可用。', {
+        toolName: 'remove_xhr_breakpoint',
+      });
+    }
+    return await this.breakpointManager.removeXhrBreakpoint(url);
+  }
+  async setBreakpointByText(
+    params: SetBreakpointByTextParams,
+  ): Promise<SetBreakpointByTextResult> {
+    const sourceIndex = new SourceIndex({getLive: async () => this});
+    return await this.breakpointManager.setBreakpointByText(
+      sourceIndex,
+      params,
+    );
+  }
+  async installFunctionTrace(
+    params: InstallFunctionTraceParams,
+  ): Promise<InstallFunctionTraceResult> {
+    if (!this.isEnabled()) {
+      throw createToolError(
+        ErrorCodes.PREREQUISITE,
+        '调试器未启用，请先选择页面。',
+        {toolName: 'trace_function', target: params.target},
+      );
+    }
+    const sourceIndex = new SourceIndex({getLive: async () => this});
+    return await this.breakpointManager.installFunctionTrace(
+      sourceIndex,
+      params,
+    );
+  }
   pause() {
     return this.executionController.pause();
   }
@@ -260,6 +309,7 @@ export class DebuggerManager {
         scriptId: m.scriptId,
         url: m.url,
         lineNumber: m.lineNumber,
+        column: m.column,
         lineContent: m.lineContent,
       })),
     };

@@ -7,16 +7,19 @@
 /**
  * Network 模块公共导出。
  *
- * 遵循 `wasm`/`hook` 模块模式：facade 类 + 纯领域逻辑 + 类型。
- * 通过 `runtime.networkModule` 访问 facade 实例。
+ * 每个 `BrowserPage` 懒持有绑定自身的 `NetworkModule` 实例。
  */
 
-// Facade
-export {NetworkModule} from './NetworkModule.js';
-
-// 纯领域逻辑
-export {buildEvidenceCorrelations} from './signatureDetector.js';
-export {SIGNATURE_HEADER_PATTERN} from './constants.js';
+// Facade & 纯领域逻辑
+export {
+  buildEvidenceCorrelations,
+  isTextualContentType,
+  NetworkModule,
+  sanitizeNetworkHeaders,
+  SENSITIVE_NETWORK_HEADERS,
+  SIGNATURE_HEADER_PATTERN,
+  TEXTUAL_CONTENT_TYPES,
+} from './NetworkModule.js';
 
 // 类型
 export type {
@@ -27,6 +30,9 @@ export type {
   WebSocketFrame,
   WebSocketData,
   NetworkMethodResult,
+  WebSocketMessageOutcome,
+  WebSocketMessagesOutcome,
+  NetworkPageServices,
   // 请求参数与数据
   ListNetworkRequestsParams,
   GetNetworkRequestParams,
@@ -44,7 +50,10 @@ export type {
   ListWebSocketConnectionsData,
   GetWebSocketMessageData,
   GetWebSocketMessagesData,
+  SizeCategory,
+  MessageGroupV2,
   TrafficSummary,
+  WsDecodeMode,
   AnalyzeWebSocketMessagesData,
 } from './NetworkTypes.js';
 

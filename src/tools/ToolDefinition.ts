@@ -39,8 +39,14 @@ import type {
   NetworkOverride,
 } from '../modules/network/NetworkMockManager.js';
 import type {
+  AnalyzeWebSocketMessagesData,
+  GetWebSocketMessageData,
+  GetWebSocketMessagesData,
+  ListWebSocketConnectionsData,
+  NetworkMethodResult,
   RequestInitiator,
   WebSocketData,
+  WebSocketFrame,
 } from '../modules/network/NetworkTypes.js';
 import type {
   ExtendedSnapshotOptions,
@@ -138,6 +144,7 @@ export interface ContextPage {
   captureSnapshot(
     options?: ExtendedSnapshotOptions,
   ): Promise<TextSnapshotResult>;
+  getNetworkModule(): NetworkModule;
   getNetworkRequests(includePreserved?: boolean): HTTPRequest[];
   getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined;
   getNetworkRequestById(reqid: number): HTTPRequest;
@@ -304,15 +311,26 @@ export type ResponseIntent =
     }
   | {
       kind: 'websocket';
-      tooltype:
-        | 'list_websocket_connections'
-        | 'get_websocket_messages'
-        | 'get_websocket_message'
-        | 'analyze_websocket_messages';
-      result: {success: boolean; message: string; data: unknown};
-      rawFrames?: unknown[];
+      tooltype: 'list_websocket_connections';
+      result: NetworkMethodResult<ListWebSocketConnectionsData>;
+    }
+  | {
+      kind: 'websocket';
+      tooltype: 'analyze_websocket_messages';
+      result: NetworkMethodResult<AnalyzeWebSocketMessagesData | null>;
+    }
+  | {
+      kind: 'websocket';
+      tooltype: 'get_websocket_messages';
+      result: NetworkMethodResult<GetWebSocketMessagesData | null>;
+      rawFrames?: WebSocketFrame[];
       filteredIndices?: number[];
-      rawFrame?: unknown;
+    }
+  | {
+      kind: 'websocket';
+      tooltype: 'get_websocket_message';
+      result: NetworkMethodResult<GetWebSocketMessageData | null>;
+      rawFrame?: WebSocketFrame;
     }
   | {
       kind: 'console';
@@ -438,7 +456,6 @@ export type Context = Readonly<{
   getBrowserManager?(): BrowserManager | null;
   getCodeCollector?(): CodeCollector;
   getHookManager?(): HookManager;
-  getNetworkModule?(): NetworkModule;
   isCollectorRunning?(): Promise<boolean>;
   getWasmCollector?(): WasmCollector;
 }>;
@@ -493,6 +510,10 @@ export function definePageTool<Schema extends zod.ZodRawShape>(
     ) {
       return handler(request, response, context);
     }
+    // Legacy test shim: adapts old unit tests that omit `request.page` by
+    // binding `context[prop]` onto a proxied `request.page`. New and migrated
+    // tests should use `createConnectedSession` / `createFakeBrowserPage` in
+    // `tests/unit/helpers/fakeBrowserFixtures.ts`.
     const page = new Proxy(
       {},
       {

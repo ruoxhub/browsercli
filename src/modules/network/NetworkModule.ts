@@ -5,17 +5,14 @@
  */
 
 /**
- * NetworkModule — 网络领域门面。
+ * NetworkModule — 单页网络领域门面。
  *
- * 协调网络请求查询、WebSocket 检查等操作。
- * 方法签名统一为 `(page: NetworkPageServices, params: P) => Promise<NetworkMethodResult<T>>`，
- * 调用方（tool handler）负责传入 `ToolContextProvider`（结构化满足 `NetworkPageServices`）。
- *
- * 设计要点：
- * - 无状态门面（除流量摘要缓存外）。不持有页面/CDP 引用，不直接管理 CDP 会话。
- * - 复用 `NetworkPageServices`（即 `ToolContextProvider`）已建立的网络/WebSocket 收集器。
- * - 流量摘要缓存统一持有于此实例，修复此前 `analyzeMessages` 模块级缓存与
- *   `DefineToolContextFactory` 实例缓存不一致的 bug。
+ * 每个 `BrowserPage` 懒持有绑定自身的 `NetworkModule` 实例：
+ * - 统一收口签名头识别、文本 MIME 判定、请求头脱敏与流量摘要分析；
+ * - 流量摘要缓存使用 `WeakMap<WebSocketData, {frameCount, summary}>`，
+ *   根治多标签页 `wsid` 碰撞、新帧陈旧与关闭后内存泄漏；
+ * - WebSocket 原始帧以强类型伴随字段 `{result, rawFrame?}` / `{result, rawFrames?}` 透传，
+ *   避免工具层越过 seam 二次查页或把原始帧泄露进 `structuredContent`；
  * - 不 import `worker/` 或 `tools/`，避免循环依赖。
  */
 
@@ -24,7 +21,6 @@ import {dirname} from 'node:path';
 
 import type {HTTPRequest, ResourceType} from '../../third_party/index.js';
 
-import {isTextualContentType} from './contentType.js';
 import type {
   AnalyzeWebSocketMessagesData,
   AnalyzeWebSocketMessagesParams,
@@ -32,29 +28,45 @@ import type {
   ClearNetworkRequestsParams,
   GetNetworkRequestData,
   GetNetworkRequestParams,
-  GetWebSocketMessageData,
   GetWebSocketMessageParams,
-  GetWebSocketMessagesData,
   GetWebSocketMessagesParams,
   ListNetworkRequestsData,
   ListNetworkRequestsParams,
   ListWebSocketConnectionsData,
   ListWebSocketConnectionsParams,
+  NetworkEvidenceCorrelation,
   NetworkMethodResult,
-  NetworkRequestData,
   NetworkPageServices,
+  NetworkRequestData,
+  TrafficSummary,
+  WebSocketData,
   WebSocketFrame,
+  WebSocketMessageOutcome,
+  WebSocketMessagesOutcome,
 } from './NetworkTypes.js';
-import {buildEvidenceCorrelations} from './signatureDetector.js';
-import {
-  analyzeWebSocketFramesV2,
-  decodeWsPayload,
-  type TrafficSummary,
-} from './wsAnalyzer.js';
+import {analyzeWebSocketFramesV2, decodeWsPayload} from './wsAnalyzer.js';
 
 const DEFAULT_WAIT_TIMEOUT_MS = 5000;
 const WAIT_POLL_INTERVAL_MS = 50;
 const DEFAULT_GET_BODY_LENGTH = 300;
+
+/**
+ * 签名相关请求头匹配模式。
+ *
+ * 匹配 sign / signature / token / auth / nonce / timestamp 关键字（含连字符/下划线分隔），
+ * 以及 x-sign 前缀头。用于在网络请求中识别签名相关证据。
+ */
+export const SIGNATURE_HEADER_PATTERN =
+  /(^|[-_])(sign|signature|token|auth|nonce|timestamp)([-_]|$)|x-sign/i;
+
+/**
+ * 文本 MIME 片段白名单（刻意用白名单而非黑名单，避免漏掉 wasm / woff / protobuf 等二进制负载）。
+ */
+export const TEXTUAL_CONTENT_TYPES = ['json', 'text', 'javascript'];
+
+export function isTextualContentType(contentType: string): boolean {
+  return TEXTUAL_CONTENT_TYPES.some(token => contentType.includes(token));
+}
 
 export const SENSITIVE_NETWORK_HEADERS = new Set([
   'cookie',
@@ -108,6 +120,39 @@ function getRequestHeaders(request: HTTPRequest): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+/**
+ * 构建签名相关证据关联：扫描请求头中匹配 `SIGNATURE_HEADER_PATTERN` 的字段，
+ * 返回每个匹配请求的 reqid、签名指示符、发起者信息与下一步建议。
+ */
+export function buildEvidenceCorrelations(
+  requests: HTTPRequest[],
+  page: NetworkPageServices,
+): NetworkEvidenceCorrelation[] {
+  return requests
+    .map((request): NetworkEvidenceCorrelation | null => {
+      const reqid = page.getNetworkRequestStableId(request);
+      const headers = getRequestHeaders(request);
+      const signatureIndicators = Object.keys(headers).filter(key =>
+        SIGNATURE_HEADER_PATTERN.test(key),
+      );
+      if (signatureIndicators.length === 0) {
+        return null;
+      }
+
+      return {
+        reqid,
+        signatureIndicators,
+        initiator: page.getRequestInitiator(request),
+        nextSteps: [
+          '调用 get_request_initiator 查看完整调用栈',
+          '调用 break_on_xhr 在请求发送前暂停',
+          '暂停后调用 get_paused_info 和 evaluate_on_callframe 查看局部变量',
+        ],
+      };
+    })
+    .filter((item): item is NetworkEvidenceCorrelation => item !== null);
 }
 
 function serializeRequest(
@@ -171,11 +216,44 @@ function buildFrameData(
 }
 
 /**
- * 网络领域门面。通过 `runtime.networkModule` 访问。
+ * 单页网络领域门面，由所属 `BrowserPage` 懒创建并持有。
  */
 export class NetworkModule {
-  /** 流量摘要缓存：wsid -> TrafficSummary。统一 analyze/getMessages 两路读写。 */
-  private readonly trafficSummaryCache = new Map<number, TrafficSummary>();
+  private readonly page: NetworkPageServices;
+  /** 按连接对象弱引用缓存摘要，并在帧数变化时自动失效重建。 */
+  private trafficSummaryCache = new WeakMap<
+    WebSocketData,
+    {frameCount: number; summary: TrafficSummary}
+  >();
+
+  constructor(page: NetworkPageServices) {
+    this.page = page;
+  }
+
+  /** 页面释放时清空摘要缓存引用。 */
+  clearCaches(): void {
+    this.trafficSummaryCache = new WeakMap();
+  }
+
+  private getOrBuildTrafficSummary(
+    ws: WebSocketData,
+    wsid: number,
+  ): TrafficSummary {
+    const cached = this.trafficSummaryCache.get(ws);
+    if (cached && cached.frameCount === ws.frames.length) {
+      return cached.summary;
+    }
+    const summary = analyzeWebSocketFramesV2(
+      ws.frames,
+      wsid,
+      ws.connection.url,
+    );
+    this.trafficSummaryCache.set(ws, {
+      frameCount: ws.frames.length,
+      summary,
+    });
+    return summary;
+  }
 
   // ─── Network Requests ──────────────────────────────
 
@@ -183,10 +261,10 @@ export class NetworkModule {
    * 列出网络请求。支持资源类型/URL/请求头过滤、分页、等待匹配请求、签名证据关联。
    */
   async listRequests(
-    page: NetworkPageServices,
     params: ListNetworkRequestsParams,
     targetPageIdx = 0,
   ): Promise<NetworkMethodResult<ListNetworkRequestsData>> {
+    const page = this.page;
     try {
       const resultPageIdx = params.pageIdx ?? 0;
       const pageSize = params.pageSize;
@@ -194,7 +272,7 @@ export class NetworkModule {
       const targetPageId = page.id;
 
       if (params.waitForRequest) {
-        const matched = await this.waitForMatchingRequest(page, {
+        const matched = await this.waitForMatchingRequest({
           includeExtensionRequests: params.includeExtensionRequests,
           includePreservedRequests: includePreserved,
           waitForRequest: params.waitForRequest,
@@ -319,21 +397,18 @@ export class NetworkModule {
     }
   }
 
-  private async waitForMatchingRequest(
-    page: NetworkPageServices,
-    options: {
-      includeExtensionRequests?: boolean;
-      includePreservedRequests: boolean;
-      waitForRequest: string;
-      waitTimeoutMs?: number;
-    },
-  ): Promise<boolean> {
+  private async waitForMatchingRequest(options: {
+    includeExtensionRequests?: boolean;
+    includePreservedRequests: boolean;
+    waitForRequest: string;
+    waitTimeoutMs?: number;
+  }): Promise<boolean> {
     const timeoutMs = options.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
     const deadline = Date.now() + timeoutMs;
 
     while (true) {
       const requests = filterExtensionRequests(
-        page.getNetworkRequests(options.includePreservedRequests),
+        this.page.getNetworkRequests(options.includePreservedRequests),
         options.includeExtensionRequests,
       );
       const hasMatch = requests.some(request =>
@@ -353,12 +428,12 @@ export class NetworkModule {
   }
 
   /**
-   * 获取单条网络请求详情（含响应体）。reqid 省略时回退到 DevTools 选中请求。
+   * 获取单条网络请求详情（含响应体）。reqid 省略时返回校验错误。
    */
   async getRequest(
-    page: NetworkPageServices,
     params: GetNetworkRequestParams,
   ): Promise<NetworkMethodResult<GetNetworkRequestData>> {
+    const page = this.page;
     const EMPTY = {
       reqid: 0,
       url: '',
@@ -490,10 +565,10 @@ export class NetworkModule {
    * 清空指定页面的网络请求缓存，stableId 计数器重置。
    */
   clearRequests(
-    page: NetworkPageServices,
-    _params: ClearNetworkRequestsParams,
+    _params: ClearNetworkRequestsParams = {},
     targetPageIdx = 0,
   ): NetworkMethodResult<ClearNetworkRequestsData> {
+    const page = this.page;
     try {
       const before = page.getNetworkRequests(false);
       page.clearNetworkRequests();
@@ -530,9 +605,9 @@ export class NetworkModule {
    * 列出 WebSocket 连接。支持 URL 过滤与分页。
    */
   listWebSockets(
-    page: NetworkPageServices,
     params: ListWebSocketConnectionsParams,
   ): NetworkMethodResult<ListWebSocketConnectionsData> {
+    const page = this.page;
     try {
       let connections = page.getWebSocketConnections(
         params.includePreservedConnections,
@@ -576,51 +651,45 @@ export class NetworkModule {
 
   /**
    * 获取 WebSocket 消息。支持方向/groupId 过滤、分页、内容显示。
-   * groupId 模式下复用 `trafficSummaryCache` 缓存的流量摘要。
+   * 原始帧数组通过伴随字段 `rawFrames` 透传，避免混入 `result` 泄露至 structuredContent。
    */
   async getWebSocketMessages(
-    page: NetworkPageServices,
     params: GetWebSocketMessagesParams,
-  ): Promise<NetworkMethodResult<GetWebSocketMessagesData>> {
+  ): Promise<WebSocketMessagesOutcome> {
     try {
-      const ws = page.getWebSocketConnectionById(params.wsid);
-      let frames = ws.frames;
-
-      if (params.direction && params.direction !== 'both') {
-        frames = frames.filter(f => f.direction === params.direction);
-      }
+      const ws = this.page.getWebSocketConnectionById(params.wsid);
+      const isDirected =
+        params.direction !== undefined && params.direction !== 'both';
+      const frames = isDirected
+        ? ws.frames.filter(f => f.direction === params.direction)
+        : ws.frames;
+      const rawFrames = params.groupId ? ws.frames : frames;
 
       const pageSize = params.pageSize ?? 10;
       const pageIdx = params.pageIdx ?? 0;
 
       if (params.groupId) {
         const groupId = params.groupId.toUpperCase();
-
-        let summary = this.trafficSummaryCache.get(params.wsid);
-        if (!summary) {
-          summary = analyzeWebSocketFramesV2(
-            ws.frames,
-            params.wsid,
-            ws.connection.url,
-          );
-          this.trafficSummaryCache.set(params.wsid, summary);
-        }
+        const summary = this.getOrBuildTrafficSummary(ws, params.wsid);
 
         const indices = summary.groupToIndices.get(groupId);
         if (!indices || indices.length === 0) {
           return {
-            success: false,
-            message: `Group ${groupId} not found or empty. Available groups: ${summary.groups.map(g => g.id).join(', ')}`,
-            data: {
-              wsid: params.wsid,
-              groupId,
-              availableGroups: summary.groups.map(g => g.id),
+            result: {
+              success: false,
+              message: `Group ${groupId} not found or empty. Available groups: ${summary.groups.map(g => g.id).join(', ')}`,
+              data: {
+                wsid: params.wsid,
+                groupId,
+                availableGroups: summary.groups.map(g => g.id),
+              },
             },
+            rawFrames,
           };
         }
 
         let filteredIndices = indices;
-        if (params.direction && params.direction !== 'both') {
+        if (isDirected) {
           filteredIndices = indices.filter(idx => {
             const frame = ws.frames[idx];
             return frame && frame.direction === params.direction;
@@ -640,21 +709,24 @@ export class NetworkModule {
         );
 
         return {
-          success: true,
-          message: `Group ${groupId}: ${filteredIndices.length} messages`,
-          data: {
-            wsid: params.wsid,
-            mode: 'group',
-            groupId,
-            filteredIndices,
-            frames: frameData,
-            pagination: {
-              pageIdx,
-              pageSize,
-              total: filteredIndices.length,
-              totalPages: Math.ceil(filteredIndices.length / pageSize),
+          result: {
+            success: true,
+            message: `Group ${groupId}: ${filteredIndices.length} messages`,
+            data: {
+              wsid: params.wsid,
+              mode: 'group',
+              groupId,
+              filteredIndices,
+              frames: frameData,
+              pagination: {
+                pageIdx,
+                pageSize,
+                total: filteredIndices.length,
+                totalPages: Math.ceil(filteredIndices.length / pageSize),
+              },
             },
           },
+          rawFrames,
         };
       }
 
@@ -663,53 +735,60 @@ export class NetworkModule {
       const frameData = buildFrameData(pageFrames, offset, params.showContent);
 
       return {
-        success: true,
-        message: `Showing ${pageFrames.length} of ${frames.length} frames`,
-        data: {
-          wsid: params.wsid,
-          mode: 'recent',
-          frames: frameData,
-          pagination: {
-            pageIdx,
-            pageSize,
-            total: frames.length,
-            totalPages: Math.ceil(frames.length / pageSize),
+        result: {
+          success: true,
+          message: `Showing ${pageFrames.length} of ${frames.length} frames`,
+          data: {
+            wsid: params.wsid,
+            mode: 'recent',
+            frames: frameData,
+            pagination: {
+              pageIdx,
+              pageSize,
+              total: frames.length,
+              totalPages: Math.ceil(frames.length / pageSize),
+            },
           },
         },
+        rawFrames,
       };
     } catch (error) {
       return {
-        success: false,
-        message: `Error: ${error instanceof Error ? error.message : String(error)}`,
-        data: null,
+        result: {
+          success: false,
+          message: `Error: ${error instanceof Error ? error.message : String(error)}`,
+          data: null,
+        },
       };
     }
   }
 
   /**
    * 获取单条 WebSocket 消息（按帧索引）。
+   * 原始帧通过伴随字段 `rawFrame` 透传，避免混入 `result` 泄露至 structuredContent。
    */
   getWebSocketMessage(
-    page: NetworkPageServices,
     params: GetWebSocketMessageParams,
-  ): NetworkMethodResult<GetWebSocketMessageData> {
+  ): WebSocketMessageOutcome {
     try {
-      const ws = page.getWebSocketConnectionById(params.wsid);
+      const ws = this.page.getWebSocketConnectionById(params.wsid);
       const frameIndex = params.frameIndex;
 
-      if (frameIndex >= ws.frames.length) {
+      if (frameIndex < 0 || frameIndex >= ws.frames.length) {
         return {
-          success: false,
-          message: `Frame index ${frameIndex} out of range. Total frames: ${ws.frames.length}`,
-          data: {
-            wsid: params.wsid,
-            frameIndex,
-            totalFrames: ws.frames.length,
+          result: {
+            success: false,
+            message: `Frame index ${frameIndex} out of range. Total frames: ${ws.frames.length}`,
+            data: {
+              wsid: params.wsid,
+              frameIndex,
+              totalFrames: ws.frames.length,
+            },
           },
         };
       }
 
-      const frame = ws.frames[frameIndex];
+      const frame = ws.frames[frameIndex]!;
       const decoded = decodeWsPayload(
         frame.payloadData,
         frame.opcode,
@@ -717,53 +796,48 @@ export class NetworkModule {
       );
 
       return {
-        success: true,
-        message: `Frame ${frameIndex} (${frame.direction}, opcode=${frame.opcode})`,
-        data: {
-          wsid: params.wsid,
-          frameIndex,
-          frame: {
-            direction: frame.direction,
-            timestamp: frame.timestamp,
-            timestampISO: new Date(frame.timestamp).toISOString(),
-            opcode: frame.opcode,
-            payloadSize: frame.payloadData.length,
-            payloadPreview: frame.payloadData.slice(0, 500),
-            decodeType: decoded.decodeType,
-            ...(decoded.decodedJson !== undefined && {
-              decodedJson: decoded.decodedJson,
-            }),
+        result: {
+          success: true,
+          message: `Frame ${frameIndex} (${frame.direction}, opcode=${frame.opcode})`,
+          data: {
+            wsid: params.wsid,
+            frameIndex,
+            frame: {
+              direction: frame.direction,
+              timestamp: frame.timestamp,
+              timestampISO: new Date(frame.timestamp).toISOString(),
+              opcode: frame.opcode,
+              payloadSize: frame.payloadData.length,
+              payloadPreview: frame.payloadData.slice(0, 500),
+              decodeType: decoded.decodeType,
+              ...(decoded.decodedJson !== undefined && {
+                decodedJson: decoded.decodedJson,
+              }),
+            },
           },
         },
+        rawFrame: frame,
       };
     } catch (error) {
       return {
-        success: false,
-        message: `Error: ${error instanceof Error ? error.message : String(error)}`,
-        data: null,
+        result: {
+          success: false,
+          message: `Error: ${error instanceof Error ? error.message : String(error)}`,
+          data: null,
+        },
       };
     }
   }
 
   /**
-   * 分析 WebSocket 消息，按模式/指纹分组。结果缓存到 `trafficSummaryCache`。
+   * 分析 WebSocket 消息，按模式/指纹分组。结果按连接对象弱引用缓存。
    */
   async analyzeWebSocketMessages(
-    page: NetworkPageServices,
     params: AnalyzeWebSocketMessagesParams,
-  ): Promise<NetworkMethodResult<AnalyzeWebSocketMessagesData>> {
+  ): Promise<NetworkMethodResult<AnalyzeWebSocketMessagesData | null>> {
     try {
-      const ws = page.getWebSocketConnectionById(params.wsid);
-
-      // Always analyze full frames so cached group indices stay valid
-      // regardless of direction. getWebSocketMessages relies on these
-      // indices being relative to ws.frames, not a filtered subset.
-      const summary = analyzeWebSocketFramesV2(
-        ws.frames,
-        params.wsid,
-        ws.connection.url,
-      );
-      this.trafficSummaryCache.set(params.wsid, summary);
+      const ws = this.page.getWebSocketConnectionById(params.wsid);
+      const summary = this.getOrBuildTrafficSummary(ws, params.wsid);
 
       let groups = summary.groups.map(g => ({
         id: g.id,

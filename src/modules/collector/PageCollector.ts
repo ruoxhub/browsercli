@@ -11,6 +11,7 @@ export abstract class PageCollector<T extends {stableId: number}> {
   protected readonly maxNavigationSaved: number;
 
   private frameNavHandlers = new WeakMap<Page, (frame: Frame) => void>();
+  private attachedPages = new Set<Page>();
   private contextPageHandler: ((page: Page) => void) | null = null;
   private context: BrowserContext | null = null;
   private cdpSessions = new WeakMap<Page, CDPSession>();
@@ -39,6 +40,7 @@ export abstract class PageCollector<T extends {stableId: number}> {
     this.idGenerators.set(page, this.createIdGenerator());
     const navigations: T[][] = [[]];
     this.storage.set(page, navigations);
+    this.attachedPages.add(page);
     this.attachListeners(page, navigations);
 
     const onFrameNavigated = (frame: Frame): void => {
@@ -114,11 +116,18 @@ export abstract class PageCollector<T extends {stableId: number}> {
     this.cdpSessions.delete(page);
     this.pendingSameDocNavs.delete(page);
     if (cdpSession) void cdpSession.detach().catch(() => undefined);
+    this.attachedPages.delete(page);
     this.storage.delete(page);
     this.idGenerators.delete(page);
   }
 
   startContextCollection(context: BrowserContext): void {
+    // 幂等：同一 context 重复启动时不重复注册监听器。
+    if (this.context === context && this.contextPageHandler) return;
+    // context 切换（重连/重启）时先释放旧监听与旧页面采集状态。
+    if (this.context || this.contextPageHandler) {
+      this.dispose();
+    }
     this.context = context;
     for (const page of context.pages()) this.attachToPage(page);
     const onPage = (page: Page): void => this.attachToPage(page);
@@ -127,19 +136,26 @@ export abstract class PageCollector<T extends {stableId: number}> {
   }
 
   dispose(): void {
-    if (this.contextPageHandler && this.context)
+    if (this.contextPageHandler && this.context) {
       this.context.off('page', this.contextPageHandler);
+    }
     this.contextPageHandler = null;
+    const pagesToDetach = new Set<Page>(this.attachedPages);
     if (this.context) {
-      let pages: Page[] = [];
       try {
-        pages = this.context.pages();
+        for (const page of this.context.pages()) {
+          pagesToDetach.add(page);
+        }
       } catch {
         /* closed */
       }
-      for (const page of pages) this.detachFromPage(page);
     }
+    for (const page of pagesToDetach) this.detachFromPage(page);
     this.context = null;
+  }
+
+  hasPage(page: Page): boolean {
+    return this.storage.has(page);
   }
 
   getData(page: Page, includeHistory = false): T[] {
@@ -152,22 +168,20 @@ export abstract class PageCollector<T extends {stableId: number}> {
     return data;
   }
 
-  getNavigations(page: Page): T[][] | undefined {
-    return this.storage.get(page);
-  }
-
-  getById(id: number, pages: Page[]): T | undefined {
-    return this.findBy(pages, item => item.stableId === id);
-  }
-
-  findBy(pages: Page[], predicate: (item: T) => boolean): T | undefined {
-    for (const page of pages) {
-      for (const nav of this.storage.get(page) ?? []) {
-        const found = nav.find(predicate);
-        if (found) return found;
-      }
+  getById(page: Page, id: number): T | undefined {
+    for (const nav of this.storage.get(page) ?? []) {
+      const found = nav.find(item => item.stableId === id);
+      if (found) return found;
     }
     return undefined;
+  }
+
+  findStableId(page: Page, predicate: (item: T) => boolean): number {
+    for (const nav of this.storage.get(page) ?? []) {
+      const found = nav.find(predicate);
+      if (found) return found.stableId;
+    }
+    return -1;
   }
 
   clear(page: Page): void {
@@ -176,14 +190,6 @@ export abstract class PageCollector<T extends {stableId: number}> {
     navigations.length = 0;
     navigations.push([]);
     this.idGenerators.set(page, this.createIdGenerator());
-  }
-
-  seedPageData(page: Page, navigations: T[][]): void {
-    const existing = this.storage.get(page);
-    if (existing) {
-      existing.length = 0;
-      existing.push(...navigations);
-    } else this.storage.set(page, navigations);
   }
 
   protected createIdGenerator(): () => number {

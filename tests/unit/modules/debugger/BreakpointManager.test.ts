@@ -7,6 +7,10 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {BreakpointManager} from '../../../../src/modules/debugger/BreakpointManager.js';
+import {DebuggerManager} from '../../../../src/modules/debugger/DebuggerManager.js';
+import {SourceIndex} from '../../../../src/modules/debugger/SourceIndex.js';
+import type {CDPSession} from '../../../../src/third_party/index.js';
+import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
 
 interface MockSession {
   send: (method: string, params?: unknown) => Promise<unknown>;
@@ -221,6 +225,127 @@ describe('BreakpointManager', () => {
 
     assert.deepStrictEqual(mgr.getBreakpoint('bp-modern')?.resolvedLocations, [
       {scriptId: 's100', lineNumber: 10, columnNumber: 4},
+    ]);
+  });
+
+  it('setXhrBreakpoint and removeXhrBreakpoint dispatch DOMDebugger CDP commands', async () => {
+    const session = makeSession();
+    const mgr = new BreakpointManager(() => session as any);
+
+    await mgr.setXhrBreakpoint('/api/sign');
+    await mgr.removeXhrBreakpoint('/api/sign');
+
+    assert.deepStrictEqual(session.calls, [
+      {method: 'DOMDebugger.setXHRBreakpoint', params: {url: '/api/sign'}},
+      {method: 'DOMDebugger.removeXHRBreakpoint', params: {url: '/api/sign'}},
+    ]);
+  });
+
+  it('DebuggerManager coordinates 0-based CDP lines and 1-based CLI outputs across single-line and multiline scripts', async () => {
+    const singleLine = 'var a=1;function computeToken(x){return x+1;}';
+    const multiLine =
+      'const header = 1;\nfunction signPayload(p) {\n  return p;\n}\n';
+    const sources: Record<string, string> = {
+      's-min': singleLine,
+      's-multi': multiLine,
+    };
+    const cdpCalls: Array<{method: string; params?: unknown}> = [];
+    const listeners: Record<string, Array<(p: unknown) => void>> = {};
+    const session = {
+      on: (event: string, fn: (p: unknown) => void) => {
+        (listeners[event] ??= []).push(fn);
+      },
+      off: () => undefined,
+      detach: async () => undefined,
+      send: async (method: string, params?: Record<string, unknown>) => {
+        cdpCalls.push({method, params});
+        if (method === 'Debugger.searchInContent') {
+          const sid = String(params?.scriptId ?? '');
+          const q = String(params?.query ?? '');
+          const src = sources[sid] ?? '';
+          return {
+            result: src.includes(q) ? [{lineNumber: 0, lineContent: src}] : [],
+          };
+        }
+        if (method === 'Debugger.getScriptSource') {
+          return {scriptSource: sources[String(params?.scriptId ?? '')] ?? ''};
+        }
+        if (method === 'Debugger.setBreakpointByUrl') {
+          return {breakpointId: `bp-${cdpCalls.length}`, locations: []};
+        }
+        return {};
+      },
+    };
+
+    const dm = new DebuggerManager({
+      getActivePage: async () => ({}) as never,
+    });
+
+    await assert.rejects(
+      () =>
+        dm.installFunctionTrace({
+          target: 'computeToken',
+          logArgs: true,
+          logStack: false,
+        }),
+      (err: unknown) =>
+        err instanceof ToolError && err.code === ErrorCodes.PREREQUISITE,
+    );
+
+    await dm.enable(session as unknown as CDPSession);
+    for (const fn of listeners['Debugger.scriptParsed'] ?? []) {
+      fn({
+        scriptId: 's-min',
+        url: 'https://example.com/min.js',
+        startLine: 0,
+        startColumn: 0,
+        endLine: 0,
+        endColumn: singleLine.length,
+      });
+      fn({
+        scriptId: 's-multi',
+        url: 'https://example.com/app.js',
+        startLine: 0,
+        startColumn: 0,
+        endLine: 4,
+        endColumn: 0,
+      });
+    }
+
+    const index = new SourceIndex({getLive: async () => dm});
+    const searched = await index.search({
+      query: 'computeToken',
+      source: 'live',
+    });
+    const searchMatches = searched.data.matches as Array<{lineNumber: number}>;
+    assert.strictEqual(searchMatches[0]?.lineNumber, 1);
+
+    const bpMin = await dm.setBreakpointByText({
+      text: 'computeToken',
+      occurrence: 1,
+    });
+    assert.strictEqual(bpMin.lineNumber, 1);
+    assert.strictEqual(bpMin.columnNumber, singleLine.indexOf('computeToken'));
+    assert.ok(bpMin.contextPreview?.includes('computeToken'));
+
+    const traceMulti = await dm.installFunctionTrace({
+      target: 'signPayload',
+      logArgs: true,
+      logStack: true,
+    });
+    assert.strictEqual(traceMulti.lineNumber, 2);
+    assert.strictEqual(traceMulti.columnNumber, 'function signPayload('.length);
+    assert.strictEqual(traceMulti.mode, 'pause on call');
+
+    const bpCalls = cdpCalls
+      .filter(c => c.method === 'Debugger.setBreakpointByUrl')
+      .map(c => {
+        const p = c.params as {lineNumber: number; columnNumber: number};
+        return {lineNumber: p.lineNumber, columnNumber: p.columnNumber};
+      });
+    assert.deepStrictEqual(bpCalls, [
+      {lineNumber: 0, columnNumber: singleLine.indexOf('computeToken')},
+      {lineNumber: 1, columnNumber: 'function signPayload('.length},
     ]);
   });
 });

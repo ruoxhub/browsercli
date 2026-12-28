@@ -6,12 +6,52 @@
 import type {CDPSession} from '../../third_party/index.js';
 import {logger} from '../../utils/logger.js';
 
+import type {SourceIndex} from './SourceIndex.js';
 import type {
   BreakpointInfo,
   BreakpointLocation,
   DebuggerBreakpointResolvedEvent,
   Location,
 } from './types.js';
+
+export const MINIFIED_LINE_THRESHOLD = 100_000;
+
+export interface SetBreakpointByTextParams {
+  text: string;
+  urlFilter?: string;
+  occurrence: number;
+  condition?: string;
+}
+
+export interface SetBreakpointByTextResult {
+  breakpointId: string;
+  url: string;
+  lineNumber: number;
+  columnNumber: number;
+  condition: string | null;
+  contextPreview: string | null;
+  hint: string;
+}
+
+export interface InstallFunctionTraceParams {
+  target: string;
+  urlFilter?: string;
+  logArgs: boolean;
+  logStack: boolean;
+  hookId?: string;
+}
+
+export interface InstallFunctionTraceResult {
+  traceId: string;
+  target: string;
+  breakpointId: string;
+  url: string;
+  lineNumber: number;
+  columnNumber: number;
+  mode: string;
+  hint: string;
+  stopCommand: string;
+}
 
 export class BreakpointManager {
   private breakpoints = new Map<string, BreakpointInfo>();
@@ -165,6 +205,107 @@ export class BreakpointManager {
       breakpointId,
     });
     this.breakpoints.delete(breakpointId);
+  }
+
+  async setXhrBreakpoint(url: string): Promise<void> {
+    await this.getCDPSession().send('DOMDebugger.setXHRBreakpoint', {url});
+  }
+
+  async removeXhrBreakpoint(url: string): Promise<void> {
+    await this.getCDPSession().send('DOMDebugger.removeXHRBreakpoint', {url});
+  }
+
+  async setBreakpointByText(
+    sourceIndex: SourceIndex,
+    params: SetBreakpointByTextParams,
+  ): Promise<SetBreakpointByTextResult> {
+    const {text, urlFilter, occurrence, condition} = params;
+    const anchor = await sourceIndex.resolveTextAnchor({
+      kind: 'text',
+      text,
+      urlFilter,
+      occurrence,
+      toolName: 'set_breakpoint_on_text',
+    });
+
+    const breakpointInfo = await this.setBreakpointByUrl({
+      url: anchor.url,
+      lineNumber: anchor.cdpLine,
+      columnNumber: anchor.columnNumber,
+      condition,
+    });
+
+    return {
+      breakpointId: breakpointInfo.breakpointId,
+      url: anchor.url,
+      lineNumber: anchor.lineNumber,
+      columnNumber: anchor.columnNumber,
+      condition: condition || null,
+      contextPreview: anchor.contextPreview,
+      hint: '如果执行卡住，先运行 resume。如果总是在同一位置暂停，移除断点后改用 trace_function 或 create_hook(type="function", inject=true)。',
+    };
+  }
+
+  async installFunctionTrace(
+    sourceIndex: SourceIndex,
+    params: InstallFunctionTraceParams,
+  ): Promise<InstallFunctionTraceResult> {
+    const {target, urlFilter, logArgs, logStack, hookId} = params;
+    const patterns = [
+      `function ${target}`,
+      `${target}=function`,
+      `${target} = function`,
+      `${target}=(`,
+      `${target} = (`,
+      `${target}(`,
+      `${target}:function`,
+      `${target}: function`,
+    ];
+
+    const anchor = await sourceIndex.resolveTextAnchor({
+      kind: 'patterns',
+      target,
+      patterns,
+      urlFilter,
+      maxLineLength: MINIFIED_LINE_THRESHOLD,
+      toolName: 'trace_function',
+    });
+
+    const traceLabel = JSON.stringify(
+      `[Trace ${hookId || target}] ${target} called`,
+    );
+    const logParts = [traceLabel];
+    if (logArgs) {
+      logParts.push(`'args:'`);
+      logParts.push(`JSON.stringify(Array.from(arguments)).slice(0,500)`);
+    }
+    if (logStack) {
+      logParts.push(`'stack:'`);
+      logParts.push(
+        `new Error().stack?.split('\\n').slice(2, 6).map(s => s.trim())`,
+      );
+    }
+    const logExpr = `console.log(${logParts.join(', ')})`;
+    const condition = logStack ? logExpr : `(${logExpr}, false)`;
+
+    const breakpointInfo = await this.setBreakpointByUrl({
+      url: anchor.url,
+      lineNumber: anchor.cdpLine,
+      columnNumber: anchor.columnNumber,
+      condition,
+    });
+
+    return {
+      traceId: hookId || target,
+      target,
+      breakpointId: breakpointInfo.breakpointId,
+      url: anchor.url,
+      lineNumber: anchor.lineNumber,
+      columnNumber: anchor.columnNumber,
+      mode: logStack ? 'pause on call' : 'Log only (no pause)',
+      hint: '调用将被记录到控制台。使用 list_console_messages 查看。',
+      stopCommand: `remove_breakpoint(breakpointId: "${breakpointInfo.breakpointId}")`,
+    };
   }
 
   listBreakpoints(): BreakpointInfo[] {

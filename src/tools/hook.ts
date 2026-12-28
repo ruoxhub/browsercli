@@ -4,15 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {evaluateInPageRuntime} from '../modules/debugger/evaluateInPageRuntime.js';
 import {
-  readHookStore,
-  toHookRecordArray,
-} from '../modules/hook/HookRecordAnalyzer.js';
-import {
-  createPageHookStorageAdapter,
   HookManager,
-  type PageHookStorageAdapter,
   type RegisterPersistentHookResult,
 } from '../modules/hook/index.js';
 import {type Frame, zod} from '../third_party/index.js';
@@ -21,6 +14,18 @@ import {createToolError, ErrorCodes, getErrorMessage} from '../utils/errors.js';
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import {defineBrowserTool, definePageTool} from './ToolDefinition.js';
+
+function resolveTargetFrame(page?: {
+  getSelectedFrameOrNull(): Frame | null;
+  rawPage: {mainFrame(): Frame};
+}): Frame | undefined {
+  if (!page) return undefined;
+  try {
+    return page.getSelectedFrameOrNull() ?? page.rawPage.mainFrame();
+  } catch {
+    return undefined;
+  }
+}
 
 // ─── types.ts ────────────────────────────────────────────
 
@@ -163,11 +168,15 @@ export const createHook = definePageTool({
           );
         }
         if (!persistent) {
-          await evaluateInPageRuntime(
-            request.page.getSelectedFrameOrNull() ??
-              request.page.rawPage.mainFrame(),
-            result.script,
-          );
+          const frame = resolveTargetFrame(request.page);
+          if (!frame) {
+            throw createToolError(
+              ErrorCodes.PAGE_REQUIRED,
+              'inject=true 需要选中页面，请先调用 new_page 或 select_page',
+              {toolName: 'create_hook'},
+            );
+          }
+          await hookManager.injectPageHook(frame, result.script);
           injected = true;
         } else {
           const browserContext = context.getBrowserContext();
@@ -266,49 +275,12 @@ export const getHookData = definePageTool({
     }
 
     try {
-      let storeSnapshot: Record<string, unknown[]> = {};
-      try {
-        const frame =
-          request.page.getSelectedFrameOrNull() ??
-          request.page.rawPage.mainFrame();
-        const browserData = await readHookStore(frame, hookId);
-
-        // 同步到单页 PageHookStore 与 HookManager
-        for (const [id, records] of Object.entries(browserData)) {
-          pageHookStore?.clear(id);
-          hookManager?.clearRecords(id);
-          for (const record of toHookRecordArray(records)) {
-            const normalizedRecord = {
-              hookId: id,
-              timestamp:
-                typeof record.timestamp === 'number'
-                  ? record.timestamp
-                  : Date.now(),
-              ...record,
-            };
-            pageHookStore?.add(id, normalizedRecord);
-            hookManager?.addRecord(id, normalizedRecord);
-          }
-        }
-        storeSnapshot = browserData;
-      } catch {
-        // 浏览器不可用，优先从单页 PageHookStore、再从 HookManager 读取已有数据
-        const allIds = hookId
-          ? [hookId]
-          : Array.from(
-              new Set([
-                ...(pageHookStore?.getHookIds() ?? []),
-                ...(hookManager?.getAllKnownHookIds() ?? []),
-              ]),
-            );
-        for (const id of allIds) {
-          const pageRecords = pageHookStore?.get(id) ?? [];
-          storeSnapshot[id] =
-            pageRecords.length > 0
-              ? pageRecords
-              : (hookManager?.getRecords(id) ?? []);
-        }
-      }
+      const manager = hookManager ?? new HookManager();
+      const storeSnapshot = await manager.syncHookData({
+        hookId,
+        target: resolveTargetFrame(request.page),
+        pageHookStore,
+      });
 
       const filters = {type, event, phase, preserveEmpty: Boolean(hookId)};
       response.emit({
@@ -394,11 +366,15 @@ export const injectHook = definePageTool({
       if (!persistent) {
         // 必须走页面默认 world：frame.evaluate 落在 Playwright 隔离 world，
         // 注入的 Hook 读不到也改不了页面自己的 window。
-        await evaluateInPageRuntime(
-          request.page.getSelectedFrameOrNull() ??
-            request.page.rawPage.mainFrame(),
-          script,
-        );
+        const frame = resolveTargetFrame(request.page);
+        if (!frame) {
+          throw createToolError(
+            ErrorCodes.PAGE_REQUIRED,
+            'inject_hook 需要选中页面，请先调用 new_page 或 select_page',
+            {toolName: 'inject_hook'},
+          );
+        }
+        await (hookManager ?? new HookManager()).injectPageHook(frame, script);
         const data = {...base, ranOnCurrentFrame: true};
         response.emit({
           kind: 'hook',
@@ -545,17 +521,6 @@ export const listCreatedHooks = definePageTool({
     // 也能被完整列出（修复：此前浏览器与进程内 Hook 未合并展示）。
     const syncFromBrowser = request.params.syncFromBrowser ?? true;
     const hookManager = context.getHookManager?.() ?? new HookManager();
-    let adapter: PageHookStorageAdapter | undefined;
-    if (syncFromBrowser) {
-      try {
-        const frame =
-          request.page.getSelectedFrameOrNull() ??
-          request.page.rawPage.mainFrame();
-        adapter = createPageHookStorageAdapter(frame);
-      } catch {
-        // 浏览器不可用，跳过同步，仅返回进程内 HookManager 数据
-      }
-    }
 
     try {
       const result = await hookManager.listHooks({
@@ -565,7 +530,7 @@ export const listCreatedHooks = definePageTool({
         type,
         event,
         phase,
-        adapter,
+        target: syncFromBrowser ? resolveTargetFrame(request.page) : undefined,
       });
       response.emit({
         kind: 'hook',
@@ -620,23 +585,11 @@ export const removeHook = definePageTool({
       });
     }
 
-    let adapter: PageHookStorageAdapter | undefined;
-    if (cleanBrowser && request.page) {
-      try {
-        const frame =
-          request.page.getSelectedFrameOrNull() ??
-          request.page.rawPage.mainFrame();
-        adapter = createPageHookStorageAdapter(frame);
-      } catch {
-        // 页面可能已关闭、调试器暂停或不可用，忽略浏览器端清理错误
-      }
-    }
-
     const {removed, restored, browserCleaned} = await hookManager.removeHook(
       hookId,
       {
         cleanBrowser,
-        adapter,
+        target: cleanBrowser ? resolveTargetFrame(request.page) : undefined,
         pageHookStore: request.page?.getHookStore(),
       },
     );

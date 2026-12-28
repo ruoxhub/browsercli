@@ -37,7 +37,6 @@ import {
   getToolMeta,
 } from '../tools/tools-meta.js';
 
-import {connectBrowser} from './BrowserConnectionManager.js';
 import {JobStore} from './JobStore.js';
 import {SessionContext} from './SessionContext.js';
 import {ToolExecutor} from './ToolExecutor.js';
@@ -190,15 +189,12 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   const sessionConfig = seedConfig(plan);
   const configWatcher = startDaemonConfigWatcher(sessionConfig);
 
-  // 2. 直接构造两层聚合根 SessionContext（显式注入 SessionConfig）
-  const session = new SessionContext({sessionConfig});
-  const browserManager = session.getOrCreateBrowserManager();
-  await session.init();
-
-  session.setBrowserConnector(async () => {
-    await connectBrowser(session, sessionConfig.toBrowserManagerConfig());
-    return session.getBrowser();
+  // 2. 直接构造两层聚合根 SessionContext（显式注入 SessionConfig 与自动连接策略）
+  const session = new SessionContext({
+    sessionConfig,
+    autoConnectBrowser: true,
   });
+  await session.init();
 
   const toolExecutor = new ToolExecutor({session});
   await ensureToolsMeta().catch(err =>
@@ -226,7 +222,6 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
 
   const socketPath = makePipePath(info.workspaceDirHash, plan.session);
   const gracefulShutdown = createGracefulShutdown({
-    browserManager,
     contextProvider: session,
   });
 

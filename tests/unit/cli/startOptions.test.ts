@@ -7,10 +7,13 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import yargs from 'yargs';
+
 import {
   buildBrowserConnectOptions,
   hasExplicitBrowserFlags,
   serializeStartFlags,
+  START_YARGS_OPTIONS,
 } from '../../../src/cli/startOptions.js';
 import {validateSessionConfig} from '../../../src/config/schema.js';
 
@@ -123,7 +126,7 @@ describe('startOptions', () => {
     );
     assert.throws(
       () => buildBrowserConnectOptions({channel: 'invalid-browser'}, {}, {}),
-      /不支持的浏览器 channel/,
+      /无效的 channel 值/,
     );
   });
 
@@ -144,5 +147,42 @@ describe('startOptions', () => {
     assert.equal(valid.workerEntry, '/opt/worker.js');
     assert.equal(valid.isolate_workspace, true);
     assert.equal(valid.outputFormat, 'toon');
+  });
+
+  it('forward-projects idempotent coerce so yargs.strict() fails fast before ensureDaemon', () => {
+    const parser = (args: string[]) =>
+      yargs(args)
+        .options(START_YARGS_OPTIONS)
+        .strict()
+        .fail(false)
+        .exitProcess(false)
+        .parseSync();
+
+    const parsed = parser([
+      '--browser-url=127.0.0.1:9222',
+      '--ws-headers={"Authorization":"Bearer tok"}',
+      '--viewport=1280x720',
+      '--chrome-arg=--no-sandbox,--disable-gpu',
+      '--chrome-arg=--mute-audio',
+    ]);
+    assert.equal(parsed.browserUrl, 'http://127.0.0.1:9222');
+    assert.deepEqual(parsed.wsHeaders, {Authorization: 'Bearer tok'});
+    assert.deepEqual(parsed.viewport, {width: 1280, height: 720});
+    assert.deepEqual(parsed.chromeArg, [
+      '--no-sandbox',
+      '--disable-gpu',
+      '--mute-audio',
+    ]);
+
+    // Idempotent downstream consumption through buildBrowserConnectOptions
+    const body = buildBrowserConnectOptions(parsed, {}, {});
+    assert.equal(body.browserURL, 'http://127.0.0.1:9222');
+    assert.deepEqual(body.viewport, {width: 1280, height: 720});
+    assert.deepEqual(body.wsHeaders, {Authorization: 'Bearer tok'});
+
+    // Invalid flags must throw at parse time (before ensureDaemon restarts anything)
+    assert.throws(() => parser(['--browser-url=ftp://invalid']), /must use/);
+    assert.throws(() => parser(['--viewport=bad']), /宽x高/);
+    assert.throws(() => parser(['--ws-headers={"A":1}']), /字符串键值对象/);
   });
 });

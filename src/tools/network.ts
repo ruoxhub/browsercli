@@ -47,11 +47,12 @@ export const analyzeWebSocketMessages = definePageTool({
       .optional()
       .describe('仅分析该方向的消息。'),
   },
-  handler: async (request, response, context) => {
-    const result = await context.getNetworkModule!().analyzeWebSocketMessages(
-      request.page,
-      request.params as AnalyzeWebSocketMessagesParams,
-    );
+  handler: async (request, response) => {
+    const result = await request.page
+      .getNetworkModule()
+      .analyzeWebSocketMessages(
+        request.params as AnalyzeWebSocketMessagesParams,
+      );
     response.emit({
       kind: 'websocket',
       tooltype: 'analyze_websocket_messages',
@@ -74,11 +75,9 @@ export const clearNetworkRequests = definePageTool({
   handler: async (request, response, context) => {
     const pages = context.getPages?.() ?? [];
     const pageIdx = pages.indexOf(request.page.rawPage);
-    const result = context.getNetworkModule!().clearRequests(
-      request.page,
-      request.params,
-      pageIdx >= 0 ? pageIdx : 0,
-    );
+    const result = request.page
+      .getNetworkModule()
+      .clearRequests(request.params, pageIdx >= 0 ? pageIdx : 0);
     response.emit({
       kind: 'network',
       ...result,
@@ -110,19 +109,11 @@ export const getWebSocketMessage = definePageTool({
         '解码模式：auto 自动识别，protobuf 按 protobuf 解析，json 提取 JSON，raw 原样。',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const wsParams = request.params as GetWebSocketMessageParams;
-    const result = context.getNetworkModule!().getWebSocketMessage(
-      request.page,
-      wsParams,
-    );
-    let rawFrame: unknown;
-    try {
-      const ws = request.page.getWebSocketConnectionById(wsParams.wsid);
-      rawFrame = ws.frames[wsParams.frameIndex];
-    } catch {
-      rawFrame = undefined;
-    }
+    const {result, rawFrame} = request.page
+      .getNetworkModule()
+      .getWebSocketMessage(wsParams);
     response.emit({
       kind: 'websocket',
       tooltype: 'get_websocket_message',
@@ -176,7 +167,7 @@ export const getWebSocketMessages = definePageTool({
         '设为 true 显示完整消息负载。默认 false（仅摘要），以避免输出过大的二进制内容。',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const raw = request.params;
     const params: GetWebSocketMessagesParams = {
       wsid: raw.wsid,
@@ -188,20 +179,9 @@ export const getWebSocketMessages = definePageTool({
         | boolean
         | undefined,
     };
-    const result = await context.getNetworkModule!().getWebSocketMessages(
-      request.page,
-      params,
-    );
-    let rawFrames: unknown[] | undefined;
-    try {
-      const ws = request.page.getWebSocketConnectionById(params.wsid);
-      rawFrames =
-        params.direction && params.direction !== 'both' && !params.groupId
-          ? ws.frames.filter(f => f.direction === params.direction)
-          : ws.frames;
-    } catch {
-      rawFrames = undefined;
-    }
+    const {result, rawFrames} = await request.page
+      .getNetworkModule()
+      .getWebSocketMessages(params);
     response.emit({
       kind: 'websocket',
       tooltype: 'get_websocket_messages',
@@ -252,11 +232,10 @@ export const getNetworkRequest = definePageTool({
         '是否包含敏感请求/响应头原文（cookie、set-cookie、authorization、proxy-authorization）；默认脱敏。',
       ),
   },
-  handler: async (request, response, context) => {
-    const result = await context.getNetworkModule!().getRequest(
-      request.page,
-      request.params,
-    );
+  handler: async (request, response) => {
+    const result = await request.page
+      .getNetworkModule()
+      .getRequest(request.params);
     response.emit({
       kind: 'network',
       ...result,
@@ -299,11 +278,10 @@ export const listWebSocketConnections = definePageTool({
       .optional()
       .describe('设为 true 可返回最近 3 次导航期间保留的连接。'),
   },
-  handler: async (request, response, context) => {
-    const result = context.getNetworkModule!().listWebSockets(
-      request.page,
-      request.params,
-    );
+  handler: async (request, response) => {
+    const result = request.page
+      .getNetworkModule()
+      .listWebSockets(request.params);
     response.emit({
       kind: 'websocket',
       tooltype: 'list_websocket_connections',
@@ -377,11 +355,9 @@ export const listNetworkRequests = definePageTool({
   handler: async (request, response, context) => {
     const pages = context.getPages?.() ?? [];
     const pageIdx = pages.indexOf(request.page.rawPage);
-    const result = await context.getNetworkModule!().listRequests(
-      request.page,
-      request.params,
-      pageIdx >= 0 ? pageIdx : 0,
-    );
+    const result = await request.page
+      .getNetworkModule()
+      .listRequests(request.params, pageIdx >= 0 ? pageIdx : 0);
     response.emit({
       kind: 'network',
       ...result,

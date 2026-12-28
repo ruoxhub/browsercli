@@ -329,9 +329,9 @@ describe('tools extended coverage', () => {
       }),
     };
 
-    const networkModule = new NetworkModule();
     const selectedPage = {};
     const context: any = {
+      id: 'page-1',
       getPages: () => [selectedPage],
       getSelectedPage: () => selectedPage,
       resolvePage: (selector: any) => ({
@@ -347,6 +347,11 @@ describe('tools extended coverage', () => {
       getNetworkRequests: () => [mockRequest as any],
       getNetworkRequestById: (_id: number) => mockRequest as any,
       getNetworkRequestStableId: (_request: any) => 12,
+      getWebSocketConnections: () => [],
+      getWebSocketConnectionById: () => {
+        throw new Error('unused');
+      },
+      getWebSocketStableId: () => -1,
       getRequestInitiator: (_request: any) => ({
         type: 'script',
         stack: {
@@ -364,6 +369,7 @@ describe('tools extended coverage', () => {
       getDevToolsData: async () => ({cdpRequestId: 'abc'}),
       resolveCdpRequestId: (id: string) => (id === 'abc' ? 12 : undefined),
     };
+    const networkModule = new NetworkModule(context);
 
     await listNetworkRequests.handler(
       {

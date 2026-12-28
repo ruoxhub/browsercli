@@ -17,14 +17,13 @@ function createPage(onClear: () => void): NetworkPageServices {
 
 describe('clearNetworkRequests single-page contract', () => {
   it('clears only the acting page', async () => {
-    const networkModule = new NetworkModule();
     let cleared = 0;
-    const result = await networkModule.clearRequests(
+    const networkModule = new NetworkModule(
       createPage(() => {
         cleared++;
       }),
-      {},
     );
+    const result = networkModule.clearRequests({});
 
     assert.equal(result.success, true);
     assert.equal(cleared, 1);

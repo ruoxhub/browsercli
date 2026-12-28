@@ -4,14 +4,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {createFakeBrowserPage} from '../../helpers/fakeBrowserFixtures.js';
+import {
+  createConnectedSession,
+  createFakeBrowserPage,
+} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import type {Browser, BrowserContext, Page} from 'patchright';
+import type {BrowserContext, Page} from 'patchright';
 
 import {checkBrowserHealth} from '../../../../src/tools/page.js';
-import {SessionContext} from '../../../../src/worker/SessionContext.js';
 import {ToolResponseAccumulator} from '../../../../src/worker/ToolResponse.js';
 
 interface HealthCheckPayload {
@@ -51,51 +53,18 @@ function createFakePage(
   };
 }
 
-function createConnectedContext(
-  pagesProvider: () => Page[],
-  contextRef?: {current?: BrowserContext},
-): {
-  browser: Browser;
-  context: BrowserContext;
-} {
-  const cdpClient = {
-    on: () => undefined,
-    off: () => undefined,
-    send: async () => ({}),
-    detach: async () => undefined,
-  };
-  const context = {
-    pages: pagesProvider,
-    newCDPSession: async () => cdpClient,
-    on: () => undefined,
-    off: () => undefined,
-  } as unknown as BrowserContext;
-  if (contextRef) {
-    contextRef.current = context;
-  }
-  const browser = {
-    isConnected: () => true,
-    contexts: () => [context],
-    once: () => undefined,
-  } as unknown as Browser;
-  return {browser, context};
-}
-
 describe('check_browser_health page reconciliation', () => {
   it('reconciles to a live page when _selectedPage is null', async () => {
-    const session = new SessionContext();
     const contextRef: {current?: BrowserContext} = {};
     const p1 = createFakePage(
       'https://live.example/one',
       'Live One',
       contextRef,
     );
-    const {browser, context} = createConnectedContext(
-      () => [p1.page],
-      contextRef,
-    );
-    session.setBrowser(browser);
-    session.setContext(context);
+    const {session, context} = await createConnectedSession({
+      pages: () => [p1.page],
+    });
+    contextRef.current = context ?? undefined;
     session.setPages([p1.page]);
     session.setSelectedPage(null);
 
@@ -122,7 +91,6 @@ describe('check_browser_health page reconciliation', () => {
   });
 
   it('reconciles from a closed _selectedPage to the next live page in context.pages()', async () => {
-    const session = new SessionContext();
     const contextRef: {current?: BrowserContext} = {};
     const p1 = createFakePage(
       'https://closed.example/1',
@@ -134,12 +102,10 @@ describe('check_browser_health page reconciliation', () => {
       'Live Tab 2',
       contextRef,
     );
-    const {browser, context} = createConnectedContext(
-      () => [p1.page, p2.page],
-      contextRef,
-    );
-    session.setBrowser(browser);
-    session.setContext(context);
+    const {session, context} = await createConnectedSession({
+      pages: () => [p1.page, p2.page],
+    });
+    contextRef.current = context ?? undefined;
     session.getPages();
     session.setSelectedPage(p1.page);
 
@@ -163,7 +129,6 @@ describe('check_browser_health page reconciliation', () => {
   });
 
   it('reports healthy: false with NO_ACTIVE_PAGE when pages are empty or all closed', async () => {
-    const session = new SessionContext();
     const contextRef: {current?: BrowserContext} = {};
     const closedOnly = createFakePage(
       'https://closed.example/only',
@@ -171,12 +136,10 @@ describe('check_browser_health page reconciliation', () => {
       contextRef,
     );
     closedOnly.setClosed(true);
-    const {browser, context} = createConnectedContext(
-      () => [closedOnly.page],
-      contextRef,
-    );
-    session.setBrowser(browser);
-    session.setContext(context);
+    const {session, context} = await createConnectedSession({
+      pages: () => [closedOnly.page],
+    });
+    contextRef.current = context ?? undefined;
 
     const response = new ToolResponseAccumulator();
     await checkBrowserHealth.handler(
