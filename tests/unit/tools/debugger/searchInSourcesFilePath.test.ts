@@ -5,7 +5,13 @@
  */
 
 import assert from 'node:assert';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync} from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
@@ -68,8 +74,18 @@ function makeDebuggerContext() {
   return {
     searchInScripts: async () => ({
       matches: [
-        {scriptId: '197383', url: 'https://a.example.com/app.js', lineNumber: 31, lineContent: 'const w_rid = 1;'},
-        {scriptId: '197543', url: 'https://b.example.com/crypto.js', lineNumber: 24, lineContent: 'const w_rid = 1;'},
+        {
+          scriptId: '197383',
+          url: 'https://a.example.com/app.js',
+          lineNumber: 31,
+          lineContent: 'const w_rid = 1;',
+        },
+        {
+          scriptId: '197543',
+          url: 'https://b.example.com/crypto.js',
+          lineNumber: 24,
+          lineContent: 'const w_rid = 1;',
+        },
       ],
     }),
     getScriptSourcePath: async (scriptId: string, filePath?: string) => {
@@ -111,7 +127,10 @@ describe('search_in_sources filePath param', () => {
     };
     assert.equal(content.success, true);
     for (const m of content.data.matches) {
-      assert.equal(m.sourcePath, path.join(os.tmpdir(), 'browsercli-scripts', `${m.scriptId}.js`));
+      assert.equal(
+        m.sourcePath,
+        path.join(os.tmpdir(), 'browsercli-scripts', `${m.scriptId}.js`),
+      );
     }
   });
 

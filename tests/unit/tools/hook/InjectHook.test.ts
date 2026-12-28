@@ -9,10 +9,7 @@ import {describe, it} from 'node:test';
 import type {BrowserContext, Frame} from 'patchright';
 
 import {PersistentHookRegistry} from '../../../../src/modules/hook/PersistentHookRegistry.js';
-import {
-  injectHook,
-  listPersistentHooks,
-} from '../../../../src/tools/hook.js';
+import {injectHook, listPersistentHooks} from '../../../../src/tools/hook.js';
 import type {Context} from '../../../../src/tools/ToolDefinition.js';
 import {ToolError} from '../../../../src/utils/errors.js';
 import {materializeResponseIntent} from '../../../../src/worker/ToolResponse.js';

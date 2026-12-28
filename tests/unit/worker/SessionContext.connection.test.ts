@@ -310,6 +310,35 @@ describe('SessionContext browser connection lifecycle', () => {
     assert.equal(harness.created.length, 3);
   });
 
+  it('applies viewport patches while sharing a pending or connected remote target', async () => {
+    const page = createFakeBrowserPage();
+    let release!: () => void;
+    const connecting = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const harness = createAdapterHarness({
+      pages: () => [page],
+      onEnsure: () => connecting,
+    });
+    const session = new SessionContext({
+      browserAdapterFactory: harness.factory,
+    });
+    const remote = {browserURL: 'http://127.0.0.1:9222'};
+    const automatic = session.connectBrowser(remote);
+    const viewport = {width: 1103, height: 719};
+    const patched = session.connectBrowser({...remote, viewport});
+    release();
+    await Promise.all([automatic, patched]);
+    assert.deepEqual(page.viewportSize(), viewport);
+
+    const resized = {width: 1440, height: 900};
+    await session.connectBrowser({...remote, viewport: resized});
+    assert.deepEqual(page.viewportSize(), resized);
+    await session.connectBrowser({...remote, viewport});
+    assert.deepEqual(page.viewportSize(), viewport);
+    assert.equal(harness.created.length, 1);
+  });
+
   it('deduplicates concurrent connectBrowser calls for the same target and exposes isConnectingTarget', async () => {
     let releaseConnect!: () => void;
     const gate = new Promise<void>(resolve => {

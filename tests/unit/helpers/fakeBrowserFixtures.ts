@@ -117,6 +117,7 @@ export function createFakeBrowserPage(
       viewport = size;
     },
     getViewport: () => viewport,
+    viewportSize: () => viewport,
     on,
     off: (event: string, fn: (...args: unknown[]) => void) => {
       const list = listeners.get(event) ?? [];

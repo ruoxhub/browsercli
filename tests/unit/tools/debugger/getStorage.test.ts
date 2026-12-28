@@ -24,7 +24,9 @@ function captureResponse() {
   return {
     response: {
       emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
-        content = materializeResponseIntent(intent) as unknown as StorageContent;
+        content = materializeResponseIntent(
+          intent,
+        ) as unknown as StorageContent;
       },
       setStructuredContent(value: StorageContent) {
         content = value;

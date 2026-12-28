@@ -121,7 +121,7 @@ export function hasExplicitBrowserFlags(
   for (const key of BROWSER_CONNECT_KEYS) {
     if (argv[key] !== undefined) return true;
   }
-  return false;
+  return argv.force === true;
 }
 
 /** 构造 browser.connect 的显式补丁，保留仅由 IPC 传递的 viewport 和 force。 */

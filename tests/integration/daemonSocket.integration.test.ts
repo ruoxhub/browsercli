@@ -102,10 +102,13 @@ describe('daemon socket end-to-end', () => {
   let cliEnv: NodeJS.ProcessEnv;
   let daemonPid: number | undefined;
 
-  function runCli(args: string[]): {stdout: string; stderr: string} {
+  function runCli(
+    args: string[],
+    env = cliEnv,
+  ): {stdout: string; stderr: string} {
     const stdout = execFileSync(process.execPath, [cliBin, ...args], {
       cwd: workspace,
-      env: cliEnv,
+      env,
       encoding: 'utf-8',
       timeout: 120_000,
     });
@@ -238,7 +241,15 @@ describe('daemon socket end-to-end', () => {
       config,
       JSON.stringify({browserUrl: `http://127.0.0.1:${address.port}`}),
     );
-    runCli([`-s=${SESSION_NAME}`, 'start', '--config', config]);
+    runCli([`-s=${SESSION_NAME}`, 'start', '--config', config], {
+      ...cliEnv,
+      BROWSER_AUTO_CONNECT: undefined,
+      BROWSER_CHANNEL: undefined,
+      BROWSER_EXECUTABLE_PATH: undefined,
+      BROWSER_URL: undefined,
+      BROWSER_WS_ENDPOINT: undefined,
+      REMOTE_DEBUGGING_URL: undefined,
+    });
     t.after(() => {
       runCli([`-s=${SESSION_NAME}`, 'stop']);
     });

@@ -114,22 +114,18 @@ describe('navigation tools alignment', () => {
     let synced = false;
     const page = {url: () => 'https://a.test', title: async () => 'A'};
     const response = new ToolResponseAccumulator();
-    await selectPage.handler(
-      {params: {pageIdx: 0}},
-      response,
-      {
-        resolvePage: () => ({pageIdx: 0, pageId: 'p0', page}),
-        bringPageToFront: async () => {
-          broughtToFront = true;
-        },
-        selectPage: () => {
-          selected = true;
-        },
-        syncPageContext: () => {
-          synced = true;
-        },
-      } as never,
-    );
+    await selectPage.handler({params: {pageIdx: 0}}, response, {
+      resolvePage: () => ({pageIdx: 0, pageId: 'p0', page}),
+      bringPageToFront: async () => {
+        broughtToFront = true;
+      },
+      selectPage: () => {
+        selected = true;
+      },
+      syncPageContext: () => {
+        synced = true;
+      },
+    } as never);
     assert.equal(selected, true);
     assert.equal(broughtToFront, false);
   });

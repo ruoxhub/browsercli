@@ -40,7 +40,10 @@ describe('inject_hook world compatibility', () => {
           world: 'isolated',
         },
       },
-      {emit: (intent: any) => (content = materializeResponseIntent(intent)), setStructuredContent: (value: unknown) => (content = value)} as any,
+      {
+        emit: (intent: any) => (content = materializeResponseIntent(intent)),
+        setStructuredContent: (value: unknown) => (content = value),
+      } as any,
       context,
     );
 

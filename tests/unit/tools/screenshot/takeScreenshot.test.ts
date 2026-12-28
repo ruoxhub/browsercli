@@ -10,7 +10,10 @@ import {describe, it} from 'node:test';
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../../src/tools/generated-tools-index.js';
 import {manifest as screenshotManifest} from '../../../../src/tools/screenshot.js';
 import {takeScreenshot} from '../../../../src/tools/screenshot.js';
-import {listRegisteredTools, loadToolMeta} from '../../../../src/tools/tools-meta.js';
+import {
+  listRegisteredTools,
+  loadToolMeta,
+} from '../../../../src/tools/tools-meta.js';
 import {ToolError} from '../../../../src/utils/errors.js';
 
 function captureResponse() {
@@ -67,7 +70,11 @@ describe('take_screenshot', () => {
         fn(handle);
       },
       screenshot: async (options: unknown) => {
-        assert.equal(prepared, true, 'page should be prepared before screenshot');
+        assert.equal(
+          prepared,
+          true,
+          'page should be prepared before screenshot',
+        );
         return Buffer.from('image');
       },
     };

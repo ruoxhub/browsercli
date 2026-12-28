@@ -23,34 +23,34 @@ describe(
   'locator layer and element error classification e2e',
   {skip: !runBrowserTests},
   () => {
-  let browser: Browser;
-  let page: Page;
+    let browser: Browser;
+    let page: Page;
 
-  function makeHarness() {
-    const output = createFakeResponse();
-    return {
-      response: output.response,
-      get content() {
-        return output.content;
-      },
-      page: {
-        rawPage: page,
-        getSelectedFrameOrNull: () => page.mainFrame(),
-      },
-    };
-  }
+    function makeHarness() {
+      const output = createFakeResponse();
+      return {
+        response: output.response,
+        get content() {
+          return output.content;
+        },
+        page: {
+          rawPage: page,
+          getSelectedFrameOrNull: () => page.mainFrame(),
+        },
+      };
+    }
 
-  before(async () => {
-    browser = await chromium.launch({headless: true});
-    page = await browser.newPage();
-  });
+    before(async () => {
+      browser = await chromium.launch({headless: true});
+      page = await browser.newPage();
+    });
 
-  after(async () => {
-    await browser.close();
-  });
+    after(async () => {
+      await browser.close();
+    });
 
-  it('successfully clicks with .btn, role=, and text= locators', async () => {
-    await page.setContent(`
+    it('successfully clicks with .btn, role=, and text= locators', async () => {
+      await page.setContent(`
       <!DOCTYPE html>
       <html>
         <body>
@@ -58,51 +58,54 @@ describe(
         </body>
       </html>
     `);
-    await page.evaluate(() => {
-      (window as unknown as {clicked: number}).clicked = 0;
-      document.querySelector('#target')?.addEventListener('click', () => {
-        (window as unknown as {clicked: number}).clicked += 1;
+      await page.evaluate(() => {
+        (window as unknown as {clicked: number}).clicked = 0;
+        document.querySelector('#target')?.addEventListener('click', () => {
+          (window as unknown as {clicked: number}).clicked += 1;
+        });
       });
+
+      const harness = makeHarness();
+
+      // 1. CSS
+      await click.handler(
+        {page: harness.page, params: {selector: '.btn'}} as never,
+        harness.response as never,
+        {} as never,
+      );
+      let clicked = await page.evaluate(
+        () => (window as unknown as {clicked: number}).clicked,
+      );
+      assert.equal(clicked, 1);
+
+      // 2. role=
+      await click.handler(
+        {
+          page: harness.page,
+          params: {selector: 'role=button[name="Submit"]'},
+        } as never,
+        harness.response as never,
+        {} as never,
+      );
+      clicked = await page.evaluate(
+        () => (window as unknown as {clicked: number}).clicked,
+      );
+      assert.equal(clicked, 2);
+
+      // 3. text=
+      await click.handler(
+        {page: harness.page, params: {selector: 'text=Submit'}} as never,
+        harness.response as never,
+        {} as never,
+      );
+      clicked = await page.evaluate(
+        () => (window as unknown as {clicked: number}).clicked,
+      );
+      assert.equal(clicked, 3);
     });
 
-    const harness = makeHarness();
-
-    // 1. CSS
-    await click.handler(
-      {page: harness.page, params: {selector: '.btn'}} as never,
-      harness.response as never,
-      {} as never,
-    );
-    let clicked = await page.evaluate(
-      () => (window as unknown as {clicked: number}).clicked,
-    );
-    assert.equal(clicked, 1);
-
-    // 2. role=
-    await click.handler(
-      {page: harness.page, params: {selector: 'role=button[name="Submit"]'}} as never,
-      harness.response as never,
-      {} as never,
-    );
-    clicked = await page.evaluate(
-      () => (window as unknown as {clicked: number}).clicked,
-    );
-    assert.equal(clicked, 2);
-
-    // 3. text=
-    await click.handler(
-      {page: harness.page, params: {selector: 'text=Submit'}} as never,
-      harness.response as never,
-      {} as never,
-    );
-    clicked = await page.evaluate(
-      () => (window as unknown as {clicked: number}).clicked,
-    );
-    assert.equal(clicked, 3);
-  });
-
-  it('throws ELEMENT_LOCATOR_AMBIGUOUS with retryable=false on multi-match', async () => {
-    await page.setContent(`
+    it('throws ELEMENT_LOCATOR_AMBIGUOUS with retryable=false on multi-match', async () => {
+      await page.setContent(`
       <!DOCTYPE html>
       <html>
         <body>
@@ -112,32 +115,32 @@ describe(
       </html>
     `);
 
-    const harness = makeHarness();
+      const harness = makeHarness();
 
-    await assert.rejects(
-      async () => {
-        await click.handler(
-          {
-            page: harness.page,
-            params: {selector: 'role=button[name="Save"]', timeoutMs: 500},
-          } as never,
-          harness.response as never,
-          {} as never,
-        );
-      },
-      (error: unknown) => {
-        assert.equal(error instanceof ToolError, true);
-        const toolErr = error as ToolError;
-        assert.equal(toolErr.code, ErrorCodes.ELEMENT_LOCATOR_AMBIGUOUS);
-        assert.equal(toolErr.retryable, false);
-        assert.equal(toolErr.context?.candidatesCount, 2);
-        return true;
-      },
-    );
-  });
+      await assert.rejects(
+        async () => {
+          await click.handler(
+            {
+              page: harness.page,
+              params: {selector: 'role=button[name="Save"]', timeoutMs: 500},
+            } as never,
+            harness.response as never,
+            {} as never,
+          );
+        },
+        (error: unknown) => {
+          assert.equal(error instanceof ToolError, true);
+          const toolErr = error as ToolError;
+          assert.equal(toolErr.code, ErrorCodes.ELEMENT_LOCATOR_AMBIGUOUS);
+          assert.equal(toolErr.retryable, false);
+          assert.equal(toolErr.context?.candidatesCount, 2);
+          return true;
+        },
+      );
+    });
 
-  it('successfully disambiguates multi-match using >> nth=1', async () => {
-    await page.setContent(`
+    it('successfully disambiguates multi-match using >> nth=1', async () => {
+      await page.setContent(`
       <!DOCTYPE html>
       <html>
         <body>
@@ -146,87 +149,97 @@ describe(
         </body>
       </html>
     `);
-    await page.evaluate(() => {
-      document.querySelector('#b0')?.addEventListener('click', () => {
-        (window as unknown as {which: string}).which = 'b0';
+      await page.evaluate(() => {
+        document.querySelector('#b0')?.addEventListener('click', () => {
+          (window as unknown as {which: string}).which = 'b0';
+        });
+        document.querySelector('#b1')?.addEventListener('click', () => {
+          (window as unknown as {which: string}).which = 'b1';
+        });
       });
-      document.querySelector('#b1')?.addEventListener('click', () => {
-        (window as unknown as {which: string}).which = 'b1';
-      });
+
+      const harness = makeHarness();
+
+      await click.handler(
+        {
+          page: harness.page,
+          params: {selector: 'role=button[name="Save"] >> nth=1'},
+        } as never,
+        harness.response as never,
+        {} as never,
+      );
+
+      const which = await page.evaluate(
+        () => (window as unknown as {which: string}).which,
+      );
+      assert.equal(which, 'b1');
     });
 
-    const harness = makeHarness();
+    it('query_dom returns null without auto-waiting or throwing on 0 matches', async () => {
+      await page.setContent(`<html><body><p>Hello</p></body></html>`);
+      const harness = makeHarness();
 
-    await click.handler(
-      {page: harness.page, params: {selector: 'role=button[name="Save"] >> nth=1'}} as never,
-      harness.response as never,
-      {} as never,
-    );
+      const start = Date.now();
+      await queryDom.handler(
+        {
+          page: harness.page,
+          params: {selector: 'role=button[name="NonExistent"]', all: false},
+        } as never,
+        harness.response as never,
+        {} as never,
+      );
+      const elapsed = Date.now() - start;
 
-    const which = await page.evaluate(
-      () => (window as unknown as {which: string}).which,
-    );
-    assert.equal(which, 'b1');
-  });
+      assert.equal(harness.content?.success, true);
+      assert.equal(harness.content?.data, null);
+      assert.equal(
+        elapsed < 2000,
+        true,
+        'query_dom should return fast on 0 matches',
+      );
+    });
 
-  it('query_dom returns null without auto-waiting or throwing on 0 matches', async () => {
-    await page.setContent(`<html><body><p>Hello</p></body></html>`);
-    const harness = makeHarness();
+    it('wait_for_element returns TIMEOUT with retryable=true on non-existent element', async () => {
+      await page.setContent(`<html><body><p>Empty</p></body></html>`);
+      const harness = makeHarness();
 
-    const start = Date.now();
-    await queryDom.handler(
-      {
-        page: harness.page,
-        params: {selector: 'role=button[name="NonExistent"]', all: false},
-      } as never,
-      harness.response as never,
-      {} as never,
-    );
-    const elapsed = Date.now() - start;
+      await assert.rejects(
+        async () => {
+          await waitForElement.handler(
+            {
+              page: harness.page,
+              params: {selector: '#not-there', timeout: 100},
+            } as never,
+            harness.response as never,
+            {} as never,
+          );
+        },
+        (error: unknown) => {
+          assert.equal(error instanceof ToolError, true);
+          const toolErr = error as ToolError;
+          assert.equal(toolErr.code, ErrorCodes.TIMEOUT);
+          assert.equal(toolErr.retryable, true);
+          return true;
+        },
+      );
+    });
 
-    assert.equal(harness.content?.success, true);
-    assert.equal(harness.content?.data, null);
-    assert.equal(
-      elapsed < 2000,
-      true,
-      'query_dom should return fast on 0 matches',
-    );
-  });
+    it('monitor_events with default window selector continues to work', async () => {
+      await page.setContent(
+        `<html><body><div id="box">Click me</div></body></html>`,
+      );
+      const harness = makeHarness();
 
-  it('wait_for_element returns TIMEOUT with retryable=true on non-existent element', async () => {
-    await page.setContent(`<html><body><p>Empty</p></body></html>`);
-    const harness = makeHarness();
+      await monitorEvents.handler(
+        {
+          page: harness.page,
+          params: {selector: 'window', events: ['click']},
+        } as never,
+        harness.response as never,
+        {} as never,
+      );
 
-    await assert.rejects(
-      async () => {
-        await waitForElement.handler(
-          {page: harness.page, params: {selector: '#not-there', timeout: 100}} as never,
-          harness.response as never,
-          {} as never,
-        );
-      },
-      (error: unknown) => {
-        assert.equal(error instanceof ToolError, true);
-        const toolErr = error as ToolError;
-        assert.equal(toolErr.code, ErrorCodes.TIMEOUT);
-        assert.equal(toolErr.retryable, true);
-        return true;
-      },
-    );
-  });
-
-  it('monitor_events with default window selector continues to work', async () => {
-    await page.setContent(
-      `<html><body><div id="box">Click me</div></body></html>`,
-    );
-    const harness = makeHarness();
-
-    await monitorEvents.handler(
-      {page: harness.page, params: {selector: 'window', events: ['click']}} as never,
-      harness.response as never,
-      {} as never,
-    );
-
-    assert.equal(harness.content?.success, true);
-  });
-});
+      assert.equal(harness.content?.success, true);
+    });
+  },
+);

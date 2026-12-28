@@ -5,12 +5,15 @@
  */
 
 import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 
 import {preprocessArgv, runCli} from '../../../src/cli/cli.js';
 import {CLI_VERSION, type DaemonLike} from '../../../src/cli/daemonClient.js';
@@ -395,7 +398,7 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
       fs.rmSync(daemonDir, {recursive: true, force: true});
     });
 
-    it('start leaves omitted browser options to the explicit --config in DaemonSession', async t => {
+    it('start leaves omitted browser options to the explicit --config in DaemonSession', async () => {
       const defaults = path.join(daemonDir, 'config.json');
       const explicit = path.join(daemonDir, 'explicit.json');
       const entry = path.join(daemonDir, 'start.cjs');
@@ -408,40 +411,35 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
         const fs = require('node:fs');
         const path = require('node:path');
         fs.writeFileSync(path.join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2)));
-        fs.writeFileSync(path.join(__dirname, 'cfg.session'), JSON.stringify({
-          name: 'cfg', version: '0.0.0', protocol: 1, timestamp: Date.now(),
+        const name = process.argv[process.argv.indexOf('--session') + 1];
+        fs.writeFileSync(path.join(__dirname, 'global', name + '.session'), JSON.stringify({
+          name, version: '0.0.0', protocol: 1, timestamp: Date.now(),
           socketPath: ${JSON.stringify(socketPath)}, pid: process.pid
         }));
         console.log('Daemon listening on ' + ${JSON.stringify(socketPath)});
       `,
       );
-      const env = process.env;
-      t.after(() => {
-        process.env = env;
-      });
-      process.env = {
-        ...env,
+      const env = {
+        ...process.env,
+        BROWSERCLI_DAEMON_DIR: daemonDir,
+        BROWSERCLI_ISOLATE_WORKSPACE: 'false',
+        BROWSERCLI_WORKSPACE: undefined,
+        PROXYCLI_WORKSPACE: undefined,
         BROWSERCLI_CONFIG_DIR: daemonDir,
         BROWSERCLI_NO_CONFIG_DISCOVERY: 'false',
         BROWSERCLI_ENTRY: entry,
         BROWSER_ISOLATED: 'false',
       };
-      const cap = createCapture();
-      const code = await runCli(
-        [
-          '-s',
-          'cfg',
-          'start',
-          '--config',
-          explicit,
-          '--headless',
-          '--viewport=1280x720',
-          '--force',
-          '--json',
-        ],
-        {...cap.deps, daemonDir},
+      const cli = fileURLToPath(
+        new URL('../../../src/cli/bin/browsercli.js', import.meta.url),
       );
-      assert.equal(code, 0, cap.err.join('\n'));
+      const start = (name: string, ...flags: string[]) =>
+        promisify(execFile)(
+          process.execPath,
+          [cli, '-s', name, 'start', '--config', explicit, '--json', ...flags],
+          {cwd: daemonDir, env},
+        );
+      await start('cfg', '--headless', '--viewport=1280x720', '--force');
       const args = JSON.parse(
         fs.readFileSync(path.join(daemonDir, 'args.json'), 'utf8'),
       ) as string[];
@@ -458,6 +456,8 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
       assert.equal(manager.headless, true);
       assert.equal(manager.isolated, false);
       assert.deepEqual(manager.viewport, viewport);
+      await start('force-only', '--force');
+      assert.deepEqual(connectBody, {force: true});
       assert.equal(fs.readFileSync(defaults, 'utf8'), '{"channel":"beta"}');
       assert.equal(
         fs.readFileSync(explicit, 'utf8'),

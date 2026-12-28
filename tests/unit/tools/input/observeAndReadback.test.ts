@@ -26,6 +26,10 @@ function makeActionPage(waitResult: WaitForEventsResult | undefined) {
   return {
     calls,
     page: {
+      getSelectedFrameOrNull: () => ({
+        locator: () => ({click: async () => undefined}),
+      }),
+      ensureDebugger: async () => ({isPaused: () => false}),
       waitForEventsAfterAction: async (
         action: (signal: AbortSignal) => Promise<unknown>,
         options?: {observe?: boolean},
@@ -113,13 +117,7 @@ describe('interactive tools --observe parameter', () => {
     const response = new ToolResponseAccumulator();
     await click.handler(
       {
-        page: {
-          ...page,
-          getSelectedFrameOrNull: () => ({
-            locator: () => ({click: async () => undefined}),
-          }),
-          ensureDebugger: async () => ({isPaused: () => false}),
-        } as never,
+        page: page as never,
         params: {selector: '#submit', observe: true},
       },
       response,
@@ -135,13 +133,7 @@ describe('interactive tools --observe parameter', () => {
     const response = new ToolResponseAccumulator();
     await click.handler(
       {
-        page: {
-          ...page,
-          getSelectedFrameOrNull: () => ({
-            locator: () => ({click: async () => undefined}),
-          }),
-          ensureDebugger: async () => ({isPaused: () => false}),
-        } as never,
+        page: page as never,
         params: {selector: '#submit'},
       },
       response,
@@ -159,13 +151,7 @@ describe('interactive tools --observe parameter', () => {
     const response = new ToolResponseAccumulator();
     await click.handler(
       {
-        page: {
-          ...page,
-          getSelectedFrameOrNull: () => ({
-            locator: () => ({click: async () => undefined}),
-          }),
-          ensureDebugger: async () => ({isPaused: () => false}),
-        } as never,
+        page: page as never,
         params: {selector: '#submit', observe: true},
       },
       response,
@@ -681,13 +667,7 @@ describe('fill / fill_form / select read-back warnings', () => {
     const {page} = makeActionPage(OBSERVED_WAIT_RESULT);
     await click.handler(
       {
-        page: {
-          ...page,
-          getSelectedFrameOrNull: () => ({
-            locator: () => ({click: async () => undefined}),
-          }),
-          ensureDebugger: async () => ({isPaused: () => false}),
-        } as never,
+        page: page as never,
         params: {selector: '#submit'},
       },
       response,

@@ -6,7 +6,6 @@
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
-import {ToolError} from '../../../src/utils/errors.js';
 import {
   listScripts,
   getScriptSource,
@@ -31,6 +30,7 @@ import {
 } from '../../../src/tools/debugger.js';
 import {listFrames, selectFrame} from '../../../src/tools/frames.js';
 import type {ContextPage} from '../../../src/tools/ToolDefinition.js';
+import {ToolError} from '../../../src/utils/errors.js';
 import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 
 interface DebuggerResponseHarness {

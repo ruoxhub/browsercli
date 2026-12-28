@@ -363,7 +363,17 @@ export class SessionContext {
     config: BrowserManagerConfig = this._sessionConfig.toBrowserManagerConfig(),
     options?: ConnectBrowserOptions,
   ): Promise<ConnectResult> {
-    return await this._connection.connect(config, options);
+    const result = await this._connection.connect(config, options);
+    // 远程自动连接可能早于 CLI 的 viewport 补丁，复用连接时按页面实际尺寸同步。
+    if (result.mode !== 'launch' && config.viewport) {
+      const page = this.getContext()?.pages()[0];
+      const current = page?.viewportSize();
+      const {width, height} = config.viewport;
+      if (page && (current?.width !== width || current.height !== height)) {
+        await page.setViewportSize(config.viewport);
+      }
+    }
+    return result;
   }
 
   async disconnectBrowser(options?: DisconnectBrowserOptions): Promise<void> {
