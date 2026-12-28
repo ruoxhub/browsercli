@@ -12,12 +12,18 @@
  */
 
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
+
+import {runCli as invokeCli} from '../../src/cli/cli.js';
+import {makePipePath} from '../../src/ipc/registry.js';
+import {SocketConnection} from '../../src/ipc/socketConnection.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 运行时位置：<repo>/build/tests/integration —— 上溯三级即仓库根。
@@ -214,4 +220,87 @@ describe('daemon socket end-to-end', () => {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   });
+
+  it(
+    'stop --all kills the listed daemon without an RPC',
+    {skip: process.platform === 'win32'},
+    async t => {
+      const child = spawn(process.execPath, ['-e', 'process.stdin.resume()']);
+      t.after(() => {
+        child.kill('SIGKILL');
+      });
+      const exit = once(child, 'exit');
+      // 隔离进程列表，CLI 只能发现本测试启动的子进程。
+      fs.writeFileSync(
+        path.join(tmpRoot, 'ps'),
+        `#!/bin/sh\necho "${child.pid} node --browsercli-daemon"\n`,
+        {mode: 0o700},
+      );
+      const result = execFileSync(
+        process.execPath,
+        [cliBin, 'stop', '--all', '--json'],
+        {
+          cwd: workspace,
+          env: {...cliEnv, PATH: tmpRoot},
+          encoding: 'utf8',
+        },
+      );
+      assert.deepEqual(JSON.parse(result).killed, [child.pid]);
+      assert.deepEqual(await exit, [null, 'SIGKILL']);
+    },
+  );
+
+  for (const hangs of [false, true]) {
+    it(
+      hangs
+        ? 'stop forces exit at 10s'
+        : 'stop allows 9s of cleanup after IPC closes',
+      async t => {
+        const socketPath = makePipePath('shutdown', String(process.pid));
+        const server = net.createServer(raw => {
+          const conn = new SocketConnection(raw);
+          conn.onmessage = message => {
+            assert.equal(message['method'], 'stop');
+            void conn.send({id: message['id'], result: 'ok'});
+          };
+        });
+        server.listen(socketPath);
+        await once(server, 'listening');
+        const child = spawn(process.execPath, ['-e', 'process.stdin.resume()']);
+        t.after(() => {
+          server.close();
+          child.kill('SIGKILL');
+        });
+        const exit = once(child, 'exit');
+        const file = path.join(tmpRoot, 'slow.session');
+        fs.writeFileSync(
+          file,
+          JSON.stringify({name: 'slow', socketPath, pid: child.pid}),
+        );
+        t.mock.timers.enable({apis: ['Date', 'setTimeout']});
+        const connected = once(server, 'connection');
+        const stopping = invokeCli(['-s=slow', 'stop'], {daemonDir: tmpRoot});
+        const [socket] = await connected;
+        await once(socket, 'close');
+        for (
+          let elapsed = 100;
+          elapsed <= (hangs ? 10_000 : 9000);
+          elapsed += 100
+        ) {
+          t.mock.timers.tick(100);
+          await Promise.resolve();
+        }
+        if (!hangs) child.stdin.end();
+        const [code, signal] = await exit;
+        if (hangs) {
+          assert.ok(signal === 'SIGKILL' || code === 1);
+        } else {
+          assert.equal(code, 0);
+          t.mock.timers.tick(100);
+        }
+        assert.equal(await stopping, 0);
+        assert.ok(!fs.existsSync(file));
+      },
+    );
+  }
 });

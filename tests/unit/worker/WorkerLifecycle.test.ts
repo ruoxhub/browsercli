@@ -10,25 +10,42 @@ import {describe, it} from 'node:test';
 import {createGracefulShutdown} from '../../../src/worker/WorkerLifecycle.js';
 
 describe('WorkerLifecycle', () => {
-  it('disposes contextProvider and exits once', async () => {
+  it('RPC stop and signals wait for the same ordered DaemonSession cleanup', async () => {
     const calls: string[] = [];
+    let close!: () => void;
+    const closing = new Promise<void>(resolve => {
+      close = resolve;
+    });
+    let finish!: () => void;
+    const disposing = new Promise<void>(resolve => {
+      finish = resolve;
+    });
     const shutdown = createGracefulShutdown({
+      beforeDispose: () => {
+        calls.push('handle.close');
+        return closing;
+      },
       contextProvider: {
-        dispose: async () => {
+        dispose: () => {
           calls.push('ctx.dispose');
+          return disposing;
         },
       },
-      exit: ((code: number) => {
+      exit: code => {
         calls.push(`exit.${code}`);
         throw new Error('exit');
-      }) as never,
-      timeoutMs: 100,
+      },
     });
 
-    await assert.rejects(async () => await shutdown('SIGTERM'), /exit/);
-    await shutdown('SIGINT');
-
-    assert.deepStrictEqual(calls, ['ctx.dispose', 'exit.0']);
+    const requests = [shutdown('stop'), shutdown('SIGINT')];
+    assert.deepStrictEqual(calls, ['handle.close']);
+    close();
+    await closing;
+    requests.push(shutdown('SIGTERM'));
+    assert.deepStrictEqual(calls, ['handle.close', 'ctx.dispose']);
+    finish();
+    await Promise.all(requests.map(request => assert.rejects(request, /exit/)));
+    assert.deepStrictEqual(calls, ['handle.close', 'ctx.dispose', 'exit.0']);
   });
 
   it('contextProvider.dispose() 超时/失败时仍继续退出流程', async () => {
