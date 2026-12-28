@@ -11,7 +11,7 @@ import {after, before, describe, it} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
 import {decode as decodeToon} from '@toon-format/toon';
-import {chromium, type BrowserContext} from 'patchright';
+import {chromium} from 'patchright';
 
 import {
   resolveChromiumExecutable,
@@ -371,7 +371,7 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
     }
   });
 
-  it('applies --viewport when start reuses a configured remote browser', async t => {
+  it('applies --viewport when start reuses a configured remote browser', async () => {
     const workspace = createIsolatedWorkspace('remote-viewport', {
       BROWSER_AUTO_CONNECT: undefined,
       BROWSER_CHANNEL: undefined,
@@ -380,39 +380,39 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
       BROWSER_ISOLATED: 'false',
     });
     const profile = path.join(workspace.rootDir, 'profile');
-    let context: BrowserContext | undefined;
-    t.after(async () => {
+    try {
+      const context = await chromium.launchPersistentContext(profile, {
+        executablePath: resolveChromiumExecutable(),
+        headless: true,
+        viewport: null,
+        args: ['--remote-debugging-port=0'],
+      });
       try {
-        await context?.close();
-      } finally {
-        await workspace.cleanup();
-      }
-    });
-    context = await chromium.launchPersistentContext(profile, {
-      executablePath: resolveChromiumExecutable(),
-      headless: true,
-      viewport: null,
-      args: ['--remote-debugging-port=0'],
-    });
-    const [port] = fs
-      .readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8')
-      .split('\n');
-    const config = path.join(workspace.configDir, 'remote.json');
-    fs.writeFileSync(
-      config,
-      JSON.stringify({browserUrl: 'http://127.0.0.1:' + port}),
-    );
+        const [port] = fs
+          .readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8')
+          .split('\n');
+        const config = path.join(workspace.configDir, 'remote.json');
+        fs.writeFileSync(
+          config,
+          JSON.stringify({browserUrl: 'http://127.0.0.1:' + port}),
+        );
 
-    await runCliJson(
-      ['start', '--config', config, '--viewport=1103x719'],
-      workspace,
-    );
-    const dimensions = await runCliJson(
-      ['evaluate_script', '() => [window.innerWidth, window.innerHeight]'],
-      workspace,
-    );
-    assert.deepEqual(getEvalValue(dimensions), [1103, 719]);
-    await runCliJson(['stop'], workspace);
+        await runCliJson(
+          ['start', '--config', config, '--viewport=1103x719'],
+          workspace,
+        );
+        const dimensions = await runCliJson(
+          ['evaluate_script', '() => [window.innerWidth, window.innerHeight]'],
+          workspace,
+        );
+        assert.deepEqual(getEvalValue(dimensions), [1103, 719]);
+        await runCliJson(['stop'], workspace);
+      } finally {
+        await context.close();
+      }
+    } finally {
+      await workspace.cleanup();
+    }
   });
 
   it('F3 & F5: manages multi-session registry, workspace isolation, and targeted stop -s', async () => {
