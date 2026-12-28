@@ -22,10 +22,7 @@ import {
   toKebabCase,
 } from '../config/options.js';
 import {parseEnvBoolean} from '../config/schema.js';
-import {
-  resolveBrowserConnectPatch,
-  type CliConfig,
-} from '../config/SessionConfig.js';
+import {resolveBrowserConnectPatch} from '../config/SessionConfig.js';
 
 import type {BrowserConnectOptions} from './types.js';
 
@@ -127,17 +124,11 @@ export function hasExplicitBrowserFlags(
   return false;
 }
 
-/** 构造并校验 `browser.connect` 请求体（严格按 ADR-0004：CLI > env > config.json）。 */
+/** 构造 browser.connect 的显式补丁，保留仅由 IPC 传递的 viewport 和 force。 */
 export function buildBrowserConnectOptions(
   argv: Record<string, unknown>,
-  rawConfigInput: CliConfig = {},
-  env: NodeJS.ProcessEnv = process.env,
 ): BrowserConnectOptions {
-  const normalized = resolveBrowserConnectPatch({
-    argv,
-    fileArgs: rawConfigInput,
-    env,
-  });
+  const normalized = resolveBrowserConnectPatch(argv);
   const options: BrowserConnectOptions = {};
   for (const [k, v] of Object.entries(normalized)) {
     if (v !== undefined) {

@@ -56,76 +56,42 @@ describe('startOptions', () => {
     );
   });
 
-  it('builds and validates browser.connect options with CLI > env > config precedence', () => {
-    const env: NodeJS.ProcessEnv = {
-      BROWSER_URL: 'http://127.0.0.1:9555',
-      BROWSER_HEADLESS: 'false',
-    };
-
-    const fromEnv = buildBrowserConnectOptions(
-      {},
-      {browserUrl: 'http://127.0.0.1:9222', headless: true},
-      env,
-    );
-    assert.equal(fromEnv.browserURL, 'http://127.0.0.1:9555');
-    assert.equal(fromEnv.headless, false);
-
-    const fromCli = buildBrowserConnectOptions(
-      {
-        browserUrl: '127.0.0.1:9888',
-        viewport: '1280x720',
-        chromeArg: ['--no-sandbox,--disable-gpu'],
-        acceptInsecureCerts: true,
-      },
-      {browserUrl: 'http://127.0.0.1:9222'},
-      env,
-    );
+  it('projects explicit browser options under their IPC names', () => {
+    const fromCli = buildBrowserConnectOptions({
+      browserUrl: '127.0.0.1:9888',
+      viewport: '1280x720',
+      chromeArg: ['--no-sandbox,--disable-gpu'],
+      acceptInsecureCerts: true,
+    });
     assert.equal(fromCli.browserURL, 'http://127.0.0.1:9888');
     assert.deepEqual(fromCli.viewport, {width: 1280, height: 720});
     assert.deepEqual(fromCli.chromeArg, ['--no-sandbox', '--disable-gpu']);
     assert.equal(fromCli.acceptInsecureCerts, true);
-
-    // Higher-tier CLI target suppresses conflicting config.json target
-    const suppressLower = buildBrowserConnectOptions(
-      {wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/cli'},
-      {browserUrl: 'http://127.0.0.1:9222'},
-      {},
-    );
-    assert.equal(
-      suppressLower.wsEndpoint,
-      'ws://127.0.0.1:9222/devtools/browser/cli',
-    );
-    assert.equal(suppressLower.browserURL, undefined);
   });
 
   it('rejects conflicting targets and invalid values', () => {
     assert.throws(
       () =>
-        buildBrowserConnectOptions(
-          {
-            browserUrl: 'http://127.0.0.1:9222',
-            wsEndpoint: 'ws://127.0.0.1:9222',
-          },
-          {},
-          {},
-        ),
+        buildBrowserConnectOptions({
+          browserUrl: 'http://127.0.0.1:9222',
+          wsEndpoint: 'ws://127.0.0.1:9222',
+        }),
       /mutually exclusive/,
     );
     assert.throws(
-      () => buildBrowserConnectOptions({browserUrl: 'ftp://host'}, {}, {}),
+      () => buildBrowserConnectOptions({browserUrl: 'ftp://host'}),
       /must use/,
     );
     assert.throws(
-      () => buildBrowserConnectOptions({viewport: '1280'}, {}, {}),
+      () => buildBrowserConnectOptions({viewport: '1280'}),
       /宽x高/,
     );
     assert.throws(
-      () =>
-        buildBrowserConnectOptions({wsHeaders: '{"Authorization":1}'}, {}, {}),
+      () => buildBrowserConnectOptions({wsHeaders: '{"Authorization":1}'}),
       /字符串键值对象/,
     );
     assert.throws(
-      () => buildBrowserConnectOptions({channel: 'invalid-browser'}, {}, {}),
+      () => buildBrowserConnectOptions({channel: 'invalid-browser'}),
       /无效的 channel 值/,
     );
   });
@@ -175,7 +141,7 @@ describe('startOptions', () => {
     ]);
 
     // Idempotent downstream consumption through buildBrowserConnectOptions
-    const body = buildBrowserConnectOptions(parsed, {}, {});
+    const body = buildBrowserConnectOptions(parsed);
     assert.equal(body.browserURL, 'http://127.0.0.1:9222');
     assert.deepEqual(body.viewport, {width: 1280, height: 720});
     assert.deepEqual(body.wsHeaders, {Authorization: 'Bearer tok'});

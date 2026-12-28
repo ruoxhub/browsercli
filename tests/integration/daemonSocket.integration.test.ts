@@ -13,11 +13,15 @@
 
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 import {fileURLToPath} from 'node:url';
+
+import {DaemonConnection} from '../../src/cli/daemonClient.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 运行时位置：<repo>/build/tests/integration —— 上溯三级即仓库根。
@@ -212,6 +216,45 @@ describe('daemon socket end-to-end', () => {
         );
       }
       await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  });
+
+  it('auto-connects a configured remote target while IPC is ready, before any tool invocation', async t => {
+    const server = http.createServer();
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const config = path.join(workspace, 'remote.json');
+    fs.writeFileSync(
+      config,
+      JSON.stringify({browserUrl: `http://127.0.0.1:${address.port}`}),
+    );
+    runCli([`-s=${SESSION_NAME}`, 'start', '--config', config]);
+    t.after(() => {
+      runCli([`-s=${SESSION_NAME}`, 'stop']);
+    });
+    const [request, response] = await once(server, 'request', {
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(request.url, '/json/version');
+    const session = findSession(daemonDir);
+    assert.ok(session);
+    const client = await DaemonConnection.connect(session.socketPath);
+    try {
+      const hello = await client.request<{pid: number}>(
+        'hello',
+        undefined,
+        2000,
+      );
+      assert.equal(hello.pid, session.pid);
+    } finally {
+      client.close();
+      response.end('{}');
     }
   });
 });
