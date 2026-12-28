@@ -280,7 +280,7 @@ export async function runCli(
 
         let browser: BrowserConnectionStatus | undefined;
         if (hasExplicitBrowserFlags(argv)) {
-          const body = buildBrowserConnectOptions(argv, config);
+          const body = buildBrowserConnectOptions(argv);
           if (Object.keys(body).length > 0) {
             browser = await connectBrowserWithRetry(
               cfg.socketPath,

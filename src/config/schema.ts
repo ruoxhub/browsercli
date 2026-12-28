@@ -89,6 +89,14 @@ const CHANNEL_ALIASES = {
 } as const;
 
 const sharedBrowserFields = {
+  channel: zod
+    .enum(CHANNELS)
+    .transform(ch =>
+      ch in CHANNEL_ALIASES
+        ? CHANNEL_ALIASES[ch as keyof typeof CHANNEL_ALIASES]
+        : ch,
+    )
+    .optional(),
   ...optFields(
     [
       'headless',
@@ -176,14 +184,6 @@ export const BrowserConfigSchema = zod
       ['waitForBrowserTimeoutMs', 'timeout'],
       nonNegativeIntSchema.optional(),
     ),
-    channel: zod
-      .enum(CHANNELS)
-      .transform(ch =>
-        ch in CHANNEL_ALIASES
-          ? CHANNEL_ALIASES[ch as keyof typeof CHANNEL_ALIASES]
-          : ch,
-      )
-      .optional(),
     viewport: ViewportSchema.optional(),
     remoteDebuggingPort: portSchema.optional(),
     wsHeaders: zod.record(zod.string()).optional(),
@@ -236,7 +236,6 @@ export const SessionConfigSchema = zod
         'runtimeDirName',
         'logLevel',
         'outputDir',
-        'channel',
         'config',
         'workerEntry',
       ],

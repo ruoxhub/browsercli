@@ -63,6 +63,17 @@ describe('SessionConfig (deep module interface)', () => {
       assert.equal(bm.cloak, false);
     });
 
+    it('rejects unsupported channels in environment variables and config files', () => {
+      assert.throws(
+        () => SessionConfig.create({env: {BROWSER_CHANNEL: 'invalid-browser'}}),
+        /Invalid configuration: channel/,
+      );
+      assert.throws(
+        () => parseConfigFileContent('{"channel":"invalid-browser"}'),
+        /Invalid configuration: channel/,
+      );
+    });
+
     it('lets environment variables beat config.json (both flat and nested browser) and defaults', () => {
       const env: NodeJS.ProcessEnv = {
         BROWSER_HEADLESS: 'false',

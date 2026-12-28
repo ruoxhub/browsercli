@@ -1304,38 +1304,16 @@ export function isWorkspaceIsolationEnabled(): boolean {
   return cfg.isolate_workspace === true;
 }
 
-export interface ResolveBrowserConnectPatchOptions {
-  argv?: Record<string, unknown>;
-  fileArgs?: Partial<SessionConfigData>;
-  env?: NodeJS.ProcessEnv;
-}
-
-/** 按 ADR-0004（CLI > env > config.json）解析并规范化 `browser.connect` 补丁（唯一 18 键真源派生）。 */
+/** 只投影显式浏览器参数。省略的字段由 DaemonSession 在当前 SessionConfig 上合并。 */
 export function resolveBrowserConnectPatch(
-  options: ResolveBrowserConnectPatchOptions = {},
+  argv: Record<string, unknown>,
 ): BrowserConnectPatch {
-  const cliTier: Partial<SessionConfigData> = {};
-  if (options.argv) {
-    for (const {topKey} of BROWSER_CONNECT_PATCH_SPECS) {
-      const raw = options.argv[topKey];
-      if (raw !== undefined) {
-        (cliTier as Record<string, unknown>)[topKey] = parseOptionValue(
-          topKey,
-          raw,
-        );
-      }
-    }
-  }
-  const envTier = parseEnvConfig(options.env ?? process.env);
-  const merged = mergeConfigTiers(options.fileArgs ?? {}, envTier, cliTier);
-
   const candidate: Record<string, unknown> = {};
   for (const {topKey, browserKey} of BROWSER_CONNECT_PATCH_SPECS) {
-    const val = merged[topKey as keyof SessionConfigData];
-    if (val !== undefined) {
-      candidate[browserKey] = val;
+    const raw = argv[topKey];
+    if (raw !== undefined) {
+      candidate[browserKey] = parseOptionValue(topKey, raw);
     }
   }
-
-  return normalizeBrowserConnectPatch(candidate) as BrowserConnectPatch;
+  return normalizeBrowserConnectPatch(candidate);
 }

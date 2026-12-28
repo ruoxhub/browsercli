@@ -38,7 +38,7 @@ import {
 } from '../tools/tools-meta.js';
 
 import {JobStore} from './JobStore.js';
-import {SessionContext} from './SessionContext.js';
+import {getBrowserConnectionMode, SessionContext} from './SessionContext.js';
 import {ToolExecutor} from './ToolExecutor.js';
 import {createGracefulShutdown} from './WorkerLifecycle.js';
 
@@ -269,6 +269,14 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
 
   // 就绪通知（兼容既有测试与外部脚本监听）
   console.log(`Daemon listening on ${socketPath}`);
+
+  // ADR-0004：远程目标在 IPC 就绪后主动连接，授权等待期间仍可接收请求。
+  const target = sessionConfig.toBrowserManagerConfig();
+  if (getBrowserConnectionMode(target) !== 'launch') {
+    void session.connectBrowser(target).catch(err => {
+      console.warn('[Daemon] 自动连接浏览器失败:', err);
+    });
+  }
 
   process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
   process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
