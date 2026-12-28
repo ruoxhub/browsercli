@@ -47,13 +47,6 @@ describe('ToolResponseProcessor', () => {
         data: {count: 1},
       });
     });
-
-    it('drops empty accumulator with no structuredContent or intents', () => {
-      const accumulator = new ToolResponseAccumulator();
-      const json = accumulator.toJSON();
-      assert.strictEqual(json.text, undefined);
-      assert.strictEqual(json.structuredContent, undefined);
-    });
   });
 
   describe('Processor normalization', () => {

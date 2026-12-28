@@ -63,7 +63,9 @@ import {logger} from '../utils/logger.js';
 import {safeStringify} from '../utils/safeJson.js';
 
 import type {BrowserPage} from './BrowserPage.js';
-import type {SessionContext} from './SessionContext.js';
+import type {SessionContext, ToolTabContext} from './SessionContext.js';
+
+const MAX_CONSECUTIVE_REPEATS = 3;
 
 export function materializeResponseIntent(
   intent: ResponseIntent,
@@ -419,18 +421,41 @@ export class ToolResponseAccumulator implements Response {
     return observation;
   }
 
-  toJSON(): Record<string, unknown> {
-    this.flushIntents();
-    const result: Record<string, unknown> = {};
+  toJSON({
+    toolName,
+    tabContext,
+    consecutiveCount = 0,
+  }: {
+    toolName?: string;
+    tabContext?: ToolTabContext;
+    consecutiveCount?: number;
+  } = {}): Record<string, unknown> {
+    const content = this.getStructuredContent() ?? {};
+    const result: Record<string, unknown> = {
+      structuredContent: content,
+      ...(this.images.length > 0 ? {images: [...this.images]} : {}),
+    };
 
-    if (this.structuredContent !== null) {
-      result.structuredContent = this.structuredContent;
+    // 仅在附加元数据时复制，避免污染 handler 复用的负载。标量沿用顶层提示。
+    const metadata: Record<string, unknown> = {};
+    if (
+      toolName !== 'evaluate_script' &&
+      consecutiveCount >= MAX_CONSECUTIVE_REPEATS
+    ) {
+      metadata.repeatWarning = `Tool "${toolName}" was called ${consecutiveCount} times consecutively. Check whether a different observation or navigation tool is needed.`;
     }
-
-    if (this.images.length > 0) {
-      result.images = [...this.images];
+    if (
+      tabContext &&
+      (tabContext.pageId || tabContext.tabIndex !== null) &&
+      !(typeof content === 'object' && '_tabContext' in content)
+    ) {
+      metadata._tabContext = tabContext;
     }
-
+    if (!metadata.repeatWarning && !metadata._tabContext) return result;
+    if (typeof content !== 'object') return {...result, ...metadata};
+    result.structuredContent = Array.isArray(content)
+      ? Object.assign([...content], metadata)
+      : {...content, ...metadata};
     return result;
   }
 }
@@ -459,9 +484,7 @@ export class ToolResponseProcessor {
       return result;
     }
 
-    const accumulator = new ToolResponseAccumulator();
-    accumulator.setStructuredContent(result);
-    return accumulator.toJSON();
+    return {structuredContent: result ?? {}};
   }
 
   /**

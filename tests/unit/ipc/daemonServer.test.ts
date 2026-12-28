@@ -10,6 +10,7 @@ import net from 'node:net';
 import {describe, it, mock} from 'node:test';
 import {setImmediate} from 'node:timers/promises';
 
+import {formatToolResponse} from '../../../src/cli/formatResponse.js';
 import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {
   startDaemonServer,
@@ -23,11 +24,14 @@ import {
   SocketConnection,
   type DaemonMessage,
 } from '../../../src/ipc/socketConnection.js';
+import {ToolCategory} from '../../../src/tools/categories.js';
+import {defineStatelessTool} from '../../../src/tools/ToolDefinition.js';
 import type {ToolMeta} from '../../../src/tools/tools-meta.js';
 import type {BrowserManagerConfig} from '../../../src/types/browser.js';
 import {createToolError, ErrorCodes} from '../../../src/utils/errors.js';
 import {JobStore} from '../../../src/worker/JobStore.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
+import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 import {createFakeBrowserAdapter} from '../helpers/fakeBrowserFixtures.js';
 
 interface Gate {
@@ -241,18 +245,30 @@ describe('daemonServer', () => {
     });
   });
 
-  it('tool.invoke returns the job result and records a done job', async () => {
+  it('preserves an empty tool response across the Job, IPC and CLI JSON output', async () => {
     await withFixture(async (fixture, client) => {
-      const id = await client.request('tool.invoke', {
-        tool: 'echo',
-        params: {immediate: {echo: 'hi'}},
+      fixture.deps.toolExecutor = new ToolExecutor({
+        session: fixture.deps.contextProvider,
+        staticHandlers: {
+          './stub.js:stub': defineStatelessTool({
+            name: 'echo',
+            description: '',
+            annotations: {category: ToolCategory.PAGES, readOnlyHint: true},
+            schema: {},
+            handler: async () => undefined,
+          }),
+        },
       });
+      const id = await client.request('tool.invoke', {tool: 'echo'});
       const response = await client.responseFor(id);
-      assert.deepStrictEqual(response['result'], {echo: 'hi'});
+      const expected = {structuredContent: {}};
+      assert.deepEqual(response['result'], expected);
+      const json = await formatToolResponse('echo', response['result'], 'json');
+      assert.deepEqual(JSON.parse(json), expected);
       const jobs = fixture.jobStore.list();
       assert.equal(jobs.length, 1);
       assert.equal(jobs[0].status, 'done');
-      assert.deepEqual(jobs[0].result, {echo: 'hi'});
+      assert.deepEqual(jobs[0].result, expected);
     });
   });
 

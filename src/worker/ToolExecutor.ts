@@ -56,8 +56,6 @@ const CONTEXT_SENSITIVE_PREFIXES = [
   'screenshot',
 ] as const;
 
-const MAX_CONSECUTIVE_REPEATS = 3;
-
 export function isAnyToolDefinition(
   value: unknown,
 ): value is AnyToolDefinition {
@@ -346,14 +344,21 @@ export class ToolExecutor {
       accumulator.cleanupListeners();
     }
 
-    const rawResult = accumulator.toJSON();
-    const normalized = this.processor.normalize(rawResult);
     this.recordToolCall(toolName);
-    const targetMeta = targetPage
-      ? this.session.getContextMetaForPage(targetPage)
-      : undefined;
-    const enriched = this.enrichResponse(toolName, normalized, targetMeta);
-    return this.processor.process(enriched, toolName);
+    let tabContext: ToolTabContext | undefined;
+    if (this.isContextSensitive(toolName)) {
+      tabContext = targetPage
+        ? this.session.getContextMetaForPage(targetPage)
+        : this.session.getContextMeta();
+    }
+    return this.processor.process(
+      accumulator.toJSON({
+        toolName,
+        tabContext,
+        consecutiveCount: this.consecutiveCount,
+      }),
+      toolName,
+    );
   }
 
   private recordToolCall(toolName: string): void {
@@ -363,39 +368,6 @@ export class ToolExecutor {
       this.lastToolName = toolName;
       this.consecutiveCount = 1;
     }
-  }
-
-  private enrichResponse<T>(
-    toolName: string,
-    response: T,
-    overrideMeta?: ToolTabContext,
-  ): T {
-    if (typeof response !== 'object' || response === null) return response;
-
-    const target = response as Record<string, unknown>;
-    const structured =
-      typeof target.structuredContent === 'object' &&
-      target.structuredContent !== null
-        ? (target.structuredContent as Record<string, unknown>)
-        : target;
-
-    if (
-      toolName !== 'evaluate_script' &&
-      this.consecutiveCount >= MAX_CONSECUTIVE_REPEATS
-    ) {
-      structured.repeatWarning = `Tool "${toolName}" was called ${this.consecutiveCount} times consecutively. Check whether a different observation or navigation tool is needed.`;
-    }
-
-    if (!this.isContextSensitive(toolName)) return response;
-
-    const meta = overrideMeta ?? this.session.getContextMeta();
-    if (!meta.pageId && meta.tabIndex === null) return response;
-
-    if (!('_tabContext' in structured)) {
-      structured._tabContext = meta;
-    }
-
-    return response;
   }
 
   private isContextSensitive(toolName: string): boolean {

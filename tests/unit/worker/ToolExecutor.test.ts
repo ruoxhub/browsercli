@@ -671,12 +671,34 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     assert.ok(removeCleanupScript.includes('"hook_from_params"'));
   });
 
-  it('injects _tabContext into structured object responses for context-sensitive tools by default', async () => {
+  it('keeps image attachments at the top level even without a payload', async () => {
+    const image = {mimeType: 'image/png', data: 'AAAA'};
+    const executor = new ToolExecutor({
+      session: new SessionContext(),
+      staticHandlers: {
+        [`${MODULE_PATH}:image_only`]: defineStatelessTool({
+          name: 'image_only',
+          description: '',
+          annotations: {category: ToolCategory.PAGES, readOnlyHint: true},
+          schema: {},
+          handler: async (_request, response) => response.attachImage(image),
+        }),
+      },
+    });
+    assert.deepEqual(await executor.execute(makeMeta('image_only'), {}), {
+      structuredContent: {},
+      images: [image],
+    });
+  });
+
+  it('keeps a large declarative payload and _tabContext inline alongside images by default', async () => {
     const session = new SessionContext();
     const {page} = createMockCdpPage();
     session.setPages([page]);
     session.setSelectedPage(page);
     const pageId = session.getPageId(page);
+    const image = {mimeType: 'image/png', data: 'AAAA'};
+    const data = {text: 'x'.repeat(20_000)};
 
     const staticHandlers: Record<string, AnyToolDefinition> = {
       [`${MODULE_PATH}:page_navigate_fixture`]: definePageTool({
@@ -685,7 +707,14 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
         annotations: {category: ToolCategory.NAVIGATION, readOnlyHint: true},
         schema: {},
         handler: async (_req, resp) => {
-          resp.setStructuredContent({ok: true});
+          resp.emit({
+            kind: 'navigation',
+            tooltype: 'page_navigate_fixture',
+            success: true,
+            message: 'Loaded page',
+            data,
+          });
+          resp.attachImage(image);
         },
       }),
     };
@@ -697,8 +726,12 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     );
 
     assert.deepEqual(result, {
+      images: [image],
       structuredContent: {
-        ok: true,
+        tooltype: 'page_navigate_fixture',
+        success: true,
+        message: 'Loaded page',
+        data,
         _tabContext: {
           url: 'https://executor.example/',
           title: null,
@@ -709,8 +742,9 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     });
   });
 
-  it('adds repeatWarning after three consecutive identical calls', async () => {
+  it('adds repeatWarning on the third call without mutating earlier responses', async () => {
     const session = new SessionContext();
+    const payload = {ok: true};
     const staticHandlers: Record<string, AnyToolDefinition> = {
       [`${MODULE_PATH}:hookCookie`]: defineStatelessTool({
         name: 'hookCookie',
@@ -721,19 +755,20 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
         },
         schema: {},
         handler: async (_req, resp) => {
-          resp.setStructuredContent({ok: true});
+          resp.setStructuredContent(payload);
         },
       }),
     };
 
     const executor = new ToolExecutor({session, staticHandlers});
     const meta = makeMeta('hookCookie');
-    await executor.execute(meta, {});
+    const first = await executor.execute(meta, {});
     await executor.execute(meta, {});
     const result = (await executor.execute(meta, {})) as {
       structuredContent: Record<string, unknown>;
     };
 
+    assert.deepEqual(first, {structuredContent: {ok: true}});
     assert.equal(typeof result.structuredContent.repeatWarning, 'string');
   });
 
