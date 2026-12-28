@@ -221,23 +221,23 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   hookStore.events.on('sample', onSampleListener);
 
   const socketPath = makePipePath(info.workspaceDirHash, plan.session);
-  const gracefulShutdown = createGracefulShutdown({
-    contextProvider: session,
-  });
-
   const state: {sessionFile?: SessionFile; handle?: DaemonHandle} = {};
-  let stopped = false;
-  const stop = async (): Promise<void> => {
-    if (stopped) return;
-    stopped = true;
+  async function closeServer(): Promise<void> {
     configWatcher?.dispose();
     unsubscribeToolInvoke();
     hookStore.events.off('sample', onSampleListener);
     if (state.sessionFile) {
       await deleteSessionFile(state.sessionFile).catch(() => undefined);
+      state.sessionFile = undefined;
     }
     await state.handle?.close().catch(() => undefined);
-  };
+  }
+  let closing: Promise<void> | undefined;
+  const stop = () => (closing ??= closeServer());
+  const gracefulShutdown = createGracefulShutdown({
+    contextProvider: session,
+    beforeDispose: stop,
+  });
 
   state.handle = await startDaemonServer(
     {
@@ -251,10 +251,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
       wsHub,
       listToolsMeta: getAllToolsMeta,
       getToolMeta,
-      onStop: async () => {
-        await stop();
-        await gracefulShutdown('stop');
-      },
+      onStop: () => gracefulShutdown('stop'),
     },
     socketPath,
   );
@@ -281,14 +278,8 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
     });
   }
 
-  process.on(
-    'SIGINT',
-    () => void stop().then(() => gracefulShutdown('SIGINT')),
-  );
-  process.on(
-    'SIGTERM',
-    () => void stop().then(() => gracefulShutdown('SIGTERM')),
-  );
+  process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
+  process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
   process.on('exit', () => {
     if (state.sessionFile?.file && existsSync(state.sessionFile.file)) {
       try {

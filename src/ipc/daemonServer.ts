@@ -70,15 +70,12 @@ interface ActiveJob {
   ownerConn?: SocketConnection;
 }
 
-type JobAbortCode = 'JOB_CANCELLED';
-
-class JobAbortError extends Error {
-  constructor(
-    readonly code: JobAbortCode,
-    message: string,
-  ) {
-    super(message);
-  }
+/** runJob 与 abort 竞速，只等待 Job 结算，底层工具可能仍在运行。 */
+function cancelJob(job: ActiveJob, reason: string): Promise<void> {
+  job.controller.abort(
+    Object.assign(new Error(reason), {code: 'JOB_CANCELLED'}),
+  );
+  return job.execution;
 }
 
 /** 把 ws 文本帧转成 socket NDJSON 帧，供 WsHub 直接推送给 daemon 客户端。 */
@@ -148,37 +145,6 @@ function rejectIfBusy(
   }
 }
 
-/** 中止活动 job 并等待其结算（最多 1s）；超时或 force 时强制收尾。 */
-async function abortActiveJob(
-  getJob: () => ActiveJob | undefined,
-  clearJob: (jobId: string) => void,
-  jobStore: JobStore,
-  force: boolean,
-  reason: string,
-): Promise<void> {
-  const current = getJob();
-  if (!current) return;
-  current.controller.abort(new JobAbortError('JOB_CANCELLED', reason));
-  const settled = await Promise.race([
-    current.execution.then(
-      () => true,
-      () => true,
-    ),
-    new Promise<boolean>(resolve => setTimeout(() => resolve(false), 1000)),
-  ]);
-  if (!settled || force) {
-    clearJob(current.jobId);
-    try {
-      jobStore.cancel(current.jobId, {
-        code: 'JOB_CANCELLED',
-        message: 'job forcefully cancelled by client',
-      });
-    } catch {
-      // 已结算的 job 忽略二次 finalize
-    }
-  }
-}
-
 export async function startDaemonServer(
   deps: DaemonDeps,
   socketPath: string,
@@ -195,7 +161,6 @@ export async function startDaemonServer(
   const clearActiveJob = (jobId: string) => {
     if (activeJob?.jobId === jobId) activeJob = undefined;
   };
-  const getActiveJob = () => activeJob;
 
   const server = net.createServer(raw => {
     liveSockets.add(raw);
@@ -206,9 +171,7 @@ export async function startDaemonServer(
       adapter.readyState = 0;
       deps.wsHub.handleDisconnect(adapter);
       if (activeJob && activeJob.ownerConn === conn) {
-        activeJob.controller.abort(
-          new JobAbortError('JOB_CANCELLED', 'client disconnected'),
-        );
+        void cancelJob(activeJob, 'client disconnected');
       }
     };
     conn.onmessage = async message => {
@@ -311,11 +274,7 @@ export async function startDaemonServer(
         code: 'TOOL_NOT_FOUND',
       });
     }
-    rejectIfBusy(
-      deps.contextProvider.activityCoordinator,
-      'tool',
-      getActiveJob(),
-    );
+    rejectIfBusy(deps.contextProvider.activityCoordinator, 'tool', activeJob);
     const toolParams = (params.params as Record<string, unknown>) ?? {};
     let job;
     try {
@@ -370,7 +329,7 @@ export async function startDaemonServer(
       rejectIfBusy(
         deps.contextProvider.activityCoordinator,
         'browser',
-        getActiveJob(),
+        activeJob,
       );
     }
     try {
@@ -406,17 +365,13 @@ export async function startDaemonServer(
       rejectIfBusy(
         deps.contextProvider.activityCoordinator,
         'browser',
-        getActiveJob(),
+        activeJob,
       );
     }
     try {
-      await abortActiveJob(
-        getActiveJob,
-        clearActiveJob,
-        deps.jobStore,
-        force,
-        'job cancelled by browser disconnect',
-      );
+      if (force && activeJob) {
+        await cancelJob(activeJob, 'job cancelled by browser disconnect');
+      }
       await deps.contextProvider.disconnectBrowser({force});
       const status = deps.contextProvider.getBrowserConnectionStatus(
         sessionConfig.toBrowserManagerConfig(),

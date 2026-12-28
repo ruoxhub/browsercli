@@ -93,26 +93,24 @@ export class JobStore {
   }
 
   markRunning(jobId: string): void {
-    this.get(jobId).status = 'running';
+    const job = this.get(jobId);
+    if (job.status === 'pending') job.status = 'running';
   }
 
   complete(jobId: string, result: unknown): void {
-    const job = this.get(jobId);
-    job.status = 'done';
-    job.result = result;
-    job.finishedAt = new Date().toISOString();
+    this.finalize(jobId, {status: 'done', result});
   }
 
   fail(jobId: string, error: JobError): void {
-    this.finalize(jobId, 'failed', error);
+    this.finalize(jobId, {status: 'failed', error});
   }
 
   markTimedOut(jobId: string, error: JobError): void {
-    this.finalize(jobId, 'timed_out', error);
+    this.finalize(jobId, {status: 'timed_out', error});
   }
 
   cancel(jobId: string, error: JobError): void {
-    this.finalize(jobId, 'cancelled', error);
+    this.finalize(jobId, {status: 'cancelled', error});
   }
 
   appendLog(jobId: string, line: string): void {
@@ -145,12 +143,12 @@ export class JobStore {
 
   private finalize(
     jobId: string,
-    status: 'failed' | 'timed_out' | 'cancelled',
-    error: JobError,
+    outcome:
+      | {status: 'done'; result: unknown}
+      | {status: 'failed' | 'timed_out' | 'cancelled'; error: JobError},
   ): void {
     const job = this.get(jobId);
-    job.status = status;
-    job.error = error;
-    job.finishedAt = new Date().toISOString();
+    if (TERMINAL_JOB_STATUSES.has(job.status)) return;
+    Object.assign(job, outcome, {finishedAt: new Date().toISOString()});
   }
 }

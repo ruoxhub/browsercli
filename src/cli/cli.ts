@@ -272,7 +272,7 @@ export async function runCli(
           if (conn) {
             conn.close();
             restarted = true;
-            await stopSession(existing, daemonDir);
+            await stopSession(existing, daemonDir, 'restart');
           }
         }
         const spawnFlags = serializeStartFlags(argv);
