@@ -13,7 +13,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci --replace-registry-host=always
       - run: npm run verify
@@ -34,3 +34,4 @@ jobs:
           cache: npm
       - run: npm ci --replace-registry-host=always
       - run: npm run build
+      - run: node --require ./build/tests/setup.js --test build/tests/unit/config/options.test.js

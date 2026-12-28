@@ -82,13 +82,19 @@ describe('browser-discovery DevToolsActivePort probing', () => {
     assert.strictEqual(matched.wsPath, '/devtools/browser/ego-uuid');
   });
 
-  it('getDevToolsActivePortPaths includes WSL Windows AppData paths on Linux', () => {
+  it('maps Windows LOCALAPPDATA to the WSL mount on Linux', t => {
     if (process.platform !== 'linux') return;
+    const original = process.env.LOCALAPPDATA;
+    t.after(() => {
+      if (original === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = original;
+    });
+    process.env.LOCALAPPDATA = 'D:\\Users\\test-user\\AppData\\Local';
     const paths = getDevToolsActivePortPaths();
-    assert.ok(paths.length > 5);
-    const hasWslPath = paths.some(
-      p => p.includes('Citro Labs') || p.includes('Google'),
+    assert.ok(
+      paths.includes(
+        '/mnt/d/Users/test-user/AppData/Local/Google/Chrome/User Data/DevToolsActivePort',
+      ),
     );
-    assert.ok(hasWslPath, 'should include Windows browser paths on WSL Linux');
   });
 });

@@ -36,11 +36,28 @@ describe('SESSION_OPTION_SPECS (framework-free L0 single source)', () => {
       );
     });
 
-    it('rejects partial IPv4 wildcards, regexp groups, and named groups', () => {
+    it('rejects partial IPv4 wildcards on all Node versions', () => {
       assert.throws(
         () => validateUrlPatterns(['*://127.0.0.*/*'], '--blockedUrlPattern'),
         /partial IPv4 wildcard/,
       );
+    });
+
+    if (typeof globalThis.URLPattern !== 'function') {
+      it('uses only the IPv4 check without native URLPattern', () => {
+        validateUrlPatterns(
+          [
+            'https://(foo|bar).com/*',
+            'https://example.com/:id',
+            'not a valid [pattern',
+          ],
+          '--blockedUrlPattern',
+        );
+      });
+      return;
+    }
+
+    it('rejects regexp groups and named groups', () => {
       assert.throws(
         () =>
           validateUrlPatterns(
