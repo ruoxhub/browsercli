@@ -30,6 +30,7 @@ import {
   traceFunction,
 } from '../../../src/tools/debugger.js';
 import {listFrames, selectFrame} from '../../../src/tools/frames.js';
+import type {ContextPage} from '../../../src/tools/ToolDefinition.js';
 import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
 
 interface DebuggerResponseHarness {
@@ -161,20 +162,21 @@ interface DebuggerContextHarness {
   } | null;
 }
 
-interface ToolContextHarness {
-  getSelectedPage(): {
+interface PageHarness {
+  rawPage: {
+    url?(): string;
+    context?(): unknown;
     evaluate(...args: unknown[]): Promise<unknown>;
     frames?(): unknown[];
     mainFrame?(): unknown;
   };
-  getSelectedFrame?(): {evaluate(...args: unknown[]): Promise<unknown>};
-  getPageId?(page?: unknown): string;
+  getSelectedFrameOrNull?(): {evaluate(...args: unknown[]): Promise<unknown>};
   selectFrame?(frame: unknown): void;
   resetSelectedFrame?(): void;
   getNetworkRequestById(): {url(): string};
   getRequestInitiator(): unknown;
   debuggerContext: DebuggerContextHarness;
-  getDebuggerContext(): DebuggerContextHarness;
+  ensureDebugger(): DebuggerContextHarness;
 }
 
 function makeResponse(): DebuggerResponseHarness {
@@ -211,9 +213,9 @@ function makeResponse(): DebuggerResponseHarness {
   };
 }
 
-function makeContext(
-  overrides: Partial<ToolContextHarness> = {},
-): ToolContextHarness {
+function makeTargetPage(
+  overrides: Partial<PageHarness> = {},
+): PageHarness & ContextPage {
   const page = {
     evaluate: async () => ({}),
     context: () => ({cookies: async () => []}),
@@ -292,28 +294,27 @@ function makeContext(
   const effectiveDebuggerContext = overrides.debuggerContext ?? debuggerContext;
 
   return {
-    getSelectedPage: () => page,
-    getSelectedFrame: () => page,
-    getPageId: () => 'page-1',
+    rawPage: page,
+    getSelectedFrameOrNull: () => page,
     selectFrame: () => undefined,
     resetSelectedFrame: () => undefined,
     getNetworkRequestById: () => ({url: () => 'https://api.example.com'}),
     getRequestInitiator: () => undefined,
     debuggerContext: effectiveDebuggerContext,
-    getDebuggerContext: () => effectiveDebuggerContext,
+    ensureDebugger: () => effectiveDebuggerContext,
     ...overrides,
-  };
+  } as PageHarness & ContextPage;
 }
 
 describe('debugger tools extended', () => {
   it('pause waits until the debugger reports a paused state', async () => {
     const response = makeResponse();
     const calls: string[] = [];
-    const context = makeContext();
-    context.debuggerContext.pause = async () => {
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.pause = async () => {
       calls.push('pause');
     };
-    context.debuggerContext.waitForPaused = async () => {
+    targetPage.debuggerContext.waitForPaused = async () => {
       calls.push('waitForPaused');
       return {
         callFrames: [],
@@ -323,9 +324,9 @@ describe('debugger tools extended', () => {
     };
 
     await pause.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof pause.handler>[1],
-      context as unknown as Parameters<typeof pause.handler>[2],
+      {} as never,
     );
 
     assert.deepStrictEqual(calls, ['pause', 'waitForPaused']);
@@ -339,16 +340,16 @@ describe('debugger tools extended', () => {
 
   it('pause reports a pending request when the page stays idle', async () => {
     const response = makeResponse();
-    const context = makeContext();
-    context.debuggerContext.waitForPaused = async () => {
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.waitForPaused = async () => {
       throw new Error('Timeout waiting for paused event');
     };
-    context.debuggerContext.getPausedState = () => null;
+    targetPage.debuggerContext.getPausedState = () => null;
 
     await pause.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof pause.handler>[1],
-      context as unknown as Parameters<typeof pause.handler>[2],
+      {} as never,
     );
 
     const last = response.structuredContents.at(-1) as {
@@ -365,20 +366,20 @@ describe('debugger tools extended', () => {
 
   it('pause succeeds via paused state that lands right after timeout', async () => {
     const response = makeResponse();
-    const context = makeContext();
-    context.debuggerContext.waitForPaused = async () => {
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.waitForPaused = async () => {
       throw new Error('Timeout waiting for paused event');
     };
-    context.debuggerContext.getPausedState = () => ({
+    targetPage.debuggerContext.getPausedState = () => ({
       callFrames: [],
       reason: 'other',
       timestamp: Date.now(),
     });
 
     await pause.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof pause.handler>[1],
-      context as unknown as Parameters<typeof pause.handler>[2],
+      {} as never,
     );
 
     assert.deepStrictEqual(response.structuredContents.at(-1), {
@@ -391,31 +392,31 @@ describe('debugger tools extended', () => {
 
   it('covers script listing and source operations', async () => {
     const response = makeResponse();
-    const context = makeContext();
-    context.debuggerContext.getScripts = () => [
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.getScripts = () => [
       {scriptId: '1', url: 'https://a.js'},
       {scriptId: '2', url: 'https://b.js'},
     ];
-    context.debuggerContext.getScriptsByUrlPattern = () => [
+    targetPage.debuggerContext.getScriptsByUrlPattern = () => [
       {scriptId: '2', url: 'https://b.js'},
     ];
-    context.debuggerContext.getScriptSourcePath = async () =>
+    targetPage.debuggerContext.getScriptSourcePath = async () =>
       '/tmp/browsercli-scripts/test.js';
 
     await listScripts.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof listScripts.handler>[1],
-      context as unknown as Parameters<typeof listScripts.handler>[2],
+      {} as never,
     );
     await listScripts.handler(
-      {params: {filter: 'b'}},
+      {page: targetPage, params: {filter: 'b'}},
       response as unknown as Parameters<typeof listScripts.handler>[1],
-      context as unknown as Parameters<typeof listScripts.handler>[2],
+      {} as never,
     );
     await getScriptSource.handler(
-      {params: {scriptId: '2'}},
+      {page: targetPage, params: {scriptId: '2'}},
       response as unknown as Parameters<typeof getScriptSource.handler>[1],
-      context as unknown as Parameters<typeof getScriptSource.handler>[2],
+      {getPageId: () => 'page-1'} as never,
     );
 
     assert.ok(
@@ -432,9 +433,9 @@ describe('debugger tools extended', () => {
 
   it('covers find/search/source negative and formatting paths', async () => {
     const response = makeResponse();
-    const context = makeContext();
-    context.debuggerContext.getScriptSource = async () => 'abc\ndef\nabc';
-    context.debuggerContext.searchInScripts = async () => ({
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.getScriptSource = async () => 'abc\ndef\nabc';
+    targetPage.debuggerContext.searchInScripts = async () => ({
       matches: [
         {
           scriptId: '1',
@@ -453,6 +454,7 @@ describe('debugger tools extended', () => {
 
     await searchInSources.handler(
       {
+        page: targetPage,
         params: {
           scriptId: '1',
           query: 'abc',
@@ -462,12 +464,13 @@ describe('debugger tools extended', () => {
         },
       },
       response as unknown as Parameters<typeof searchInSources.handler>[1],
-      context as unknown as Parameters<typeof searchInSources.handler>[2],
+      {} as never,
     );
     await assert.rejects(
       () =>
         searchInSources.handler(
           {
+            page: targetPage,
             params: {
               scriptId: '1',
               query: 'zzz',
@@ -477,12 +480,13 @@ describe('debugger tools extended', () => {
             },
           },
           response as unknown as Parameters<typeof searchInSources.handler>[1],
-          context as unknown as Parameters<typeof searchInSources.handler>[2],
+          {} as never,
         ),
       (err: unknown) => err instanceof ToolError && err.code === 'NOT_FOUND',
     );
     await searchInSources.handler(
       {
+        page: targetPage,
         params: {
           query: 'token',
           caseSensitive: false,
@@ -493,7 +497,7 @@ describe('debugger tools extended', () => {
         },
       },
       response as unknown as Parameters<typeof searchInSources.handler>[1],
-      context as unknown as Parameters<typeof searchInSources.handler>[2],
+      {} as never,
     );
 
     assert.ok(
@@ -514,8 +518,8 @@ describe('debugger tools extended', () => {
 
   it('covers breakpoint management and initiator rendering', async () => {
     const response = makeResponse();
-    const context = makeContext();
-    context.debuggerContext.getBreakpoints = () => [
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.getBreakpoints = () => [
       {
         breakpointId: 'bp-1',
         url: 'https://a.js',
@@ -525,8 +529,8 @@ describe('debugger tools extended', () => {
         locations: [{x: 1}],
       },
     ];
-    context.getRequestInitiator = () => ({
-      type: 'script',
+    targetPage.getRequestInitiator = () => ({
+      type: 'script' as const,
       url: 'https://a.js',
       lineNumber: 4,
       columnNumber: 2,
@@ -555,29 +559,35 @@ describe('debugger tools extended', () => {
     });
 
     await setBreakpoint.handler(
-      {params: {url: 'a.js', lineNumber: 3, columnNumber: 0, isRegex: false}},
+      {
+        page: targetPage,
+        params: {url: 'a.js', lineNumber: 3, columnNumber: 0, isRegex: false},
+      },
       response as unknown as Parameters<typeof setBreakpoint.handler>[1],
-      context as unknown as Parameters<typeof setBreakpoint.handler>[2],
+      {} as never,
     );
     await setBreakpoint.handler(
-      {params: {url: '.*a.js', lineNumber: 3, columnNumber: 0, isRegex: true}},
+      {
+        page: targetPage,
+        params: {url: '.*a.js', lineNumber: 3, columnNumber: 0, isRegex: true},
+      },
       response as unknown as Parameters<typeof setBreakpoint.handler>[1],
-      context as unknown as Parameters<typeof setBreakpoint.handler>[2],
+      {} as never,
     );
     await listBreakpoints.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof listBreakpoints.handler>[1],
-      context as unknown as Parameters<typeof listBreakpoints.handler>[2],
+      {} as never,
     );
     await removeBreakpoint.handler(
-      {params: {breakpointId: 'bp-1'}},
+      {page: targetPage, params: {breakpointId: 'bp-1'}},
       response as unknown as Parameters<typeof removeBreakpoint.handler>[1],
-      context as unknown as Parameters<typeof removeBreakpoint.handler>[2],
+      {} as never,
     );
     await getRequestInitiator.handler(
-      {params: {requestId: 1}},
+      {page: targetPage, params: {requestId: 1}},
       response as unknown as Parameters<typeof getRequestInitiator.handler>[1],
-      context as unknown as Parameters<typeof getRequestInitiator.handler>[2],
+      {} as never,
     );
 
     assert.ok(
@@ -598,8 +608,8 @@ describe('debugger tools extended', () => {
 
   it('covers paused state commands and evaluation branches', async () => {
     const response = makeResponse();
-    const context = makeContext();
-    context.debuggerContext.getPausedState = () => ({
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.getPausedState = () => ({
       isPaused: true,
       reason: 'breakpoint',
       hitBreakpoints: ['bp1'],
@@ -615,55 +625,55 @@ describe('debugger tools extended', () => {
         },
       ],
     });
-    context.debuggerContext.isPaused = () => true;
-    context.debuggerContext.getScopeVariables = async () => [
+    targetPage.debuggerContext.isPaused = () => true;
+    targetPage.debuggerContext.getScopeVariables = async () => [
       {name: 'x', value: 1},
     ];
-    context.debuggerContext.evaluateOnCallFrame = async () => ({
+    targetPage.debuggerContext.evaluateOnCallFrame = async () => ({
       result: {value: {ok: true}},
     });
-    context.debuggerContext.getLastAutoRecoveryEvent = () => ({
+    targetPage.debuggerContext.getLastAutoRecoveryEvent = () => ({
       breakpointId: 'bp1',
       hitCount: 3,
       timestamp: Date.now(),
     });
 
     await getPausedInfo.handler(
-      {params: {includeScopes: true}},
+      {page: targetPage, params: {includeScopes: true}},
       response as unknown as Parameters<typeof getPausedInfo.handler>[1],
-      context as unknown as Parameters<typeof getPausedInfo.handler>[2],
+      {} as never,
     );
     await evaluateOnCallframe.handler(
-      {params: {expression: 'x', frameIndex: 0}},
+      {page: targetPage, params: {expression: 'x', frameIndex: 0}},
       response as unknown as Parameters<typeof evaluateOnCallframe.handler>[1],
-      context as unknown as Parameters<typeof evaluateOnCallframe.handler>[2],
+      {} as never,
     );
     await resume.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof resume.handler>[1],
-      context as unknown as Parameters<typeof resume.handler>[2],
+      {} as never,
     );
     await debuggerStep.handler(
-      {params: {direction: 'over'}},
+      {page: targetPage, params: {direction: 'over'}},
       response as unknown as Parameters<typeof debuggerStep.handler>[1],
-      context as unknown as Parameters<typeof debuggerStep.handler>[2],
+      {} as never,
     );
     await debuggerStep.handler(
-      {params: {direction: 'into'}},
+      {page: targetPage, params: {direction: 'into'}},
       response as unknown as Parameters<typeof debuggerStep.handler>[1],
-      context as unknown as Parameters<typeof debuggerStep.handler>[2],
+      {} as never,
     );
     await debuggerStep.handler(
-      {params: {direction: 'out'}},
+      {page: targetPage, params: {direction: 'out'}},
       response as unknown as Parameters<typeof debuggerStep.handler>[1],
-      context as unknown as Parameters<typeof debuggerStep.handler>[2],
+      {} as never,
     );
 
-    context.debuggerContext.isPaused = () => false;
+    targetPage.debuggerContext.isPaused = () => false;
     await pause.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof pause.handler>[1],
-      context as unknown as Parameters<typeof pause.handler>[2],
+      {} as never,
     );
 
     assert.ok(
@@ -686,8 +696,8 @@ describe('debugger tools extended', () => {
 
   it('covers set breakpoint on text and tracing workflows', async () => {
     const response = makeResponse();
-    const context = makeContext();
-    context.debuggerContext.searchInScripts = async (q: string) => {
+    const targetPage = makeTargetPage();
+    targetPage.debuggerContext.searchInScripts = async (q: string) => {
       if (q.includes('function targetFn')) {
         return {
           matches: [
@@ -714,27 +724,31 @@ describe('debugger tools extended', () => {
       }
       return {matches: []};
     };
-    context.debuggerContext.getScriptSource = async () =>
+    targetPage.debuggerContext.getScriptSource = async () =>
       'function targetFn(a){return a;}';
-    context.debuggerContext.setBreakpoint = async () => ({
+    targetPage.debuggerContext.setBreakpoint = async () => ({
       breakpointId: 'trace-bp',
       locations: [{}],
     });
 
     await setBreakpointOnText.handler(
-      {params: {text: 'targetFn', occurrence: 1, condition: 'a>0'}},
+      {
+        page: targetPage,
+        params: {text: 'targetFn', occurrence: 1, condition: 'a>0'},
+      },
       response as unknown as Parameters<typeof setBreakpointOnText.handler>[1],
-      context as unknown as Parameters<typeof setBreakpointOnText.handler>[2],
+      {} as never,
     );
     await traceFunction.handler(
       {
+        page: targetPage,
         params: {
           target: 'targetFn',
           logArgs: true,
         },
       },
       response as unknown as Parameters<typeof traceFunction.handler>[1],
-      context as unknown as Parameters<typeof traceFunction.handler>[2],
+      {} as never,
     );
 
     assert.ok(
@@ -775,8 +789,8 @@ describe('debugger tools extended', () => {
         }
       },
     };
-    const context = makeContext({
-      getSelectedPage: () => ({
+    const targetPage = makeTargetPage({
+      rawPage: {
         url: () => 'https://example.com',
         context: () => ({cookies: async () => []}),
         frames: () => [frame],
@@ -797,12 +811,13 @@ describe('debugger tools extended', () => {
               return {};
           }
         },
-      }),
-      getSelectedFrame: () => frame,
+      },
+      getSelectedFrameOrNull: () => frame,
     });
 
     await inspectObject.handler(
       {
+        page: targetPage,
         params: {
           expression: 'window',
           depth: 1,
@@ -811,15 +826,16 @@ describe('debugger tools extended', () => {
         },
       },
       response as unknown as Parameters<typeof inspectObject.handler>[1],
-      context as unknown as Parameters<typeof inspectObject.handler>[2],
+      {} as never,
     );
     await getStorage.handler(
-      {params: {type: 'all', filter: 'tok'}},
+      {page: targetPage, params: {type: 'all', filter: 'tok'}},
       response as unknown as Parameters<typeof getStorage.handler>[1],
-      context as unknown as Parameters<typeof getStorage.handler>[2],
+      {} as never,
     );
     await monitorEvents.handler(
       {
+        page: targetPage,
         params: {
           selector: 'window',
           events: ['click', 'keydown'],
@@ -827,12 +843,12 @@ describe('debugger tools extended', () => {
         },
       },
       response as unknown as Parameters<typeof monitorEvents.handler>[1],
-      context as unknown as Parameters<typeof monitorEvents.handler>[2],
+      {} as never,
     );
     await stopMonitor.handler(
-      {params: {monitorId: 'm1'}},
+      {page: targetPage, params: {monitorId: 'm1'}},
       response as unknown as Parameters<typeof stopMonitor.handler>[1],
-      context as unknown as Parameters<typeof stopMonitor.handler>[2],
+      {} as never,
     );
 
     assert.ok(
@@ -878,9 +894,9 @@ describe('debugger tools extended', () => {
       frames: () => [mainFrame, childFrame],
       mainFrame: () => mainFrame,
     };
-    const context = makeContext({
-      getSelectedPage: () => page,
-      getSelectedFrame: () => childFrame,
+    const targetPage = makeTargetPage({
+      rawPage: page,
+      getSelectedFrameOrNull: () => childFrame,
       selectFrame: frame => {
         selectedCalls.push(frame);
       },
@@ -890,19 +906,19 @@ describe('debugger tools extended', () => {
     });
 
     await listFrames.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof listFrames.handler>[1],
-      context as unknown as Parameters<typeof listFrames.handler>[2],
+      {} as never,
     );
     await selectFrame.handler(
-      {params: {frameIdx: 1}},
+      {page: targetPage, params: {frameIdx: 1}},
       response as unknown as Parameters<typeof selectFrame.handler>[1],
-      context as unknown as Parameters<typeof selectFrame.handler>[2],
+      {} as never,
     );
     await selectFrame.handler(
-      {params: {frameIdx: 0}},
+      {page: targetPage, params: {frameIdx: 0}},
       response as unknown as Parameters<typeof selectFrame.handler>[1],
-      context as unknown as Parameters<typeof selectFrame.handler>[2],
+      {} as never,
     );
 
     assert.ok(response.lines.some(line => line.includes('Frames (2 total)')));
@@ -931,16 +947,16 @@ describe('debugger tools extended', () => {
 
   it('covers XHR breakpoint helpers', async () => {
     const response = makeResponse();
-    const context = makeContext();
+    const targetPage = makeTargetPage();
     await breakOnXhr.handler(
-      {params: {url: '/api'}},
+      {page: targetPage, params: {url: '/api'}},
       response as unknown as Parameters<typeof breakOnXhr.handler>[1],
-      context as unknown as Parameters<typeof breakOnXhr.handler>[2],
+      {} as never,
     );
     await removeXhrBreakpoint.handler(
-      {params: {url: '/api'}},
+      {page: targetPage, params: {url: '/api'}},
       response as unknown as Parameters<typeof removeXhrBreakpoint.handler>[1],
-      context as unknown as Parameters<typeof removeXhrBreakpoint.handler>[2],
+      {} as never,
     );
     assert.ok(
       response.lines.some(
@@ -957,9 +973,9 @@ describe('debugger tools extended', () => {
 
   it('search_in_sources 超长 URL 仅返回 scriptId/lineNumber/sourcePath', async () => {
     const response = makeResponse();
-    const context = makeContext();
+    const targetPage = makeTargetPage();
     const longUrl = `https://combo.example.com/c?files=${'x'.repeat(300_000)}`;
-    context.debuggerContext.searchInScripts = async () => ({
+    targetPage.debuggerContext.searchInScripts = async () => ({
       matches: [
         {
           scriptId: '97',
@@ -971,9 +987,9 @@ describe('debugger tools extended', () => {
     });
 
     await searchInSources.handler(
-      {params: {query: 'RsaPubAes'}},
+      {page: targetPage, params: {query: 'RsaPubAes'}},
       response as unknown as Parameters<typeof searchInSources.handler>[1],
-      context as unknown as Parameters<typeof searchInSources.handler>[2],
+      {} as never,
     );
 
     const last = response.structuredContents.at(-1) as {
@@ -1010,24 +1026,24 @@ describe('debugger tools extended', () => {
 
   it('search_in_sources 体积超阈值时自动收窄 displayMatches', async () => {
     const response = makeResponse();
-    const context = makeContext();
+    const targetPage = makeTargetPage();
     // URL 已不在输出中，体积主要来自 sourcePath。让每条 sourcePath 约 10KB，
     // 60 条总计远超 200KB 安全阈值，触发按体积收窄。
     const bigPath = 'x'.repeat(10_000);
-    context.debuggerContext.getScriptSourcePath = async () => bigPath;
+    targetPage.debuggerContext.getScriptSourcePath = async () => bigPath;
     const matches = Array.from({length: 60}, (_, i) => ({
       scriptId: String(i),
       url: `https://combo.example.com/c?files=${'z'.repeat(10_000)}`,
       lineNumber: i + 1,
       lineContent: `RsaPubAes_${i}()`,
     }));
-    context.debuggerContext.searchInScripts = async () => ({matches});
+    targetPage.debuggerContext.searchInScripts = async () => ({matches});
 
     await searchInSources.handler(
       // maxResults 设大以保证不被 maxResults 截断，只被体积收窄
-      {params: {query: 'RsaPubAes', maxResults: 60}},
+      {page: targetPage, params: {query: 'RsaPubAes', maxResults: 60}},
       response as unknown as Parameters<typeof searchInSources.handler>[1],
-      context as unknown as Parameters<typeof searchInSources.handler>[2],
+      {} as never,
     );
 
     const last = response.structuredContents.at(-1) as {

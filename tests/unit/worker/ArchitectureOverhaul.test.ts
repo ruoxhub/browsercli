@@ -85,8 +85,34 @@ describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {
     assert.equal(result.structuredContent.url, 'https://b.example/');
     assert.equal(result.structuredContent.contextPageUrl, 'https://b.example/');
     assert.equal(inspectedUrls[0], 'https://b.example/');
-    // Global selectedPage must remain pageA
     assert.equal(session.getSelectedPage(), pageA as unknown as Page);
+
+    const selected = (await executor.execute(meta, {})) as {
+      structuredContent: Record<string, unknown>;
+    };
+    assert.equal(
+      selected.structuredContent.routedPageId,
+      session.getPageId(pageA),
+    );
+  });
+
+  it('passes an explicit offline PageRequest through to a requirePage=false handler', async () => {
+    const tool = definePageTool({
+      name: 'offline_probe',
+      description: 'Probe offline page handling',
+      annotations: {category: 'pages' as never, readOnlyHint: true},
+      requirePage: false,
+      schema: {},
+      handler: async request => {
+        assert.equal(request.page, undefined);
+      },
+    });
+
+    await tool.handler(
+      {params: {}, page: undefined},
+      new ToolResponseAccumulator(),
+      {} as never,
+    );
   });
 
   it('enforces compile-time tool scopes for browser and stateless tools', () => {

@@ -77,12 +77,15 @@ describe('set_logpoints, debugger_step, debugger_wait_for_paused & debugger_disa
   it('set_logpoints delegates parsed entries and formats summary', async () => {
     const response = new ToolResponseAccumulator();
     await setLogpoints.handler(
-      {params: {logpoints: ['main.js:10 token']}},
-      response,
       {
-        setLogpoints: async (desired: unknown[]) =>
-          desired.map((d: any) => ({...d, active: true, locations: 1})),
-      } as never,
+        page: {
+          setLogpoints: async (desired: unknown[]) =>
+            desired.map((d: any) => ({...d, active: true, locations: 1})),
+        } as never,
+        params: {logpoints: ['main.js:10 token']},
+      },
+      response,
+      {} as never,
     );
     const data = (
       response.toJSON().structuredContent as Record<string, unknown>
@@ -95,6 +98,11 @@ describe('set_logpoints, debugger_step, debugger_wait_for_paused & debugger_disa
     await assert.rejects(
       debuggerStep.handler(
         {
+          page: {
+            ensureDebugger: async () => ({
+              isPaused: () => false,
+            }),
+          } as never,
           params: {
             direction: 'over',
             includePausedInfo: true,
@@ -102,11 +110,7 @@ describe('set_logpoints, debugger_step, debugger_wait_for_paused & debugger_disa
           },
         },
         new ToolResponseAccumulator(),
-        {
-          getDebuggerContext: async () => ({
-            isPaused: () => false,
-          }),
-        } as never,
+        {} as never,
       ),
       (err: unknown) =>
         err instanceof ToolError && err.code === ErrorCodes.DEBUGGER_NOT_PAUSED,
@@ -116,6 +120,14 @@ describe('set_logpoints, debugger_step, debugger_wait_for_paused & debugger_disa
     const response = new ToolResponseAccumulator();
     await debuggerStep.handler(
       {
+        page: {
+          ensureDebugger: async () => ({
+            isPaused: () => true,
+            stepInto: async () => {
+              steppedInto = true;
+            },
+          }),
+        } as never,
         params: {
           direction: 'into',
           includePausedInfo: false,
@@ -123,14 +135,7 @@ describe('set_logpoints, debugger_step, debugger_wait_for_paused & debugger_disa
         },
       },
       response,
-      {
-        getDebuggerContext: async () => ({
-          isPaused: () => true,
-          stepInto: async () => {
-            steppedInto = true;
-          },
-        }),
-      } as never,
+      {} as never,
     );
     assert.equal(steppedInto, true);
     assert.equal(
@@ -176,9 +181,12 @@ describe('set_logpoints, debugger_step, debugger_wait_for_paused & debugger_disa
 
     const waitResponse = new ToolResponseAccumulator();
     await debuggerWaitForPaused.handler(
-      {params: {timeout: 1000, includeScopes: false}},
+      {
+        page: {ensureDebugger: async () => fakeDebugger} as never,
+        params: {timeout: 1000, includeScopes: false},
+      },
       waitResponse,
-      {getDebuggerContext: async () => fakeDebugger} as never,
+      {} as never,
     );
     assert.equal(
       (
@@ -189,9 +197,11 @@ describe('set_logpoints, debugger_step, debugger_wait_for_paused & debugger_disa
     );
 
     const disableResponse = new ToolResponseAccumulator();
-    await debuggerDisable.handler({params: {}}, disableResponse, {
-      getDebuggerContext: async () => fakeDebugger,
-    } as never);
+    await debuggerDisable.handler(
+      {page: {ensureDebugger: async () => fakeDebugger} as never, params: {}},
+      disableResponse,
+      {} as never,
+    );
     assert.equal(resumed, true);
     assert.equal(disabled, true);
   });

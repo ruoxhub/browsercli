@@ -13,24 +13,20 @@ import {
   buildDomSnapshot,
   duplicatedIconButtonDomSpecs,
 } from '../../helpers/domSnapshotFixture.js';
-import {
-  createFakeResponse,
-  createFakeToolContext,
-} from '../../helpers/fakeBrowserFixtures.js';
+import {createFakeResponse} from '../../helpers/fakeBrowserFixtures.js';
 import {createFakeCdpSession} from '../../helpers/fakeCdpSession.js';
 
 const globalPageSnapshotManager = new PageSnapshotManager();
 
-function createMockContext(mockPage: any) {
-  return createFakeToolContext({
-    page: mockPage,
-    frame: {page: () => mockPage},
+function createTargetPage(mockPage: any) {
+  return {
+    rawPage: mockPage,
     captureSnapshot: (options?: {
       mode?: 'ax' | 'vom';
       verbose?: boolean;
       interestingOnly?: boolean;
     }) => globalPageSnapshotManager.capture(mockPage, options),
-  });
+  };
 }
 
 function captureResponse() {
@@ -69,13 +65,13 @@ describe('takeSnapshot tool', () => {
       context: () => ({newCDPSession: async () => cdpSession}),
     };
 
-    const context = createMockContext(mockPage);
+    const targetPage = createTargetPage(mockPage);
     const output = captureResponse();
 
     await takeSnapshot.handler(
-      {params: {}} as any,
+      {page: targetPage, params: {}} as any,
       output.response as any,
-      context as any,
+      {} as never,
     );
 
     assert.ok(output.structuredContent);
@@ -151,13 +147,13 @@ describe('takeSnapshot tool', () => {
       }),
     };
 
-    const context = createMockContext(mockPage);
+    const targetPage = createTargetPage(mockPage);
     const output = captureResponse();
 
     await takeSnapshot.handler(
-      {params: {mode: 'vom'}} as any,
+      {page: targetPage, params: {mode: 'vom'}} as any,
       output.response as any,
-      context as any,
+      {} as never,
     );
 
     assert.ok(output.structuredContent);
@@ -170,26 +166,6 @@ describe('takeSnapshot tool', () => {
 
     const snapshot = globalPageSnapshotManager.getSnapshot(mockPage as any);
     assert.ok(snapshot);
-  });
-
-  it('fails with PAGE_REQUIRED when no active page is selected', async () => {
-    const context = {
-      getSelectedPage: () => null,
-      getSelectedFrame: () => null,
-    };
-    const output = captureResponse();
-
-    await assert.rejects(
-      () =>
-        takeSnapshot.handler(
-          {params: {}} as any,
-          output.response as any,
-          context as any,
-        ),
-      {
-        message: /当前没有活动的页面/,
-      },
-    );
   });
 });
 
@@ -223,13 +199,13 @@ describe('takeSnapshot tool control hints', () => {
     const mockPage = {
       context: () => ({newCDPSession: async () => cdpSession}),
     };
-    const context = createMockContext(mockPage);
+    const targetPage = createTargetPage(mockPage);
     const output = captureResponse();
 
     await takeSnapshot.handler(
-      {params: {}} as any,
+      {page: targetPage, params: {}} as any,
       output.response as any,
-      context as any,
+      {} as never,
     );
 
     const outline = output.structuredContent.textOutline as string;

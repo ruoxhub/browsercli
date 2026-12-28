@@ -189,6 +189,20 @@ describe('navigation tools alignment', () => {
     const response = new ToolResponseAccumulator();
     await navigatePage.handler(
       {
+        page: {
+          rawPage: page,
+          ensureDebugger: async () => ({
+            isPaused: () => false,
+          }),
+          waitForEventsAfterAction: async (
+            action: (s: AbortSignal) => Promise<void>,
+            options: unknown,
+          ) => {
+            capturedWaitOptions = options;
+            await action(new AbortController().signal);
+            return {dialogHandled: true};
+          },
+        } as never,
         params: {
           type: 'url',
           url: 'https://example.test/next',
@@ -197,22 +211,7 @@ describe('navigation tools alignment', () => {
         },
       },
       response,
-      {
-        getPages: () => [page],
-        getSelectedPage: () => page,
-        getSelectedPageIndex: () => 0,
-        getDebuggerContext: async () => ({
-          isPaused: () => false,
-        }),
-        waitForEventsAfterAction: async (
-          action: (s: AbortSignal) => Promise<void>,
-          options: unknown,
-        ) => {
-          capturedWaitOptions = options;
-          await action(new AbortController().signal);
-          return {dialogHandled: true};
-        },
-      } as never,
+      {} as never,
     );
     assert.equal(injectedInit, 'window.__flag = 1;');
     assert.deepEqual(capturedWaitOptions, {

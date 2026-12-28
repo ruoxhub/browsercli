@@ -176,30 +176,6 @@ export function createFakeBrowserPage(
   return page;
 }
 
-export interface FakeToolContextOptions {
-  page?: any;
-  frame?: any;
-  [key: string]: any;
-}
-
-export function createFakeToolContext(
-  options: FakeToolContextOptions = {},
-): any {
-  const page = options.page ?? createFakeBrowserPage();
-  const frame =
-    options.frame ??
-    page.getSelectedFrameOrNull?.() ??
-    page.mainFrame?.() ??
-    createFakeFrame({page});
-  const {page: _page, frame: _frame, ...overrides} = options;
-  return {
-    getSelectedPage: () => page,
-    getSelectedFrame: () => frame,
-    getSelectedFrameOrNull: () => frame,
-    ...overrides,
-  };
-}
-
 /**
  * 真实 SessionContext + fake BrowserPage 组合夹具（隔离 session 单例副作用）。
  */

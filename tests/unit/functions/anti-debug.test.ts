@@ -26,17 +26,14 @@ function wrapAntiDebugTool(tool: any, paramNames: string[]) {
         params[name] = args[i];
       }
     });
-    const request = {params};
+    const request = {params, page: {getSelectedFrameOrNull: () => frame}};
     let structuredContent: any = null;
     const response = {
       setStructuredContent(content: any) {
         structuredContent = content;
       },
     };
-    const context = {
-      getSelectedFrame: () => frame,
-    };
-    await tool.handler(request as any, response as any, context as any);
+    await tool.handler(request, response, {});
     if (structuredContent) {
       return structuredContent;
     }

@@ -70,8 +70,8 @@ function contextHarness(options: {browserContext?: boolean} = {}) {
     list: () => [],
   };
   return {
+    page: {getSelectedFrameOrNull: () => frame},
     context: {
-      getSelectedFrame: () => frame,
       getBrowserContext: () => browserContext,
       getPersistentHookRegistry: () => registry,
     } as unknown as Context,
@@ -87,7 +87,10 @@ describe('inject_hook persistent mode', () => {
     const harness = contextHarness();
     const output = responseHarness();
     await injectHook.handler(
-      {params: {hookId: 'once', script: 'once();'}},
+      {
+        page: harness.page as never,
+        params: {hookId: 'once', script: 'once();'},
+      },
       output.response,
       harness.context,
     );
@@ -110,7 +113,10 @@ describe('inject_hook persistent mode', () => {
     const harness = contextHarness();
     const output = responseHarness();
     await injectHook.handler(
-      {params: {hookId: 'persist', script: 'hook();', persistent: true}},
+      {
+        page: harness.page as never,
+        params: {hookId: 'persist', script: 'hook();', persistent: true},
+      },
       output.response,
       harness.context,
     );
@@ -142,7 +148,10 @@ describe('inject_hook persistent mode', () => {
     await assert.rejects(
       () =>
         injectHook.handler(
-          {params: {hookId: 'persist', script: 'hook();', persistent: true}},
+          {
+            page: harness.page as never,
+            params: {hookId: 'persist', script: 'hook();', persistent: true},
+          },
           output.response,
           harness.context,
         ),
@@ -163,7 +172,10 @@ describe('inject_hook persistent mode', () => {
     await assert.rejects(
       () =>
         injectHook.handler(
-          {params: {hookId: 'persist', script: 'hook();', persistent: true}},
+          {
+            page: harness.page as never,
+            params: {hookId: 'persist', script: 'hook();', persistent: true},
+          },
           output.response,
           harness.context,
         ),

@@ -124,15 +124,18 @@ describe('ADR-0011: Unified PageHook lifecycle (create_hook inject + reversible 
     };
     const fakeContext = {
       getHookManager: () => hookManager,
+    };
+    const targetPage = {
       getHookStore: () => ({
         clear: (id: string) => clearedIds.push(id),
       }),
-      getSelectedFrame: () => fakeFrame,
+      getSelectedFrameOrNull: () => fakeFrame,
     };
 
     const createRes = createMockResponse();
     await createHook.handler(
       {
+        page: targetPage as never,
         params: {
           type: 'function',
           params: {target: 'window.app.sign'},
@@ -140,7 +143,7 @@ describe('ADR-0011: Unified PageHook lifecycle (create_hook inject + reversible 
           inject: true,
           persistent: false,
         },
-      } as Parameters<typeof createHook.handler>[0],
+      },
       createRes.response as unknown as Parameters<typeof createHook.handler>[1],
       fakeContext as unknown as Parameters<typeof createHook.handler>[2],
     );
@@ -164,9 +167,10 @@ describe('ADR-0011: Unified PageHook lifecycle (create_hook inject + reversible 
 
     const removeRes = createMockResponse();
     await removeHook.handler(
-      {params: {hookId: 'page_sign_hook', cleanBrowser: true}} as Parameters<
-        typeof removeHook.handler
-      >[0],
+      {
+        page: targetPage as never,
+        params: {hookId: 'page_sign_hook', cleanBrowser: true},
+      },
       removeRes.response as unknown as Parameters<typeof removeHook.handler>[1],
       fakeContext as unknown as Parameters<typeof removeHook.handler>[2],
     );
@@ -214,6 +218,7 @@ describe('ADR-0011: search_in_sources single-script exact lookup', () => {
 
     await searchInSources.handler(
       {
+        page: {ensureDebugger: async () => fakeDebugger} as never,
         params: {
           scriptId: '42',
           query: 'token',
@@ -225,11 +230,9 @@ describe('ADR-0011: search_in_sources single-script exact lookup', () => {
           excludeMinified: false,
           source: 'auto',
         },
-      } as Parameters<typeof searchInSources.handler>[0],
+      },
       response as unknown as Parameters<typeof searchInSources.handler>[1],
-      {getDebuggerContext: async () => fakeDebugger} as unknown as Parameters<
-        typeof searchInSources.handler
-      >[2],
+      {} as never,
     );
 
     const payload = getContent();
@@ -291,13 +294,12 @@ describe('ADR-0011: get_paused_info scopeFrames="all"', () => {
 
     const {response, getContent} = createMockResponse();
     await getPausedInfo.handler(
-      {params: {includeScopes: true, scopeFrames: 'all'}} as Parameters<
-        typeof getPausedInfo.handler
-      >[0],
+      {
+        page: {ensureDebugger: async () => fakeDebugger} as never,
+        params: {includeScopes: true, scopeFrames: 'all'},
+      },
       response as unknown as Parameters<typeof getPausedInfo.handler>[1],
-      {getDebuggerContext: async () => fakeDebugger} as unknown as Parameters<
-        typeof getPausedInfo.handler
-      >[2],
+      {} as never,
     );
     const allFrames = getContent();
     assert.ok(allFrames);

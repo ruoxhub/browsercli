@@ -11,7 +11,7 @@ import {evaluateScriptFn} from '../../../src/modules/script/ScriptEvaluator.js';
 import {evaluateScript as evaluateScriptTool} from '../../../src/tools/script.js';
 import {ToolError} from '../../../src/utils/errors.js';
 
-async function evaluateScript(runtime: any, params: any): Promise<any> {
+async function evaluateScript(page: any, params: any): Promise<any> {
   let result: any = null;
   const response = {
     appendResponseLine: (line: string) => {
@@ -30,7 +30,11 @@ async function evaluateScript(runtime: any, params: any): Promise<any> {
       result = content;
     },
   } as any;
-  await evaluateScriptTool.handler({params} as any, response, runtime);
+  await evaluateScriptTool.handler(
+    {page, params} as any,
+    response,
+    {} as never,
+  );
   return result;
 }
 
@@ -187,8 +191,8 @@ describe('evaluate_script callback path', () => {
 
     const result = await evaluateScript(
       {
-        getSelectedPage: () => page,
-        getSelectedFrame: () => frame,
+        rawPage: page,
+        getSelectedFrameOrNull: () => frame,
       } as unknown as EvaluateScriptRuntime,
       {function: '() => ({ ok: true })'},
     );
@@ -218,8 +222,8 @@ describe('evaluate_script callback path', () => {
 
     const result = await evaluateScript(
       {
-        getSelectedFrame: () => frame,
-        getSelectedPage: () => null,
+        getSelectedFrameOrNull: () => frame,
+        rawPage: null,
       } as unknown as EvaluateScriptRuntime,
       {function: '() => ({ ok: true })'},
     );
@@ -263,9 +267,9 @@ describe('evaluate_script callback path', () => {
 
     const result = await evaluateScript(
       {
-        getSelectedFrame: () => null,
-        getSelectedPage: () => null,
-        getDebuggerContext: async () => debuggerContext,
+        getSelectedFrameOrNull: () => null,
+        rawPage: null,
+        ensureDebugger: async () => debuggerContext,
       } as EvaluateScriptRuntime,
       {
         function: '() => ({ ok: true, world: "content-script" })',
@@ -356,9 +360,9 @@ describe('evaluate_script callback path', () => {
 
     const result = await evaluateScript(
       {
-        getSelectedFrame: () => selectedFrame,
-        getSelectedPage: () => null,
-        getDebuggerContext: async () => debuggerContext,
+        getSelectedFrameOrNull: () => selectedFrame,
+        rawPage: null,
+        ensureDebugger: async () => debuggerContext,
       } as EvaluateScriptRuntime,
       {function: '() => ({ frame: "two" })'},
     );
@@ -385,9 +389,9 @@ describe('evaluate_script callback path', () => {
       () =>
         evaluateScript(
           {
-            getSelectedFrame: () => frame,
-            getSelectedPage: () => null,
-            getDebuggerContext: async () => {
+            getSelectedFrameOrNull: () => frame,
+            rawPage: null,
+            ensureDebugger: async () => {
               throw new Error('cdp unavailable');
             },
           } as EvaluateScriptRuntime,
@@ -407,8 +411,8 @@ describe('evaluate_script callback path', () => {
     };
     const frameResult = await evaluateScript(
       {
-        getSelectedFrame: () => frame,
-        getSelectedPage: () => null,
+        getSelectedFrameOrNull: () => frame,
+        rawPage: null,
       } as unknown as EvaluateScriptRuntime,
       {function: '() => undefined'},
     );
@@ -433,9 +437,10 @@ describe('evaluate_script callback path', () => {
     } as unknown as EvaluateScriptDebuggerContext;
     const cdpResult = await evaluateScript(
       {
-        getSelectedFrame: () => ({_id: 'frame-1'}) as unknown as FrameLike,
-        getSelectedPage: () => null,
-        getDebuggerContext: async () => debuggerContext,
+        getSelectedFrameOrNull: () =>
+          ({_id: 'frame-1'}) as unknown as FrameLike,
+        rawPage: null,
+        ensureDebugger: async () => debuggerContext,
       } as EvaluateScriptRuntime,
       {function: '() => undefined'},
     );
@@ -452,11 +457,11 @@ describe('evaluate_script callback path', () => {
       () =>
         evaluateScript(
           {
-            getSelectedFrame: () => ({
+            getSelectedFrameOrNull: () => ({
               evaluateHandle: async () =>
                 await new Promise<never>(() => undefined),
             }),
-            getSelectedPage: () => null,
+            rawPage: null,
           } as unknown as EvaluateScriptRuntime,
           {function: 'document.title', timeoutMs: 10},
         ),
@@ -496,9 +501,9 @@ describe('evaluate_script callback path', () => {
       () =>
         evaluateScript(
           {
-            getSelectedFrame: () => null,
-            getSelectedPage: () => null,
-            getDebuggerContext: async () => debuggerContext,
+            getSelectedFrameOrNull: () => null,
+            rawPage: null,
+            ensureDebugger: async () => debuggerContext,
           } as EvaluateScriptRuntime,
           {
             function: '() => window.__zhihu.get_zse_96()',

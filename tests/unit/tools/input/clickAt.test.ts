@@ -82,9 +82,12 @@ describe('click_at', () => {
     const {response, getContent} = makeResponse();
 
     await clickAt.handler(
-      {params: {selector: 'role=button[name="提交"]'}} as never,
+      {
+        page: {getSelectedFrameOrNull: () => makeFrame(client)},
+        params: {selector: 'role=button[name="提交"]'},
+      } as never,
       response as never,
-      {getSelectedFrame: () => makeFrame(client)} as never,
+      {} as never,
     );
 
     const pressed = calls.find(call => call.params?.type === 'mousePressed');
@@ -102,9 +105,12 @@ describe('click_at', () => {
     const frame = makeFrame(client, {noElement: true});
 
     await clickAt.handler(
-      {params: {selector: '#missing'}} as never,
+      {
+        page: {getSelectedFrameOrNull: () => frame},
+        params: {selector: '#missing'},
+      } as never,
       response as never,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
 
     assert.equal(frame.getClicked(), true);

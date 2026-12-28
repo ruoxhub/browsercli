@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {emulate} from '../../../../src/tools/emulation.js';
-import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
 import {ToolResponseAccumulator} from '../../../../src/worker/ToolResponse.js';
 
 describe('emulate tool', () => {
@@ -38,11 +37,17 @@ describe('emulate tool', () => {
     assert.throws(() => emulate.schema.extraHttpHeaders.parse('[1,2]'));
   });
 
-  it('delegates emulate options to context.emulate', async () => {
+  it('delegates emulate options to request.page.emulate', async () => {
     let received: Record<string, unknown> | undefined;
     const response = new ToolResponseAccumulator();
     await emulate.handler(
       {
+        page: {
+          rawPage: {},
+          emulate: async (opts: Record<string, unknown>) => {
+            received = opts;
+          },
+        } as never,
         params: {
           networkConditions: 'Slow 3G',
           cpuThrottlingRate: 4,
@@ -58,12 +63,7 @@ describe('emulate tool', () => {
         } as never,
       },
       response,
-      {
-        getSelectedPage: () => ({}),
-        emulate: async (opts: Record<string, unknown>) => {
-          received = opts;
-        },
-      } as never,
+      {} as never,
     );
     assert.equal(received?.networkConditions, 'Slow 3G');
     assert.equal(received?.cpuThrottlingRate, 4);
@@ -80,6 +80,12 @@ describe('emulate tool', () => {
     const response = new ToolResponseAccumulator();
     await emulate.handler(
       {
+        page: {
+          rawPage: {},
+          emulate: async (opts: Record<string, unknown>) => {
+            received = opts;
+          },
+        } as never,
         params: {
           viewport: '390x844x3,mobile,touch',
           geolocation: '31.23,121.47',
@@ -87,12 +93,7 @@ describe('emulate tool', () => {
         } as never,
       },
       response,
-      {
-        getSelectedPage: () => ({}),
-        emulate: async (opts: Record<string, unknown>) => {
-          received = opts;
-        },
-      } as never,
+      {} as never,
     );
     assert.deepEqual(received?.viewport, {
       width: 390,
@@ -107,17 +108,5 @@ describe('emulate tool', () => {
       longitude: 121.47,
     });
     assert.deepEqual(received?.extraHttpHeaders, {'X-Debug': '1'});
-  });
-
-  it('throws PAGE_REQUIRED when no page is selected', async () => {
-    await assert.rejects(
-      emulate.handler(
-        {params: {colorScheme: 'light'} as never},
-        new ToolResponseAccumulator(),
-        {getSelectedPage: () => null} as never,
-      ),
-      (err: unknown) =>
-        err instanceof ToolError && err.code === ErrorCodes.PAGE_REQUIRED,
-    );
   });
 });

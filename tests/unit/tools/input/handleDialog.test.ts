@@ -10,9 +10,7 @@ import {describe, it} from 'node:test';
 import {handleDialog} from '../../../../src/tools/dialog.js';
 import {
   createFakeBrowserPage,
-  createFakeFrame,
   createFakeResponse,
-  createFakeToolContext,
 } from '../../helpers/fakeBrowserFixtures.js';
 
 describe('handle_dialog tool', () => {
@@ -28,20 +26,19 @@ describe('handle_dialog tool', () => {
       dismiss: async () => undefined,
     };
     const mockPage = createFakeBrowserPage();
-    const context = createFakeToolContext({
-      page: mockPage,
-      frame: createFakeFrame({page: () => mockPage}),
+    const targetPage = {
+      rawPage: mockPage,
       getDialog: () => dialog,
       clearDialog: () => {
         cleared = true;
       },
-    });
+    };
     const fixture = createFakeResponse();
 
     await handleDialog.handler(
-      {params: {action: 'accept'}} as any,
+      {page: targetPage, params: {action: 'accept'}} as any,
       fixture.response as any,
-      context as any,
+      {} as never,
     );
 
     assert.equal(cleared, true);

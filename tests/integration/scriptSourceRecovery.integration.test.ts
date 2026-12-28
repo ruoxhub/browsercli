@@ -134,8 +134,6 @@ async function callGetScriptSource(
     attachWebSocket: () => {},
   };
   const context = {
-    getDebuggerContext: async () => manager,
-    getSelectedPage: () => page,
     getPageId: () => PAGE_ID,
     resolvePage: (selector: {pageId?: string}) => {
       if (selector.pageId !== undefined && selector.pageId !== PAGE_ID) {
@@ -145,7 +143,10 @@ async function callGetScriptSource(
     },
   };
   await getScriptSource.handler(
-    {params} as never,
+    {
+      page: {rawPage: page, ensureDebugger: async () => manager},
+      params,
+    } as never,
     response as never,
     context as never,
   );

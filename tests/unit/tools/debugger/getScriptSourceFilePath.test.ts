@@ -180,16 +180,15 @@ describe('get_script_source filePath param', () => {
 
   it('returns the built-in cache path when filePath is omitted', async () => {
     const cachePath = path.join(os.tmpdir(), 'browsercli-scripts', 'abc.js');
-    const context = {
-      getDebuggerContext: async () => makeDebuggerContext(cachePath),
-      getSelectedPage: () => null,
+    const targetPage = {
+      ensureDebugger: async () => makeDebuggerContext(cachePath),
     };
     const response = makeResponse();
 
     await getScriptSource.handler(
-      {params: {scriptId: '1'}} as never,
+      {page: targetPage, params: {scriptId: '1'}} as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -202,17 +201,16 @@ describe('get_script_source filePath param', () => {
 
   it('accepts a numeric scriptId (CLI coerces IDs to number) and normalizes to string', async () => {
     const cachePath = path.join(os.tmpdir(), 'browsercli-scripts', 'num.js');
-    const context = {
-      getDebuggerContext: async () => makeDebuggerContext(cachePath, '185205'),
-      getSelectedPage: () => null,
+    const targetPage = {
+      ensureDebugger: async () => makeDebuggerContext(cachePath, '185205'),
     };
     const response = makeResponse();
 
     // browsercli 会把纯数字 ID 推断为 number，工具须能接受并归一化为 string。
     await getScriptSource.handler(
-      {params: {scriptId: 185205} as never} as never,
+      {page: targetPage, params: {scriptId: 185205} as never} as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -226,16 +224,15 @@ describe('get_script_source filePath param', () => {
 
   it('writes source to the provided filePath and returns the absolute path', async () => {
     const target = path.join(tmpDir, 'saved-script.js');
-    const context = {
-      getDebuggerContext: async () => makeDebuggerContext('/ignored.js'),
-      getSelectedPage: () => null,
+    const targetPage = {
+      ensureDebugger: async () => makeDebuggerContext('/ignored.js'),
     };
     const response = makeResponse();
 
     await getScriptSource.handler(
-      {params: {scriptId: '1', filePath: target}} as never,
+      {page: targetPage, params: {scriptId: '1', filePath: target}} as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -249,18 +246,18 @@ describe('get_script_source filePath param', () => {
 
   it('returns an inclusive one-based line range', async () => {
     const target = path.join(tmpDir, 'excerpt.js');
-    const context = {
-      getDebuggerContext: async () => makeDebuggerContext('/ignored.js'),
-      getSelectedPage: () => null,
+    const targetPage = {
+      ensureDebugger: async () => makeDebuggerContext('/ignored.js'),
     };
     const response = makeResponse();
 
     await getScriptSource.handler(
       {
+        page: targetPage,
         params: {scriptId: '1', filePath: target, startLine: 2, endLine: 2},
       } as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -290,18 +287,18 @@ describe('get_script_source filePath param', () => {
 
   it('keeps the on-disk file complete when the response preview is a line excerpt', async () => {
     const target = path.join(tmpDir, 'preview-excerpt.js');
-    const context = {
-      getDebuggerContext: async () => makeDebuggerContext('/ignored.js'),
-      getSelectedPage: () => null,
+    const targetPage = {
+      ensureDebugger: async () => makeDebuggerContext('/ignored.js'),
     };
     const response = makeResponse();
 
     await getScriptSource.handler(
       {
+        page: targetPage,
         params: {scriptId: '1', filePath: target, startLine: 1, endLine: 1},
       } as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -327,16 +324,15 @@ describe('get_script_source filePath param', () => {
 
   it('reports bytesWritten equal to Buffer.byteLength(source)', async () => {
     const target = path.join(tmpDir, 'bytes-written.js');
-    const context = {
-      getDebuggerContext: async () => makeDebuggerContext('/ignored.js'),
-      getSelectedPage: () => null,
+    const targetPage = {
+      ensureDebugger: async () => makeDebuggerContext('/ignored.js'),
     };
     const response = makeResponse();
 
     await getScriptSource.handler(
-      {params: {scriptId: '1', filePath: target}} as never,
+      {page: targetPage, params: {scriptId: '1', filePath: target}} as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -377,16 +373,19 @@ describe('get_script_source filePath param', () => {
     }
 
     try {
-      const context = {
-        getDebuggerContext: async () => makeDebuggerContext('/ignored.js'),
+      const targetPage = {
+        ensureDebugger: async () => makeDebuggerContext('/ignored.js'),
       };
       const response = makeResponse();
 
       await assert.rejects(
         getScriptSource.handler(
-          {params: {scriptId: '1', filePath: target}} as never,
+          {
+            page: targetPage,
+            params: {scriptId: '1', filePath: target},
+          } as never,
           response as never,
-          context as never,
+          {} as never,
         ),
       );
     } finally {
@@ -424,17 +423,19 @@ describe('get_script_source filePath param', () => {
       '67',
       'https://match.yuanrenxue.com/match/18/67.js',
     );
-    const context = {
-      getDebuggerContext: async () =>
+    const targetPage = {
+      ensureDebugger: async () =>
         makeResolverContextFromScriptManager(scriptManager),
-      getSelectedPage: () => null,
     };
     const response = makeResponse();
 
     await getScriptSource.handler(
-      {params: {scriptId: '67', filePath: outputPath}} as never,
+      {
+        page: targetPage,
+        params: {scriptId: '67', filePath: outputPath},
+      } as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -479,30 +480,31 @@ describe('get_script_source locator param', () => {
       ]),
     );
     return {
-      getDebuggerContext: async () => ({
-        getScripts: () => options.scripts,
-        getScriptSource: async (id: string): Promise<string> => {
-          const source = sources.get(id);
-          if (source === undefined) {
-            throw new Error(`Script source not found: ${id}`);
-          }
-          return source;
-        },
-        getScriptSourcePath: async (id: string) => `/cache/${id}.js`,
-      }),
-      getSelectedPage: () => null,
-      ...(options.resolvePage ? {resolvePage: options.resolvePage} : {}),
+      targetPage: {
+        ensureDebugger: async () => ({
+          getScripts: () => options.scripts,
+          getScriptSource: async (id: string): Promise<string> => {
+            const source = sources.get(id);
+            if (source === undefined) {
+              throw new Error(`Script source not found: ${id}`);
+            }
+            return source;
+          },
+          getScriptSourcePath: async (id: string) => `/cache/${id}.js`,
+        }),
+      },
+      context: {resolvePage: options.resolvePage},
     };
   }
 
   it('accepts locator-only lookup and returns a complete locator', async () => {
-    const context = makeLocatorContext({
+    const {targetPage, context} = makeLocatorContext({
       scripts: [{scriptId: '7', url: APP_URL}],
     });
     const response = makeResponse();
 
     await getScriptSource.handler(
-      {params: {locator: {url: APP_URL}}} as never,
+      {page: targetPage, params: {locator: {url: APP_URL}}} as never,
       response as never,
       context as never,
     );
@@ -529,13 +531,16 @@ describe('get_script_source locator param', () => {
 
   it('recovers a stale scriptId via locator and flags staleScriptIdRecovered', async () => {
     // 刷新后 CDP 重新分配 scriptId：旧 ID '1' 已失效，新 ID '9' 仍指向同一 URL。
-    const context = makeLocatorContext({
+    const {targetPage, context} = makeLocatorContext({
       scripts: [{scriptId: '9', url: APP_URL}],
     });
     const response = makeResponse();
 
     await getScriptSource.handler(
-      {params: {scriptId: '1', locator: {url: APP_URL}}} as never,
+      {
+        page: targetPage,
+        params: {scriptId: '1', locator: {url: APP_URL}},
+      } as never,
       response as never,
       context as never,
     );
@@ -555,7 +560,7 @@ describe('get_script_source locator param', () => {
   });
 
   it('returns an ambiguity error when locator matches multiple scripts', async () => {
-    const context = makeLocatorContext({
+    const {targetPage, context} = makeLocatorContext({
       scripts: [
         {scriptId: '1', url: APP_URL},
         {scriptId: '2', url: APP_URL},
@@ -565,7 +570,7 @@ describe('get_script_source locator param', () => {
 
     await assert.rejects(
       getScriptSource.handler(
-        {params: {locator: {url: APP_URL}}} as never,
+        {page: targetPage, params: {locator: {url: APP_URL}}} as never,
         response as never,
         context as never,
       ),
@@ -575,7 +580,7 @@ describe('get_script_source locator param', () => {
   });
 
   it('returns PAGE_NOT_FOUND when locator pageId is closed', async () => {
-    const context = makeLocatorContext({
+    const {targetPage, context} = makeLocatorContext({
       scripts: [{scriptId: '1', url: APP_URL}],
       resolvePage: () => {
         throw new Error('page closed');
@@ -585,7 +590,10 @@ describe('get_script_source locator param', () => {
 
     await assert.rejects(
       getScriptSource.handler(
-        {params: {locator: {pageId: 'page-1', url: APP_URL}}} as never,
+        {
+          page: targetPage,
+          params: {locator: {pageId: 'page-1', url: APP_URL}},
+        } as never,
         response as never,
         context as never,
       ),
@@ -595,14 +603,14 @@ describe('get_script_source locator param', () => {
   });
 
   it('requires at least one of scriptId or locator', async () => {
-    const context = makeLocatorContext({
+    const {targetPage, context} = makeLocatorContext({
       scripts: [{scriptId: '1', url: APP_URL}],
     });
     const response = makeResponse();
 
     await assert.rejects(
       getScriptSource.handler(
-        {params: {}} as never,
+        {page: targetPage, params: {}} as never,
         response as never,
         context as never,
       ),

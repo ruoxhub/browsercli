@@ -37,9 +37,9 @@ describe(
       get content() {
         return structuredContent;
       },
-      context: {
-        getSelectedPage: () => page,
-        getSelectedFrame: () => page.mainFrame(),
+      page: {
+        rawPage: page,
+        getSelectedFrameOrNull: () => page.mainFrame(),
       },
     };
   }
@@ -73,9 +73,9 @@ describe(
 
     // 1. CSS
     await click.handler(
-      {params: {selector: '.btn'}} as never,
+      {page: harness.page, params: {selector: '.btn'}} as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
     let clicked = await page.evaluate(
       () => (window as unknown as {clicked: number}).clicked,
@@ -84,9 +84,9 @@ describe(
 
     // 2. role=
     await click.handler(
-      {params: {selector: 'role=button[name="Submit"]'}} as never,
+      {page: harness.page, params: {selector: 'role=button[name="Submit"]'}} as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
     clicked = await page.evaluate(
       () => (window as unknown as {clicked: number}).clicked,
@@ -95,9 +95,9 @@ describe(
 
     // 3. text=
     await click.handler(
-      {params: {selector: 'text=Submit'}} as never,
+      {page: harness.page, params: {selector: 'text=Submit'}} as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
     clicked = await page.evaluate(
       () => (window as unknown as {clicked: number}).clicked,
@@ -122,10 +122,11 @@ describe(
       async () => {
         await click.handler(
           {
+            page: harness.page,
             params: {selector: 'role=button[name="Save"]', timeoutMs: 500},
           } as never,
           harness.response as never,
-          harness.context as never,
+          {} as never,
         );
       },
       (error: unknown) => {
@@ -161,9 +162,9 @@ describe(
     const harness = makeHarness();
 
     await click.handler(
-      {params: {selector: 'role=button[name="Save"] >> nth=1'}} as never,
+      {page: harness.page, params: {selector: 'role=button[name="Save"] >> nth=1'}} as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
 
     const which = await page.evaluate(
@@ -179,10 +180,11 @@ describe(
     const start = Date.now();
     await queryDom.handler(
       {
+        page: harness.page,
         params: {selector: 'role=button[name="NonExistent"]', all: false},
       } as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
     const elapsed = Date.now() - start;
 
@@ -202,9 +204,9 @@ describe(
     await assert.rejects(
       async () => {
         await waitForElement.handler(
-          {params: {selector: '#not-there', timeout: 100}} as never,
+          {page: harness.page, params: {selector: '#not-there', timeout: 100}} as never,
           harness.response as never,
-          harness.context as never,
+          {} as never,
         );
       },
       (error: unknown) => {
@@ -224,9 +226,9 @@ describe(
     const harness = makeHarness();
 
     await monitorEvents.handler(
-      {params: {selector: 'window', events: ['click']}} as never,
+      {page: harness.page, params: {selector: 'window', events: ['click']}} as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
 
     assert.equal(harness.content?.success, true);

@@ -202,13 +202,17 @@ export type PageToolSchema<Schema extends zod.ZodRawShape> = Schema & {
   pageId?: zod.ZodOptional<zod.ZodString>;
 };
 
-export interface PageRequest<Schema extends zod.ZodRawShape> {
+export interface PageRequest<
+  Schema extends zod.ZodRawShape,
+  RequirePage extends boolean = true,
+> {
   params: zod.objectOutputType<Schema, zod.ZodTypeAny> & {pageId?: string};
-  page: ContextPage;
+  page: RequirePage extends true ? ContextPage : ContextPage | undefined;
 }
 
 export interface PageToolDefinition<
   Schema extends zod.ZodRawShape = zod.ZodRawShape,
+  RequirePage extends boolean = boolean,
 > {
   name: string;
   aliases?: string[];
@@ -220,16 +224,13 @@ export interface PageToolDefinition<
    * list_created_hooks / remove_hook / collect_code）设为 false；
    * 一旦显式传入 pageId，仍严格校验目标页面存在性。
    */
-  requirePage?: boolean;
+  requirePage?: RequirePage;
   annotations: ToolAnnotations;
   blockedByDialog?: boolean;
   concurrency?: 'page' | 'exclusive' | 'none';
   schema: PageToolSchema<Schema>;
   handler: (
-    request: {
-      params: zod.objectOutputType<Schema, zod.ZodTypeAny> & {pageId?: string};
-      page?: ContextPage;
-    },
+    request: PageRequest<Schema, RequirePage>,
     response: Response,
     context: Context,
   ) => Promise<void>;
@@ -480,78 +481,30 @@ const PAGE_ID_FIELD = zod
  * 定义页级工具（ADR-0008）：
  * - 自动注入可选 `pageId` 参数以支持多页并行路由；
  * - 默认启用 `'page'` 维度并发队列；
- * - handler 在编译期接收非空 `request.page: ContextPage`。
+ * - 除 requirePage: false 外，handler 在编译期接收非空 `request.page: ContextPage`。
  */
-export function definePageTool<Schema extends zod.ZodRawShape>(
+export function definePageTool<
+  Schema extends zod.ZodRawShape,
+  RequirePage extends boolean = true,
+>(
   definition: Omit<
-    PageToolDefinition<Schema>,
-    'scope' | 'schema' | 'handler'
+    PageToolDefinition<Schema, RequirePage>,
+    'scope' | 'schema'
   > & {
     schema: Schema;
-    handler: (
-      request: PageRequest<Schema>,
-      response: Response,
-      context: Context,
-    ) => Promise<void>;
   },
-): PageToolDefinition<Schema> {
+): PageToolDefinition<Schema, RequirePage> {
   const schemaWithPageId = (
     'pageId' in definition.schema
       ? definition.schema
       : {...definition.schema, pageId: PAGE_ID_FIELD}
   ) as PageToolSchema<Schema>;
 
-  const handler = definition.handler as PageToolDefinition<Schema>['handler'];
-  const wrappedHandler = (async (request: any, response: any, context: any) => {
-    if (
-      request?.page ||
-      !context ||
-      typeof context.getBrowserTargetInspector === 'function'
-    ) {
-      return handler(request, response, context);
-    }
-    // Legacy test shim: adapts old unit tests that omit `request.page` by
-    // binding `context[prop]` onto a proxied `request.page`. New and migrated
-    // tests should use `createConnectedSession` / `createFakeBrowserPage` in
-    // `tests/unit/helpers/fakeBrowserFixtures.ts`.
-    const page = new Proxy(
-      {},
-      {
-        get(_target, prop) {
-          if (prop === 'rawPage') {
-            return context.getSelectedPage?.();
-          }
-          if (prop === 'ensureDebugger') {
-            return (
-              context.ensureDebugger ??
-              context.getDebuggerContext ??
-              context.getDebuggerRuntime
-            );
-          }
-          if (prop === 'getSelectedFrameOrNull') {
-            return (
-              context.getSelectedFrameOrNull ??
-              context.getSelectedFrame ??
-              (() => null)
-            );
-          }
-          if (prop === 'getHookStore') {
-            return context.getHookStore ?? (() => context.hookStore);
-          }
-          const value = context[prop];
-          return typeof value === 'function' ? value.bind(context) : value;
-        },
-      },
-    );
-    return handler({...request, page}, response, context);
-  }) as PageToolDefinition<Schema>['handler'];
-
   return {
     ...definition,
     scope: 'page',
     concurrency: definition.concurrency ?? 'page',
     schema: schemaWithPageId,
-    handler: wrappedHandler,
   };
 }
 

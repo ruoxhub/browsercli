@@ -9,7 +9,7 @@ import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {type Context, definePageTool} from './ToolDefinition.js';
+import {definePageTool} from './ToolDefinition.js';
 
 // ─── recordTools.ts ──────────────────────────────────────
 
@@ -27,18 +27,11 @@ export const recordStart = definePageTool({
     },
   },
   schema: {},
-  handler: async (_request, response, context) => {
-    const page = (context as Context).getSelectedPage();
-    if (!page) {
-      throw createToolError(
-        ErrorCodes.PAGE_REQUIRED,
-        '当前没有活动的页面，请先调用 new_page 或 select_page。',
-        {toolName: 'record_start'},
-      );
-    }
-
+  handler: async (request, response) => {
     try {
-      const recordingId = await globalInteractionRecorder.start(page);
+      const recordingId = await globalInteractionRecorder.start(
+        request.page.rawPage,
+      );
       response.setStructuredContent({
         success: true,
         recordingId,

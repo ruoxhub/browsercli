@@ -71,16 +71,19 @@ describe('get_storage', () => {
     };
 
     await getStorage.handler(
-      {params: {type: 'cookies'}} as never,
-      output.response as never,
       {
-        getSelectedPage: () => page,
-        getSelectedFrame: () => {
-          throw new Error(
-            'cookies-only export must not evaluate page JavaScript',
-          );
+        page: {
+          rawPage: page,
+          getSelectedFrameOrNull: () => {
+            throw new Error(
+              'cookies-only export must not evaluate page JavaScript',
+            );
+          },
         },
+        params: {type: 'cookies'},
       } as never,
+      output.response as never,
+      {} as never,
     );
 
     assert.equal(output.content?.success, true);

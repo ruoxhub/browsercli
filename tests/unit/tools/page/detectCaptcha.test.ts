@@ -82,14 +82,15 @@ function payload(response: ToolResponseAccumulator): CaptchaToolPayload {
 
 async function runTool(
   params: {action?: 'detect' | 'wait_for_clear'; timeout?: number},
-  page: Page | null,
+  page: Page,
 ): Promise<CaptchaToolPayload> {
   const response = new ToolResponseAccumulator();
-  const context = {
-    getSelectedPage: () => page,
-  } as Parameters<typeof detectCaptcha.handler>[2];
   const parsed = zod.object(detectCaptcha.schema).parse(params);
-  await detectCaptcha.handler({params: parsed}, response, context);
+  await detectCaptcha.handler(
+    {page: {rawPage: page} as never, params: parsed},
+    response,
+    {} as never,
+  );
   return payload(response);
 }
 
@@ -135,14 +136,6 @@ describe('detect_captcha schema and registration', {concurrency: false}, () => {
 });
 
 describe('detect_captcha handler', {concurrency: false}, () => {
-  it('fails clearly when no page is selected', async () => {
-    await assert.rejects(
-      runTool({}, null),
-      (error: unknown) =>
-        error instanceof Error && /select_page|当前没有活动的页面/.test(error.message),
-    );
-  });
-
   it('defaults to detect and treats a detected challenge as success', async () => {
     const result = await runTool({}, pageReturning(WIDGET_SNAPSHOT));
 

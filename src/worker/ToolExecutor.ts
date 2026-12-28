@@ -323,13 +323,8 @@ export class ToolExecutor {
 
     try {
       if (isPageToolDefinition(tool)) {
-        const page =
-          targetPage ??
-          (tool.requirePage === false
-            ? undefined
-            : this.session.resolveBrowserPage({fallbackToSelected: true}));
         await tool.handler(
-          {params: params as never, page},
+          {params: params as never, page: targetPage},
           accumulator as Response,
           context,
         );

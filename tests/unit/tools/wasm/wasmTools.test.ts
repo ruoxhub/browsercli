@@ -38,7 +38,6 @@ describe('collect_wasm', () => {
   it('delegates collection options including clearPrevious to the runtime collector', async () => {
     let receivedOptions: unknown;
     let receivedPage: unknown;
-    let synchronizedPage: unknown;
     const selectedPage = {} as Page;
     const wasmCollector = {
       collect: async (options: unknown, _task: unknown, page: unknown) => {
@@ -57,6 +56,7 @@ describe('collect_wasm', () => {
 
     await collectWasm.handler(
       {
+        page: {rawPage: selectedPage} as never,
         params: {
           url: 'https://example.test/wasm',
           timeout: 1234,
@@ -65,13 +65,7 @@ describe('collect_wasm', () => {
         },
       },
       response,
-      {
-        getSelectedPage: () => selectedPage,
-        syncPageContext: (page: Page) => {
-          synchronizedPage = page;
-        },
-        getWasmCollector: () => wasmCollector,
-      } as unknown as Context,
+      {getWasmCollector: () => wasmCollector} as unknown as Context,
     );
 
     assert.equal(receivedPage, selectedPage);
@@ -97,17 +91,14 @@ describe('collect_wasm', () => {
     await assert.rejects(
       collectWasm.handler(
         {
+          page: {rawPage: selectedPage} as never,
           params: {
             url: 'https://example.test/wasm',
             timeout: 20,
           },
         },
         response,
-        {
-          getSelectedPage: () => selectedPage,
-          syncPageContext: () => undefined,
-          getWasmCollector: () => wasmCollector,
-        } as unknown as Context,
+        {getWasmCollector: () => wasmCollector} as unknown as Context,
       ),
       (error: unknown) => error instanceof Error && /超时/.test(error.message),
     );
@@ -139,12 +130,12 @@ describe('wasm_vmp_trace', () => {
     const response = new ToolResponseAccumulator();
 
     await wasmVmpTrace.handler(
-      {params: {filterModule: 'wasm_a', maxEvents: 10}},
-      response,
       {
-        getSelectedPage: () => selectedPage,
-        getWasmCollector: () => wasmCollector,
-      } as unknown as Context,
+        page: {rawPage: selectedPage} as never,
+        params: {filterModule: 'wasm_a', maxEvents: 10},
+      },
+      response,
+      {getWasmCollector: () => wasmCollector} as unknown as Context,
     );
 
     assert.equal(refreshedPage, selectedPage);
@@ -169,10 +160,11 @@ describe('wasm_vmp_trace', () => {
     };
     const response = new ToolResponseAccumulator();
 
-    await wasmVmpTrace.handler({params: {refresh: false}}, response, {
-      getSelectedPage: () => selectedPage,
-      getWasmCollector: () => wasmCollector,
-    } as unknown as Context);
+    await wasmVmpTrace.handler(
+      {page: {rawPage: selectedPage} as never, params: {refresh: false}},
+      response,
+      {getWasmCollector: () => wasmCollector} as unknown as Context,
+    );
 
     assert.equal(refreshCalled, false);
     const content = structuredContent(response);

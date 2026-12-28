@@ -21,11 +21,11 @@ import {
 import {ToolResponseAccumulator} from '../../../../src/worker/ToolResponse.js';
 
 /** 观察 observe 参数是否透传给等待助手，并返回可控的 wait 结果。 */
-function makeContext(waitResult: WaitForEventsResult | undefined) {
+function makeActionPage(waitResult: WaitForEventsResult | undefined) {
   const calls: Array<{observe?: boolean}> = [];
   return {
     calls,
-    context: {
+    page: {
       waitForEventsAfterAction: async (
         action: (signal: AbortSignal) => Promise<unknown>,
         options?: {observe?: boolean},
@@ -109,18 +109,21 @@ describe('interactive tools --observe parameter', () => {
   });
 
   it('forwards observe to waitForEventsAfterAction for click', async () => {
-    const {calls, context} = makeContext(OBSERVED_WAIT_RESULT);
+    const {calls, page} = makeActionPage(OBSERVED_WAIT_RESULT);
     const response = new ToolResponseAccumulator();
     await click.handler(
-      {params: {selector: '#submit', observe: true}},
-      response,
       {
-        ...context,
-        getSelectedFrame: () => ({
-          locator: () => ({click: async () => undefined}),
-        }),
-        getDebuggerContext: async () => ({isPaused: () => false}),
-      } as never,
+        page: {
+          ...page,
+          getSelectedFrameOrNull: () => ({
+            locator: () => ({click: async () => undefined}),
+          }),
+          ensureDebugger: async () => ({isPaused: () => false}),
+        } as never,
+        params: {selector: '#submit', observe: true},
+      },
+      response,
+      {} as never,
     );
     assert.deepEqual(calls, [{observe: true}]);
     assert.deepEqual(response.getObservationRequest(), {skipSnapshot: false});
@@ -128,35 +131,45 @@ describe('interactive tools --observe parameter', () => {
   });
 
   it('does not enable observation when observe is not set', async () => {
-    const {calls, context} = makeContext(undefined);
+    const {calls, page} = makeActionPage(undefined);
     const response = new ToolResponseAccumulator();
-    await click.handler({params: {selector: '#submit'}}, response, {
-      ...context,
-      getSelectedFrame: () => ({
-        locator: () => ({click: async () => undefined}),
-      }),
-      getDebuggerContext: async () => ({isPaused: () => false}),
-    } as never);
+    await click.handler(
+      {
+        page: {
+          ...page,
+          getSelectedFrameOrNull: () => ({
+            locator: () => ({click: async () => undefined}),
+          }),
+          ensureDebugger: async () => ({isPaused: () => false}),
+        } as never,
+        params: {selector: '#submit'},
+      },
+      response,
+      {} as never,
+    );
     assert.deepEqual(calls, [{}]);
     assert.equal(response.getObservationRequest(), undefined);
   });
 
   it('skips the snapshot delta part when a dialog opened during the action', async () => {
-    const {context} = makeContext({
+    const {page} = makeActionPage({
       dialogOpened: {type: 'alert', message: 'hi'},
       observation: OBSERVED_WAIT_RESULT.observation,
     });
     const response = new ToolResponseAccumulator();
     await click.handler(
-      {params: {selector: '#submit', observe: true}},
-      response,
       {
-        ...context,
-        getSelectedFrame: () => ({
-          locator: () => ({click: async () => undefined}),
-        }),
-        getDebuggerContext: async () => ({isPaused: () => false}),
-      } as never,
+        page: {
+          ...page,
+          getSelectedFrameOrNull: () => ({
+            locator: () => ({click: async () => undefined}),
+          }),
+          ensureDebugger: async () => ({isPaused: () => false}),
+        } as never,
+        params: {selector: '#submit', observe: true},
+      },
+      response,
+      {} as never,
     );
     assert.deepEqual(response.getObservationRequest(), {skipSnapshot: true});
   });
@@ -438,9 +451,12 @@ describe('fill / fill_form / select read-back warnings', () => {
     const {frame} = fillFrame({kind: 'text', value: 'alice'});
     const response = new ToolResponseAccumulator();
     await fill.handler(
-      {params: {selector: '#name', value: 'alice'}},
+      {
+        page: {getSelectedFrameOrNull: () => frame} as never,
+        params: {selector: '#name', value: 'alice'},
+      },
       response,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
     assert.deepEqual(response.getReadbackWarnings(), []);
     assert.equal(
@@ -453,9 +469,12 @@ describe('fill / fill_form / select read-back warnings', () => {
     const {frame} = fillFrame({kind: 'text', value: 'abcdef', maxLength: 6});
     const response = new ToolResponseAccumulator();
     await fill.handler(
-      {params: {selector: '#name', value: 'abcdefghij'}},
+      {
+        page: {getSelectedFrameOrNull: () => frame} as never,
+        params: {selector: '#name', value: 'abcdefghij'},
+      },
       response,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
     assert.deepEqual(response.getReadbackWarnings(), [
       {
@@ -481,9 +500,14 @@ describe('fill / fill_form / select read-back warnings', () => {
     const locator = (frame as {locator: (s: string) => unknown}).locator(
       '#phone',
     );
-    await fill.handler({params: {uid: '1_4', value: '13800138000'}}, response, {
-      getLocatorByUid: async () => locator,
-    } as never);
+    await fill.handler(
+      {
+        page: {getLocatorByUid: async () => locator} as never,
+        params: {uid: '1_4', value: '13800138000'},
+      },
+      response,
+      {} as never,
+    );
     assert.deepEqual(response.getReadbackWarnings(), [
       {
         code: 'value_rewritten',
@@ -499,9 +523,12 @@ describe('fill / fill_form / select read-back warnings', () => {
     const {frame} = fillFrame({kind: 'text', value: 'hunt', type: 'password'});
     const response = new ToolResponseAccumulator();
     await fill.handler(
-      {params: {selector: '#pwd', value: 'hunter2'}},
+      {
+        page: {getSelectedFrameOrNull: () => frame} as never,
+        params: {selector: '#pwd', value: 'hunter2'},
+      },
       response,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
     const warnings = response.getReadbackWarnings();
     assert.deepEqual(warnings, [
@@ -520,9 +547,12 @@ describe('fill / fill_form / select read-back warnings', () => {
     const {frame} = fillFrame(undefined, {counts: [1, 0]});
     const response = new ToolResponseAccumulator();
     await fill.handler(
-      {params: {selector: '#name', value: 'alice'}},
+      {
+        page: {getSelectedFrameOrNull: () => frame} as never,
+        params: {selector: '#name', value: 'alice'},
+      },
       response,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
     assert.deepEqual(response.getReadbackWarnings(), [
       {
@@ -537,18 +567,18 @@ describe('fill / fill_form / select read-back warnings', () => {
 
   it('reports navigated when the action window replaced the document', async () => {
     const {frame} = fillFrame({kind: 'text', value: 'alice'});
-    const {context} = makeContext({
+    const {page} = makeActionPage({
       navigatedToUrl: 'https://example.com/next',
       documentNavigated: true,
     });
     const response = new ToolResponseAccumulator();
     await fill.handler(
-      {params: {selector: '#name', value: 'alice'}},
-      response,
       {
-        ...context,
-        getSelectedFrame: () => frame,
-      } as never,
+        page: {...page, getSelectedFrameOrNull: () => frame} as never,
+        params: {selector: '#name', value: 'alice'},
+      },
+      response,
+      {} as never,
     );
     assert.deepEqual(response.getReadbackWarnings(), [
       {
@@ -563,14 +593,17 @@ describe('fill / fill_form / select read-back warnings', () => {
 
   it('does not warn navigated for same-document navigations (hash / pushState)', async () => {
     const {frame} = fillFrame({kind: 'text', value: 'alice'});
-    const {context} = makeContext({
+    const {page} = makeActionPage({
       navigatedToUrl: 'https://example.com/#next',
     });
     const response = new ToolResponseAccumulator();
     await fill.handler(
-      {params: {selector: '#name', value: 'alice'}},
+      {
+        page: {...page, getSelectedFrameOrNull: () => frame} as never,
+        params: {selector: '#name', value: 'alice'},
+      },
       response,
-      {...context, getSelectedFrame: () => frame} as never,
+      {} as never,
     );
     assert.deepEqual(response.getReadbackWarnings(), []);
   });
@@ -583,9 +616,12 @@ describe('fill / fill_form / select read-back warnings', () => {
     });
     const response = new ToolResponseAccumulator();
     await fill.handler(
-      {params: {selector: '#country', value: '中国'}},
+      {
+        page: {getSelectedFrameOrNull: () => frame} as never,
+        params: {selector: '#country', value: '中国'},
+      },
       response,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
     assert.deepEqual(response.getReadbackWarnings(), []);
   });
@@ -618,6 +654,7 @@ describe('fill / fill_form / select read-back warnings', () => {
     const response = new ToolResponseAccumulator();
     await fillForm.handler(
       {
+        page: {getSelectedFrameOrNull: () => frame} as never,
         params: {
           elements: [
             {selector: '#ok', value: 'alice'},
@@ -626,7 +663,7 @@ describe('fill / fill_form / select read-back warnings', () => {
         },
       },
       response,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
     assert.deepEqual(response.getReadbackWarnings(), [
       {
@@ -641,14 +678,21 @@ describe('fill / fill_form / select read-back warnings', () => {
 
   it('does not read back on click', async () => {
     const response = new ToolResponseAccumulator();
-    const {context} = makeContext(OBSERVED_WAIT_RESULT);
-    await click.handler({params: {selector: '#submit'}}, response, {
-      ...context,
-      getSelectedFrame: () => ({
-        locator: () => ({click: async () => undefined}),
-      }),
-      getDebuggerContext: async () => ({isPaused: () => false}),
-    } as never);
+    const {page} = makeActionPage(OBSERVED_WAIT_RESULT);
+    await click.handler(
+      {
+        page: {
+          ...page,
+          getSelectedFrameOrNull: () => ({
+            locator: () => ({click: async () => undefined}),
+          }),
+          ensureDebugger: async () => ({isPaused: () => false}),
+        } as never,
+        params: {selector: '#submit'},
+      },
+      response,
+      {} as never,
+    );
     assert.deepEqual(response.getReadbackWarnings(), []);
   });
 });

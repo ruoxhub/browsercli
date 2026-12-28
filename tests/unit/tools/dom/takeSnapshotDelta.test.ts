@@ -9,10 +9,7 @@ import {describe, it} from 'node:test';
 
 import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
 import {takeSnapshot} from '../../../../src/tools/dom.js';
-import {
-  createFakeResponse,
-  createFakeToolContext,
-} from '../../helpers/fakeBrowserFixtures.js';
+import {createFakeResponse} from '../../helpers/fakeBrowserFixtures.js';
 import {createFakeCdpSession} from '../../helpers/fakeCdpSession.js';
 
 function makeTree(buttons: Array<{id: number; name: string; value?: string}>) {
@@ -51,32 +48,31 @@ function setup() {
     context: () => ({newCDPSession: async () => session}),
   };
   const manager = new PageSnapshotManager();
-  const context = createFakeToolContext({
-    page,
-    frame: {page: () => page},
+  const targetPage = {
+    rawPage: page,
     captureSnapshot: (options?: Record<string, unknown>) =>
       manager.capture(page as any, options as any),
-  });
-  return {session, page, context, stable};
+  };
+  return {session, page, targetPage, stable};
 }
 
 async function invoke(
-  context: any,
+  targetPage: any,
   params: Record<string, unknown>,
 ): Promise<any> {
   const output = createFakeResponse();
   await takeSnapshot.handler(
-    {params} as any,
+    {page: targetPage, params} as any,
     output.response as any,
-    context as any,
+    {} as never,
   );
   return output;
 }
 
 describe('takeSnapshot delta/since', () => {
   it('keeps the existing shape without delta and adds revision', async () => {
-    const {context} = setup();
-    const out = await invoke(context, {});
+    const {targetPage} = setup();
+    const out = await invoke(targetPage, {});
     assert.equal(out.structuredContent.success, true);
     assert.equal(out.structuredContent.revision, 1);
     assert.equal(out.structuredContent.snapshotId, '1');
@@ -86,8 +82,8 @@ describe('takeSnapshot delta/since', () => {
   });
 
   it('returns full with no_baseline on first delta snapshot', async () => {
-    const {context} = setup();
-    const out = await invoke(context, {delta: true});
+    const {targetPage} = setup();
+    const out = await invoke(targetPage, {delta: true});
     assert.equal(out.structuredContent.revision, 1);
     assert.equal(out.structuredContent.delta.status, 'full');
     assert.equal(out.structuredContent.delta.reason, 'no_baseline');
@@ -96,9 +92,9 @@ describe('takeSnapshot delta/since', () => {
   });
 
   it('returns unchanged with no outline when nothing changed', async () => {
-    const {context} = setup();
-    await invoke(context, {});
-    const out = await invoke(context, {delta: true});
+    const {targetPage} = setup();
+    await invoke(targetPage, {});
+    const out = await invoke(targetPage, {delta: true});
     assert.equal(out.structuredContent.delta.status, 'unchanged');
     assert.equal(out.structuredContent.revision, 2);
     assert.equal(out.structuredContent.textOutline, undefined);
@@ -108,8 +104,8 @@ describe('takeSnapshot delta/since', () => {
   });
 
   it('returns +/-/~ text lines and structured entries for local DOM updates', async () => {
-    const {session, context, stable} = setup();
-    await invoke(context, {});
+    const {session, targetPage, stable} = setup();
+    await invoke(targetPage, {});
     session.setAxNodes(
       makeTree([
         {id: 20, name: 'Save Now'},
@@ -117,7 +113,7 @@ describe('takeSnapshot delta/since', () => {
         ...stable,
       ]),
     );
-    const out = await invoke(context, {delta: true});
+    const out = await invoke(targetPage, {delta: true});
     const delta = out.structuredContent.delta;
     assert.equal(delta.status, 'delta');
     assert.equal(delta.added, 1);
@@ -137,8 +133,8 @@ describe('takeSnapshot delta/since', () => {
   });
 
   it('compares against an explicit since revision', async () => {
-    const {session, context, stable} = setup();
-    const first = await invoke(context, {});
+    const {session, targetPage, stable} = setup();
+    const first = await invoke(targetPage, {});
     const firstRevision = first.structuredContent.revision;
     session.setAxNodes(
       makeTree([
@@ -148,8 +144,8 @@ describe('takeSnapshot delta/since', () => {
         ...stable,
       ]),
     );
-    await invoke(context, {});
-    const out = await invoke(context, {
+    await invoke(targetPage, {});
+    const out = await invoke(targetPage, {
       delta: true,
       since: firstRevision,
     });
@@ -159,17 +155,17 @@ describe('takeSnapshot delta/since', () => {
   });
 
   it('rejects delta in vom mode with VALIDATION', async () => {
-    const {context} = setup();
+    const {targetPage} = setup();
     await assert.rejects(
-      () => invoke(context, {mode: 'vom', delta: true}),
+      () => invoke(targetPage, {mode: 'vom', delta: true}),
       (err: any) => err.code === 'VALIDATION',
     );
   });
 
   it('rejects since without delta with VALIDATION', async () => {
-    const {context} = setup();
+    const {targetPage} = setup();
     await assert.rejects(
-      () => invoke(context, {since: 1}),
+      () => invoke(targetPage, {since: 1}),
       (err: any) => err.code === 'VALIDATION',
     );
   });
