@@ -7,17 +7,12 @@
 import {
   createFakeBrowserPage,
   createFakeResponse,
-  createFakeToolContext,
 } from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {globalInteractionRecorder} from '../../../../src/modules/recorder/InteractionRecorder.js';
 import {recordStart, recordStop} from '../../../../src/tools/recorder.js';
-
-function createMockContext(mockPage: unknown) {
-  return createFakeToolContext({page: mockPage});
-}
 
 function captureResponse() {
   return createFakeResponse();
@@ -38,14 +33,12 @@ test('recordStart and recordStop cycle captures evidence correctly', async () =>
     },
   });
 
-  const context = createMockContext(mockPage);
-
   // 1. Start recording
   const startOut = captureResponse();
   await recordStart.handler(
-    {params: {}},
+    {page: {rawPage: mockPage} as never, params: {}},
     startOut.response as any,
-    context as any,
+    {} as never,
   );
 
   assert.equal(startOut.structuredContent?.success, true);
@@ -65,9 +58,9 @@ test('recordStart and recordStop cycle captures evidence correctly', async () =>
   // 3. Stop recording
   const stopOut = captureResponse();
   await recordStop.handler(
-    {params: {}},
+    {page: {rawPage: mockPage} as never, params: {}},
     stopOut.response as any,
-    context as any,
+    {} as never,
   );
 
   assert.equal(stopOut.structuredContent?.success, true);

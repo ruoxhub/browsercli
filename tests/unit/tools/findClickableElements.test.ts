@@ -59,7 +59,7 @@ function makeSnapshot() {
   };
 }
 
-function makeContext() {
+function makeTargetPage() {
   const cdpClient = {
     send: async (method: string) => {
       if (method === 'DOMSnapshot.captureSnapshot') return makeSnapshot();
@@ -73,19 +73,19 @@ function makeContext() {
     mainFrame: () => frame,
   };
   const frame = {page: () => page};
-  return {getSelectedFrame: () => frame} as never;
+  return {getSelectedFrameOrNull: () => frame} as never;
 }
 
 test('maps snapshot nodes to clickable elements', async () => {
   let structuredContent: Record<string, unknown> | undefined;
   await findClickableElements.handler(
-    {params: {}} as never,
+    {page: makeTargetPage(), params: {}} as never,
     {
       setStructuredContent: content => {
         structuredContent = content as Record<string, unknown>;
       },
     } as never,
-    makeContext(),
+    {} as never,
   );
 
   const data = structuredContent?.data as Array<Record<string, unknown>>;
@@ -127,13 +127,16 @@ test('filters by text and falls back to the JS heuristic when the snapshot fails
   };
 
   await findClickableElements.handler(
-    {params: {filterText: '回退'}} as never,
+    {
+      page: {getSelectedFrameOrNull: () => fallbackFrame},
+      params: {filterText: '回退'},
+    } as never,
     {
       setStructuredContent: content => {
         structuredContent = content as Record<string, unknown>;
       },
     } as never,
-    {getSelectedFrame: () => fallbackFrame} as never,
+    {} as never,
   );
 
   const data = structuredContent?.data as Array<Record<string, unknown>>;

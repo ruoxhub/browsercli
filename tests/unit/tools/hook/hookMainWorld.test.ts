@@ -73,12 +73,16 @@ function createTwoWorldFrame() {
     page: () => page,
   } as unknown as Frame;
 
-  return {frame, mainRealm, isolatedRealm, evaluatedExpressions};
+  const targetPage = {
+    rawPage: page,
+    getSelectedFrameOrNull: () => frame,
+    getHookStore: () => undefined,
+  };
+  return {targetPage, mainRealm, isolatedRealm, evaluatedExpressions};
 }
 
-function contextHarness(frame: Frame) {
+function contextHarness() {
   return {
-    getSelectedFrame: () => frame,
     getBrowserContext: () => null,
     getPersistentHookRegistry: () => ({register: async () => undefined}),
     getHookManager: () => new HookManager(),
@@ -104,18 +108,19 @@ function responseHarness() {
 
 describe('inject_hook 与非持久模式的主 world 注入', () => {
   it('executes the script in the page main world, not the isolated world', async () => {
-    const {frame, mainRealm, isolatedRealm} = createTwoWorldFrame();
+    const {targetPage, mainRealm, isolatedRealm} = createTwoWorldFrame();
     const output = responseHarness();
 
     await injectHook.handler(
       {
+        page: targetPage as never,
         params: {
           hookId: 'mw',
           script: 'window.__mw_probe = "hit"; window.__hookStore = {};',
         },
       },
       output.response,
-      contextHarness(frame),
+      contextHarness(),
     );
 
     assert.equal(vm.runInContext('window.__mw_probe', mainRealm), 'hit');
@@ -129,14 +134,14 @@ describe('inject_hook 与非持久模式的主 world 注入', () => {
 
 describe('remove_hook 的浏览器端清理', () => {
   it('deletes the hook entry from the page main world store', async () => {
-    const {frame, mainRealm} = createTwoWorldFrame();
+    const {targetPage, mainRealm} = createTwoWorldFrame();
     vm.runInContext(`window.${DEFAULT_HOOK_STORE_KEY} = {h1: [1]};`, mainRealm);
 
     const output = responseHarness();
     await removeHook.handler(
-      {params: {hookId: 'h1'}},
+      {page: targetPage as never, params: {hookId: 'h1'}},
       output.response,
-      contextHarness(frame) as never,
+      contextHarness(),
     );
 
     assert.equal(
@@ -149,15 +154,15 @@ describe('remove_hook 的浏览器端清理', () => {
   });
 
   it('does not claim cleanup when the page had no such entry', async () => {
-    const {frame, mainRealm} = createTwoWorldFrame();
+    const {targetPage, mainRealm} = createTwoWorldFrame();
     vm.runInContext(`window.${DEFAULT_HOOK_STORE_KEY} = {};`, mainRealm);
 
     await assert.rejects(
       () =>
         removeHook.handler(
-          {params: {hookId: 'ghost'}},
+          {page: targetPage as never, params: {hookId: 'ghost'}},
           responseHarness().response,
-          contextHarness(frame) as never,
+          contextHarness(),
         ),
       (error: unknown) =>
         error instanceof ToolError && error.code === 'NOT_FOUND',

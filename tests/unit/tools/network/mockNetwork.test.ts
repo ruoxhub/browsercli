@@ -35,6 +35,7 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
     await assert.rejects(
       mockNetwork.handler(
         {
+          page: {} as never,
           params: {
             route: 'https://example.com/*',
             body: './a.json',
@@ -52,22 +53,25 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
   it('lists existing mocks when no action params are provided', async () => {
     const response = new ToolResponseAccumulator();
     await mockNetwork.handler(
-      {params: {route: 'https://example.com/api/*'}},
-      response,
       {
-        mockNetwork: async () => {
-          throw new Error('should not be called when listing');
-        },
-        listNetworkMocks: () => [
-          {
-            id: 1,
-            urlPattern: 'https://example.com/api/*',
-            kind: 'upstream',
-            upstreamUrl: 'https://httpbin.org/get',
-            diagnostics: {hits: 0, errors: 0, navigations: 0},
+        page: {
+          mockNetwork: async () => {
+            throw new Error('should not be called when listing');
           },
-        ],
-      } as never,
+          listNetworkMocks: () => [
+            {
+              id: 1,
+              urlPattern: 'https://example.com/api/*',
+              kind: 'upstream',
+              upstreamUrl: 'https://httpbin.org/get',
+              diagnostics: {hits: 0, errors: 0, navigations: 0},
+            },
+          ],
+        } as never,
+        params: {route: 'https://example.com/api/*'},
+      },
+      response,
+      {} as never,
     );
     const data = (
       response.toJSON().structuredContent as Record<string, unknown>
@@ -124,11 +128,12 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
   it('remove_network_mock returns removed count', async () => {
     const response = new ToolResponseAccumulator();
     await removeNetworkMock.handler(
-      {params: {route: 'https://api.example.com/*'}},
-      response,
       {
-        removeNetworkMocks: async () => 2,
-      } as never,
+        page: {removeNetworkMocks: async () => 2} as never,
+        params: {route: 'https://api.example.com/*'},
+      },
+      response,
+      {} as never,
     );
     const data = (
       response.toJSON().structuredContent as Record<string, unknown>

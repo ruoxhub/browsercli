@@ -41,8 +41,9 @@ interface ToolResponseHarness {
 }
 
 interface ToolDefinitionHarness {
+  scope: string;
   handler(
-    request: {params: unknown},
+    request: {params: unknown; page?: object},
     response: ToolResponseHarness,
     context: object,
     runtime: RuntimeHarness,
@@ -229,7 +230,6 @@ const createMockRuntime = (): RuntimeHarness => {
 };
 
 const createTestContext = (runtime: RuntimeHarness) => ({
-  getSelectedFrame: () => mockFrame,
   getSelectedPage: () => selectedPageOverride,
   syncPageContext: () => undefined,
   getBrowserManager: () => runtime.browserManager,
@@ -246,7 +246,13 @@ const invokeTool = async (
   runtime: RuntimeHarness,
   context: object = createTestContext(runtime),
 ): Promise<void> => {
-  await tool.handler({params}, response, context, runtime);
+  const page = {
+    rawPage: selectedPageOverride,
+    getSelectedFrameOrNull: () => mockFrame,
+    getHookStore: () => undefined,
+  };
+  const request = tool.scope === 'page' ? {params, page} : {params};
+  await tool.handler(request, response, context, runtime);
 };
 
 function makeResponse(): ToolResponseHarness {

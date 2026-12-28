@@ -5,6 +5,7 @@
  */
 
 import {
+  createConnectedSession,
   createFakeBrowserPage,
   createFakeFrame,
 } from '../helpers/fakeBrowserFixtures.js';
@@ -367,6 +368,10 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       releaseA = resolve;
     });
 
+    let markStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      markStarted = resolve;
+    });
     const slowProbe = definePageTool({
       name: 'slow_page_probe',
       description: 'Slow probe',
@@ -376,6 +381,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       handler: async (request, response) => {
         events.push(`start:${request.page.id}`);
         if (request.page.id === pageAId) {
+          markStarted();
           await gateA;
         }
         events.push(`end:${request.page.id}`);
@@ -401,7 +407,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     };
 
     const callA = executor.execute(slowMeta, {pageId: pageAId});
-    await new Promise(r => setTimeout(r, 15));
+    await started;
     // Call targeting pageB must complete while pageA is still blocked
     await executor.execute(slowMeta, {pageId: pageBId});
     assert.deepEqual(events, [
@@ -420,6 +426,32 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     ]);
   });
 
+  it('rejects page tools with PAGE_REQUIRED when a connected browser has no pages', async () => {
+    await ensureToolsMeta();
+    const {session} = await createConnectedSession();
+    const executor = new ToolExecutor({session});
+    const calls = {
+      emulate: {colorScheme: 'light'},
+      navigate_page: {type: 'reload'},
+      wait_for: {text: ['Ready']},
+      take_snapshot: {},
+      record_start: {},
+      get_css_styles: {selector: '.btn'},
+      reveal_in_devtools: {selector: '.btn'},
+      detect_captcha: {},
+      create_hook: {type: 'fetch', inject: true},
+    };
+    for (const [name, params] of Object.entries(calls)) {
+      await assert.rejects(
+        executor.execute(getToolMeta(name)!, params),
+        {
+          code: ErrorCodes.PAGE_REQUIRED,
+        },
+        name,
+      );
+    }
+  });
+
   it('rejects unknown/closed pageId with PAGE_NOT_FOUND and preserves offline fallback for requirePage=false tools', async () => {
     await ensureToolsMeta();
     const session = new SessionContext();
@@ -429,8 +461,17 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     const createHookMeta = getToolMeta('create_hook')!;
     const hookRes = (await executor.execute(createHookMeta, {
       type: 'fetch',
-    })) as {structuredContent: {success: boolean}};
+    })) as {structuredContent: {success: boolean; data: {hookId: string}}};
     assert.equal(hookRes.structuredContent.success, true);
+
+    const hookId = hookRes.structuredContent.data.hookId;
+    assert.ok(hookId);
+    for (const name of ['get_hook_data', 'list_created_hooks', 'remove_hook']) {
+      const result = (await executor.execute(getToolMeta(name)!, {hookId})) as {
+        structuredContent: {success: boolean};
+      };
+      assert.equal(result.structuredContent.success, true, name);
+    }
 
     // Passing an unknown pageId to create_hook strictly fails with PAGE_NOT_FOUND
     await assert.rejects(

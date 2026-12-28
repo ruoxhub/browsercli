@@ -32,6 +32,7 @@ describe('inject_hook world compatibility', () => {
     } as any;
     await injectHook.handler(
       {
+        page: {} as never,
         params: {
           hookId: 'isolated',
           script: 'hook();',

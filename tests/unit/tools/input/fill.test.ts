@@ -102,9 +102,12 @@ describe('input fill tools', () => {
     const output = captureResponse();
 
     await fill.handler(
-      {params: {selector: '#name', value: 'alice', timeoutMs: 23}} as never,
+      {
+        page: {getSelectedFrameOrNull: () => frame},
+        params: {selector: '#name', value: 'alice', timeoutMs: 23},
+      } as never,
       output.response as never,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
 
     assert.deepEqual(output.content, {
@@ -135,25 +138,28 @@ describe('input fill tools', () => {
     await assert.rejects(
       () =>
         fill.handler(
-          {params: {selector: '#name', value: 'alice'}} as never,
-          output.response as never,
           {
-            getSelectedFrame: () => frame,
-            getExistingDebugger: () => ({
-              getPausedState: () => ({reason: 'debugCommand'}),
-              getClient: () => ({
-                send: async (
-                  method: string,
-                  params: Record<string, unknown>,
-                ) => {
-                  calls.push(`${method}:${JSON.stringify(params)}`);
+            page: {
+              getSelectedFrameOrNull: () => frame,
+              getExistingDebugger: () => ({
+                getPausedState: () => ({reason: 'debugCommand'}),
+                getClient: () => ({
+                  send: async (
+                    method: string,
+                    params: Record<string, unknown>,
+                  ) => {
+                    calls.push(`${method}:${JSON.stringify(params)}`);
+                  },
+                }),
+                resume: async () => {
+                  calls.push('resume');
                 },
               }),
-              resume: async () => {
-                calls.push('resume');
-              },
-            }),
+            },
+            params: {selector: '#name', value: 'alice'},
           } as never,
+          output.response as never,
+          {} as never,
         ),
       (error: unknown) =>
         error instanceof ToolError && error.code === 'NOT_FOUND',
@@ -193,9 +199,12 @@ describe('input fill tools', () => {
     ];
 
     await fillForm.handler(
-      {params: {elements, timeoutMs: 31}} as never,
+      {
+        page: {getSelectedFrameOrNull: () => frame},
+        params: {elements, timeoutMs: 31},
+      } as never,
       output.response as never,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
 
     assert.deepEqual(selected, [{value: 'SG', timeout: 31}]);

@@ -27,14 +27,6 @@ function capture() {
   };
 }
 
-function makeContext(overrides: Record<string, unknown> = {}) {
-  return {
-    getSelectedFrame: () => null,
-    getSelectedPage: () => null,
-    ...overrides,
-  };
-}
-
 describe('devtools dissolution & reveal_in_devtools in dom', () => {
 
   it('dissolves the devtools domain completely', () => {
@@ -61,19 +53,6 @@ describe('devtools dissolution & reveal_in_devtools in dom', () => {
 });
 
 describe('reveal_in_devtools', () => {
-  it('rejects when no page is selected', async () => {
-    const out = capture();
-    await assert.rejects(
-      () =>
-        revealInDevtools.handler(
-          {params: {selector: '.btn'}} as never,
-          out.response as never,
-          makeContext() as never,
-        ),
-      /当前没有活动的页面|当前无活跃页面|没有可用的 Frame|No active page/i,
-    );
-  });
-
   it('highlights the resolved node via Overlay CDP calls', async () => {
     const calls: Array<{method: string; params?: unknown}> = [];
     const cdp = {
@@ -114,12 +93,12 @@ describe('reveal_in_devtools', () => {
     const out = capture();
 
     await revealInDevtools.handler(
-      {params: {selector: '.btn', durationMs: 10}} as never,
-      out.response as never,
       {
-        getSelectedFrame: () => frame,
-        getSelectedPage: () => page,
+        page: {getSelectedFrameOrNull: () => frame, rawPage: page},
+        params: {selector: '.btn', durationMs: 10},
       } as never,
+      out.response as never,
+      {} as never,
     );
 
     const methods = calls.map(c => c.method);

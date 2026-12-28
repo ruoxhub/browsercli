@@ -42,9 +42,9 @@ describe('take_screenshot', () => {
     const output = captureResponse();
 
     await takeScreenshot.handler(
-      {params: {format: 'png', timeoutMs: 37}} as never,
+      {page: {rawPage: page}, params: {format: 'png', timeoutMs: 37}} as never,
       output.response as never,
-      {getSelectedPage: () => page} as never,
+      {} as never,
     );
 
     assert.equal((calls[0] as {timeout?: number}).timeout, 37);
@@ -74,9 +74,9 @@ describe('take_screenshot', () => {
     const output = captureResponse();
 
     await takeScreenshot.handler(
-      {params: {format: 'png', fullPage: true}} as never,
+      {page: {rawPage: page}, params: {format: 'png', fullPage: true}} as never,
       output.response as never,
-      {getSelectedPage: () => page} as never,
+      {} as never,
     );
 
     assert.equal(output.content?.success, true);
@@ -93,9 +93,12 @@ describe('take_screenshot', () => {
     await assert.rejects(
       () =>
         takeScreenshot.handler(
-          {params: {format: 'png', timeoutMs: 10}} as never,
+          {
+            page: {rawPage: page},
+            params: {format: 'png', timeoutMs: 10},
+          } as never,
           output.response as never,
-          {getSelectedPage: () => page} as never,
+          {} as never,
         ),
       (error: unknown) =>
         error instanceof ToolError && /超时 \(10ms\)/.test(error.message),

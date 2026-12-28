@@ -47,25 +47,28 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
     let clicked = false;
     const response = new ToolResponseAccumulator();
     await click.handler(
-      {params: {selector: '#btn', includeSnapshot: true}},
-      response,
       {
-        getSelectedFrame: () => ({
-          locator: () => ({
-            click: async () => {
-              clicked = true;
-            },
+        page: {
+          getSelectedFrameOrNull: () => ({
+            locator: () => ({
+              click: async () => {
+                clicked = true;
+              },
+            }),
           }),
-        }),
-        getDebuggerContext: async () => ({isPaused: () => false}),
-        waitForEventsAfterAction: async (
-          fn: (s: AbortSignal) => Promise<void>,
-        ) => {
-          waited = true;
-          await fn(new AbortController().signal);
-          return {navigatedToUrl: 'https://example.com/after'};
-        },
-      } as never,
+          ensureDebugger: async () => ({isPaused: () => false}),
+          waitForEventsAfterAction: async (
+            fn: (s: AbortSignal) => Promise<void>,
+          ) => {
+            waited = true;
+            await fn(new AbortController().signal);
+            return {navigatedToUrl: 'https://example.com/after'};
+          },
+        } as never,
+        params: {selector: '#btn', includeSnapshot: true},
+      },
+      response,
+      {} as never,
     );
     assert.equal(waited, true);
     assert.equal(clicked, true);
@@ -78,7 +81,7 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
   it('click_at supports direct viewport x/y coordinate click and rejects single coordinate', async () => {
     await assert.rejects(
       clickAt.handler(
-        {params: {x: 100}},
+        {page: {} as never, params: {x: 100}},
         new ToolResponseAccumulator(),
         {} as never,
       ),
@@ -89,24 +92,27 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
     const calls: Array<{method: string; params?: Record<string, unknown>}> = [];
     const response = new ToolResponseAccumulator();
     await clickAt.handler(
-      {params: {x: 120, y: 240, dblClick: true}},
-      response,
       {
-        getSelectedPage: () => ({
-          context: () => ({
-            newCDPSession: async () => ({
-              send: async (
-                method: string,
-                params?: Record<string, unknown>,
-              ) => {
-                calls.push({method, params});
-                return {};
-              },
-              detach: async () => undefined,
+        page: {
+          rawPage: {
+            context: () => ({
+              newCDPSession: async () => ({
+                send: async (
+                  method: string,
+                  params?: Record<string, unknown>,
+                ) => {
+                  calls.push({method, params});
+                  return {};
+                },
+                detach: async () => undefined,
+              }),
             }),
-          }),
-        }),
-      } as never,
+          },
+        } as never,
+        params: {x: 120, y: 240, dblClick: true},
+      },
+      response,
+      {} as never,
     );
     const pressed = calls.find(c => c.params?.type === 'mousePressed');
     assert.equal(pressed?.params?.x, 120);
@@ -138,23 +144,26 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
     const upKeys: string[] = [];
     await assert.rejects(
       pressKey.handler(
-        {params: {key: 'Control+Shift+A'}},
-        new ToolResponseAccumulator(),
         {
-          getSelectedFrame: () => ({
-            page: () => ({
-              keyboard: {
-                down: async () => undefined,
-                press: async () => {
-                  throw new Error('keyboard failure');
+          page: {
+            getSelectedFrameOrNull: () => ({
+              page: () => ({
+                keyboard: {
+                  down: async () => undefined,
+                  press: async () => {
+                    throw new Error('keyboard failure');
+                  },
+                  up: async (k: string) => {
+                    upKeys.push(k);
+                  },
                 },
-                up: async (k: string) => {
-                  upKeys.push(k);
-                },
-              },
+              }),
             }),
-          }),
-        } as never,
+          } as never,
+          params: {key: 'Control+Shift+A'},
+        },
+        new ToolResponseAccumulator(),
+        {} as never,
       ),
     );
     assert.equal(upKeys.length, 2);
@@ -165,22 +174,23 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
     const response = new ToolResponseAccumulator();
     await uploadFile.handler(
       {
+        page: {
+          getSelectedFrameOrNull: () => ({
+            locator: () => ({
+              setInputFiles: async (files: unknown) => {
+                uploaded = files;
+              },
+            }),
+            page: () => ({}),
+          }),
+        } as never,
         params: {
           selector: 'input[type=file]',
           filePaths: ['/tmp/a.png', '/tmp/b.png'],
         },
       },
       response,
-      {
-        getSelectedFrame: () => ({
-          locator: () => ({
-            setInputFiles: async (files: unknown) => {
-              uploaded = files;
-            },
-          }),
-          page: () => ({}),
-        }),
-      } as never,
+      {} as never,
     );
     assert.deepEqual(uploaded, ['/tmp/a.png', '/tmp/b.png']);
   });
@@ -188,9 +198,12 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
   it('take_screenshot rejects uid combined with fullPage', async () => {
     await assert.rejects(
       takeScreenshot.handler(
-        {params: {format: 'png', uid: '1_2', fullPage: true}},
+        {
+          page: {rawPage: {}} as never,
+          params: {format: 'png', uid: '1_2', fullPage: true},
+        },
         new ToolResponseAccumulator(),
-        {getSelectedPage: () => ({})} as never,
+        {} as never,
       ),
       (err: unknown) =>
         err instanceof ToolError && err.code === ErrorCodes.VALIDATION,
@@ -201,6 +214,7 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
     await assert.rejects(
       evaluateScript.handler(
         {
+          page: {} as never,
           params: {
             function: '1 + 1',
             format: 'script',
@@ -219,6 +233,7 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
     await assert.rejects(
       evaluateScript.handler(
         {
+          page: {} as never,
           params: {
             function: '() => 1',
             sourcePath: scriptFile,

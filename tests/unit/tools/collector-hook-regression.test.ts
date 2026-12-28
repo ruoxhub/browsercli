@@ -44,7 +44,7 @@ function createVmFrame(
 }
 
 async function collectCode(runtime: any, params?: any) {
-  const request = {params: params || {}};
+  const request = {params: params || {}, page: undefined};
   const response = {
     structuredContent: null as any,
     emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
@@ -55,20 +55,22 @@ async function collectCode(runtime: any, params?: any) {
     },
   };
   const context = {
-    getSelectedFrame: () => null,
     getCodeCollector: () => runtime.collector,
-    syncPageContext: () => undefined,
   };
   await toolCollectCode.handler(
     request as any,
     response as any,
-    context as any,
+    context as never,
   );
   return response.structuredContent;
 }
 
+function hookPage(frame: any) {
+  return {getSelectedFrameOrNull: () => frame, getHookStore: () => undefined};
+}
+
 async function getHookData(frame: any, params?: any) {
-  const request = {params: params || {}};
+  const request = {params: params || {}, page: hookPage(frame)};
   const response = {
     structuredContent: null as any,
     emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
@@ -78,19 +80,12 @@ async function getHookData(frame: any, params?: any) {
       this.structuredContent = content;
     },
   };
-  const context = {
-    getSelectedFrame: () => frame,
-  };
-  await toolGetHookData.handler(
-    request as any,
-    response as any,
-    context as any,
-  );
+  await toolGetHookData.handler(request as any, response as any, {} as never);
   return response.structuredContent;
 }
 
 async function syncHookRecords(frame: any, params?: any) {
-  const request = {params: params || {}};
+  const request = {params: params || {}, page: hookPage(frame)};
   const response = {
     structuredContent: null as any,
     emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
@@ -100,19 +95,16 @@ async function syncHookRecords(frame: any, params?: any) {
       this.structuredContent = content;
     },
   };
-  const context = {
-    getSelectedFrame: () => frame,
-  };
   await toolSyncHookRecords.handler(
     request as any,
     response as any,
-    context as any,
+    {} as never,
   );
   return response.structuredContent;
 }
 
 async function removeHook(frame: any, params?: any, hookManager?: any) {
-  const request = {params: params || {}};
+  const request = {params: params || {}, page: hookPage(frame)};
   const response = {
     structuredContent: null as any,
     emit(intent: Parameters<typeof materializeResponseIntent>[0]) {
@@ -123,7 +115,6 @@ async function removeHook(frame: any, params?: any, hookManager?: any) {
     },
   };
   const context = {
-    getSelectedFrame: () => frame,
     ...(hookManager ? {getHookManager: () => hookManager} : {}),
   };
   await toolRemoveHook.handler(request as any, response as any, context as any);

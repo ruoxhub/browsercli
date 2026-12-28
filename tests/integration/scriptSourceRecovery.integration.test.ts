@@ -14,14 +14,13 @@ import {after, before, describe, it} from 'node:test';
 
 import {chromium, type Browser, type Page} from 'patchright';
 
-import type {DebuggerManager} from '../../src/modules/debugger/DebuggerManager.js';
 import type {ScriptInfo} from '../../src/modules/debugger/ScriptManager.js';
-import {getScriptSource} from '../../src/tools/debugger.js';
+import {ensureToolsMeta, getToolMeta} from '../../src/tools/tools-meta.js';
 import {SessionContext} from '../../src/worker/SessionContext.js';
+import {ToolExecutor} from '../../src/worker/ToolExecutor.js';
 
 const runBrowserTests = process.env.RUN_BROWSER_TESTS === 'true';
 const fixtureRoot = path.resolve('tests/fixtures/script-source-recovery');
-const PAGE_ID = 'recovery-test-page';
 
 async function startFixtureServer(): Promise<{server: Server; url: string}> {
   const server = createServer(async (request, response) => {
@@ -99,60 +98,6 @@ interface ToolResult {
   };
 }
 
-/**
- * 以真实 get_script_source 工具的形式调用，上下文复用工具 Context 的页面
- * 解析能力（getSelectedPage / getPageId / resolvePage），以覆盖 locator 的
- * pageId 生成与存在性校验路径。
- */
-async function callGetScriptSource(
-  manager: DebuggerManager,
-  page: Page,
-  params: Record<string, unknown>,
-): Promise<ToolResult> {
-  let content: ToolResult | undefined;
-  const response = {
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    appendResponseLine: () => {},
-    setStructuredContent: (value: unknown) => {
-      content = value as ToolResult;
-    },
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    setIncludePages: () => {},
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    setIncludeNetworkRequests: () => {},
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    setIncludeConsoleData: () => {},
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    attachImage: () => {},
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    attachNetworkRequest: () => {},
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    attachConsoleMessage: () => {},
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    setIncludeWebSocketConnections: () => {},
-    // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
-    attachWebSocket: () => {},
-  };
-  const context = {
-    getDebuggerContext: async () => manager,
-    getSelectedPage: () => page,
-    getPageId: () => PAGE_ID,
-    resolvePage: (selector: {pageId?: string}) => {
-      if (selector.pageId !== undefined && selector.pageId !== PAGE_ID) {
-        throw new Error(`页面 ${selector.pageId} 已关闭或不存在`);
-      }
-      return {page, pageId: PAGE_ID, pageIdx: 0};
-    },
-  };
-  await getScriptSource.handler(
-    {params} as never,
-    response as never,
-    context as never,
-  );
-  assert.ok(content, 'get_script_source 未返回结构化内容');
-  return content!;
-}
-
 describe(
   'script source recovery across reload (Chromium)',
   {skip: !runBrowserTests},
@@ -205,7 +150,21 @@ describe(
 
       // 会话 1：挂载真实 DebuggerManager 到页面 CDP session。
       const session = new SessionContext();
-      const manager = await session.getOrCreateBrowserPage(page).ensureDebugger();
+      session.setPages([page]);
+      session.selectPage(page);
+      const pageId = session.getPageId(page);
+      const manager = await session
+        .getOrCreateBrowserPage(page)
+        .ensureDebugger();
+      await ensureToolsMeta();
+      const executor = new ToolExecutor({session});
+      const meta = getToolMeta('get_script_source')!;
+      async function callGetScriptSource(params: Record<string, unknown>) {
+        const result = (await executor.execute(meta, {pageId, ...params})) as {
+          structuredContent: ToolResult;
+        };
+        return result.structuredContent;
+      }
       const app = await waitFor<ScriptInfo>(() =>
         manager
           .getScripts()
@@ -213,14 +172,14 @@ describe(
       );
 
       // 第一次解析：记录 locator 与 sha256。
-      const first = await callGetScriptSource(manager, page, {
+      const first = await callGetScriptSource({
         scriptId: app.scriptId,
         filePath: path.join(tmpDir, 'first-app.js'),
       });
       assert.equal(first.success, true);
       const locator = first.data.locator;
       assert.ok(locator, '首次解析应返回可复用的 locator');
-      assert.equal(locator!.pageId, PAGE_ID);
+      assert.equal(locator!.pageId, pageId);
       assert.equal(locator!.contentHash, first.data.sha256);
 
       // 刷新页面，CDP 会为同一脚本重新分配 scriptId。复用同一个
@@ -238,7 +197,7 @@ describe(
       );
 
       // 用旧 locator（pageId + url + contentHash）恢复脚本，断言 hash 稳定。
-      const recovered = await callGetScriptSource(manager, page, {
+      const recovered = await callGetScriptSource({
         locator,
         filePath: path.join(tmpDir, 'recovered-app.js'),
       });

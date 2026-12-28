@@ -216,8 +216,6 @@ function createRuntime() {
   };
 
   const context = {
-    getDebuggerContext: async () => debuggerContext,
-    getSelectedPage: () => ({mainFrame: () => frame}),
     getPageId: () => 'page-1',
     resolvePage: (selector: {pageId?: string}) => {
       if (selector.pageId && selector.pageId !== 'page-1') {
@@ -225,15 +223,19 @@ function createRuntime() {
       }
       return {page: {mainFrame: () => frame}, pageId: 'page-1', pageIdx: 0};
     },
-    getSelectedFrame: () => frame,
-    getNetworkRequestById: (id: number) => ({
-      id,
-      url: () => `https://example.com/api/${id}`,
-    }),
-    getRequestInitiator: (request: {id: number}) => ({
-      requestId: request.id,
-      type: 'script' as const,
-    }),
+    page: {
+      ensureDebugger: async () => debuggerContext,
+      rawPage: {mainFrame: () => frame},
+      getSelectedFrameOrNull: () => frame,
+      getNetworkRequestById: (id: number) => ({
+        id,
+        url: () => `https://example.com/api/${id}`,
+      }),
+      getRequestInitiator: (request: {id: number}) => ({
+        requestId: request.id,
+        type: 'script' as const,
+      }),
+    },
   };
 
   return {
@@ -246,7 +248,7 @@ function createRuntime() {
 async function callTool(
   tool: ToolDefinition,
   params: Record<string, unknown>,
-  context: unknown,
+  context: ReturnType<typeof createRuntime>['context'],
 ): Promise<string[]> {
   const lines: string[] = [];
   let _structuredContent: unknown = undefined;
@@ -280,7 +282,7 @@ async function callTool(
     // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
     attachWebSocket: () => {},
   };
-  const request = {params};
+  const request = {page: context.page, params};
   await tool.handler(request as never, response as never, context as never);
   return lines;
 }
@@ -294,7 +296,7 @@ function linesToText(lines: string[]): string {
 async function callToolContent<T = Record<string, unknown>>(
   tool: ToolDefinition,
   params: Record<string, unknown>,
-  context: unknown,
+  context: ReturnType<typeof createRuntime>['context'],
 ): Promise<T> {
   let content: unknown = undefined;
   const response = {
@@ -323,7 +325,7 @@ async function callToolContent<T = Record<string, unknown>>(
     // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
     attachWebSocket: () => {},
   };
-  const request = {params};
+  const request = {page: context.page, params};
   await tool.handler(request as never, response as never, context as never);
   return content as T;
 }
@@ -620,7 +622,7 @@ describe('src/tools/debugger/index.ts', () => {
       // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
       attachWebSocket: () => {},
     };
-    const request = {params: {target: ''}};
+    const request = {page: context.page, params: {target: ''}};
     await assert.rejects(
       () =>
         traceFunction.handler(
@@ -637,8 +639,8 @@ describe('src/tools/debugger/index.ts', () => {
     const {context} = createRuntime();
 
     // Override the debugger context to return isEnabled = false
-    const originalGetDebuggerContext = context.getDebuggerContext;
-    context.getDebuggerContext = async () => {
+    const originalGetDebuggerContext = context.page.ensureDebugger;
+    context.page.ensureDebugger = async () => {
       const dc = await originalGetDebuggerContext();
       return {
         ...dc,
@@ -670,7 +672,7 @@ describe('src/tools/debugger/index.ts', () => {
       // eslint-disable-next-line @typescript-eslint/no-empty-function -- required stub
       attachWebSocket: () => {},
     };
-    const request = {params: {target: 'someFunction'}};
+    const request = {page: context.page, params: {target: 'someFunction'}};
     await assert.rejects(
       () =>
         traceFunction.handler(
@@ -737,7 +739,7 @@ describe('src/tools/debugger/index.ts', () => {
 
   it('get_script_source reports ambiguity when locator matches multiple scripts', async () => {
     const {context} = createRuntime();
-    const dc = await context.getDebuggerContext();
+    const dc = await context.page.ensureDebugger();
     dc.getScripts = () => [
       {scriptId: '1', url: 'https://example.com/dup.js'},
       {scriptId: '2', url: 'https://example.com/dup.js'},
@@ -780,7 +782,7 @@ describe('src/tools/debugger/index.ts', () => {
 
   it('get_script_source keeps an empty inline URL in the locator (round-trip exact)', async () => {
     const {context} = createRuntime();
-    const dc = await context.getDebuggerContext();
+    const dc = await context.page.ensureDebugger();
     dc.getScripts = () => [{scriptId: '5', url: ''}];
     dc.getScriptSource = async () => 'console.log(1);';
 

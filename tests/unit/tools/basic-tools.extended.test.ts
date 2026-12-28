@@ -103,9 +103,9 @@ interface _ScreenshotContextHarness {
   ): Promise<{filename: string}>;
 }
 
-interface ScriptContextHarness {
-  getSelectedPage(): TestPageHarness;
-  getSelectedFrame(): TestFrameHarness;
+interface ScriptPageHarness {
+  rawPage: TestPageHarness;
+  getSelectedFrameOrNull(): TestFrameHarness;
   waitForEventsAfterAction(action: () => Promise<void>): Promise<void>;
 }
 
@@ -199,10 +199,14 @@ describe('tools extended coverage', () => {
         syncedPages.push(selectedPage);
       },
       newPage: async () => page,
+      getSelectedPage: () => page,
+    };
+
+    const targetPage = {
+      rawPage: page,
       waitForEventsAfterAction: async (action: () => Promise<void>) => {
         await action();
       },
-      getSelectedPage: () => page,
     };
 
     await listPages.handler(
@@ -232,14 +236,14 @@ describe('tools extended coverage', () => {
 
     await assert.rejects(async () => {
       await navigatePage.handler(
-        {params: {}},
+        {page: targetPage as never, params: {}},
         response as unknown as Parameters<typeof navigatePage.handler>[1],
         context as unknown as Parameters<typeof navigatePage.handler>[2],
       );
     }, /导航类型为 url 时必须提供 url 参数/);
 
     await navigatePage.handler(
-      {params: {url: 'https://b.com'}},
+      {page: targetPage as never, params: {url: 'https://b.com'}},
       response as unknown as Parameters<typeof navigatePage.handler>[1],
       context as unknown as Parameters<typeof navigatePage.handler>[2],
     );
@@ -251,7 +255,10 @@ describe('tools extended coverage', () => {
     await assert.rejects(
       () =>
         navigatePage.handler(
-          {params: {type: 'url', url: 'https://c.com'}},
+          {
+            page: targetPage as never,
+            params: {type: 'url', url: 'https://c.com'},
+          },
           response as unknown as Parameters<typeof navigatePage.handler>[1],
           context as unknown as Parameters<typeof navigatePage.handler>[2],
         ),
@@ -264,7 +271,7 @@ describe('tools extended coverage', () => {
     await assert.rejects(
       () =>
         navigatePage.handler(
-          {params: {type: 'back'}},
+          {page: targetPage as never, params: {type: 'back'}},
           response as unknown as Parameters<typeof navigatePage.handler>[1],
           context as unknown as Parameters<typeof navigatePage.handler>[2],
         ),
@@ -277,7 +284,7 @@ describe('tools extended coverage', () => {
     await assert.rejects(
       () =>
         navigatePage.handler(
-          {params: {type: 'forward'}},
+          {page: targetPage as never, params: {type: 'forward'}},
           response as unknown as Parameters<typeof navigatePage.handler>[1],
           context as unknown as Parameters<typeof navigatePage.handler>[2],
         ),
@@ -292,7 +299,7 @@ describe('tools extended coverage', () => {
       }),
     });
     await navigatePage.handler(
-      {params: {type: 'reload', ignoreCache: true}},
+      {page: targetPage as never, params: {type: 'reload', ignoreCache: true}},
       response as unknown as Parameters<typeof navigatePage.handler>[1],
       context as unknown as Parameters<typeof navigatePage.handler>[2],
     );
@@ -304,7 +311,7 @@ describe('tools extended coverage', () => {
     await assert.rejects(
       () =>
         navigatePage.handler(
-          {params: {type: 'reload'}},
+          {page: targetPage as never, params: {type: 'reload'}},
           response as unknown as Parameters<typeof navigatePage.handler>[1],
           context as unknown as Parameters<typeof navigatePage.handler>[2],
         ),
@@ -330,10 +337,10 @@ describe('tools extended coverage', () => {
     };
 
     const selectedPage = {};
-    const context: any = {
+    const context: any = {getPages: () => [selectedPage]};
+    const targetPage: any = {
       id: 'page-1',
-      getPages: () => [selectedPage],
-      getSelectedPage: () => selectedPage,
+      rawPage: selectedPage,
       resolvePage: (selector: any) => ({
         page: selectedPage as any,
         pageId: 'page-1',
@@ -343,7 +350,7 @@ describe('tools extended coverage', () => {
       clearNetworkRequests: () => undefined,
       clearNetworkRequestsForPage: () => undefined,
       getNetworkModule: () => networkModule,
-      getNetworkServices: () => context,
+      getNetworkServices: () => targetPage,
       getNetworkRequests: () => [mockRequest as any],
       getNetworkRequestById: (_id: number) => mockRequest as any,
       getNetworkRequestStableId: (_request: any) => 12,
@@ -369,10 +376,11 @@ describe('tools extended coverage', () => {
       getDevToolsData: async () => ({cdpRequestId: 'abc'}),
       resolveCdpRequestId: (id: string) => (id === 'abc' ? 12 : undefined),
     };
-    const networkModule = new NetworkModule(context);
+    const networkModule = new NetworkModule(targetPage);
 
     await listNetworkRequests.handler(
       {
+        page: targetPage,
         params: {
           pageSize: 10,
           pageIdx: 1,
@@ -390,7 +398,7 @@ describe('tools extended coverage', () => {
     assert.strictEqual(listResult.data.targetPageIdx, 0);
 
     await getNetworkRequest.handler(
-      {params: {reqid: 33}},
+      {page: targetPage, params: {reqid: 33}},
       response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
       context,
     );
@@ -403,9 +411,9 @@ describe('tools extended coverage', () => {
       'foo',
     );
 
-    context.getDevToolsData = async () => ({});
+    targetPage.getDevToolsData = async () => ({});
     await getNetworkRequest.handler(
-      {params: {}},
+      {page: targetPage, params: {}},
       response as unknown as Parameters<typeof getNetworkRequest.handler>[1],
       context,
     );
@@ -438,14 +446,15 @@ describe('tools extended coverage', () => {
     };
 
     const context = {
-      getActivePage: async () => page,
-      getSelectedPage: () => page,
       saveFile: async (_data: Uint8Array, filename: string) => ({filename}),
       saveTemporaryFile: async () => ({filename: '/tmp/shot.png'}),
     };
 
     await screenshot.handler(
-      {params: {format: 'png', fullPage: true, filePath: '/tmp/a.png'}},
+      {
+        page: {rawPage: page} as never,
+        params: {format: 'png', fullPage: true, filePath: '/tmp/a.png'},
+      },
       response as unknown as Parameters<typeof screenshot.handler>[1],
       context as any,
     );
@@ -455,7 +464,10 @@ describe('tools extended coverage', () => {
     assert.ok(res1.data.savedPath.replace(/\\/g, '/').endsWith('/tmp/a.png'));
 
     await screenshot.handler(
-      {params: {format: 'jpeg', quality: 80, fullPage: false}},
+      {
+        page: {rawPage: page} as never,
+        params: {format: 'jpeg', quality: 80, fullPage: false},
+      },
       response as unknown as Parameters<typeof screenshot.handler>[1],
       context as any,
     );
@@ -466,7 +478,10 @@ describe('tools extended coverage', () => {
     );
 
     await screenshot.handler(
-      {params: {format: 'webp', fullPage: false}},
+      {
+        page: {rawPage: page} as never,
+        params: {format: 'webp', fullPage: false},
+      },
       response as unknown as Parameters<typeof screenshot.handler>[1],
       context as any,
     );
@@ -506,18 +521,21 @@ describe('tools extended coverage', () => {
       evaluate: async () => '{"ok":true}',
     };
 
-    const contextSuccess: ScriptContextHarness = {
-      getSelectedPage: () => pageSuccess,
-      getSelectedFrame: () => frameSuccess,
+    const targetSuccess: ScriptPageHarness = {
+      rawPage: pageSuccess,
+      getSelectedFrameOrNull: () => frameSuccess,
       waitForEventsAfterAction: async (action: () => Promise<void>) => {
         await action();
       },
     };
 
     await evaluateScript.handler(
-      {params: {function: '() => ({ ok: true })'}},
+      {
+        page: targetSuccess as never,
+        params: {function: '() => ({ ok: true })'},
+      },
       response as unknown as Parameters<typeof evaluateScript.handler>[1],
-      contextSuccess,
+      {} as never,
     );
 
     assert.ok(
@@ -546,9 +564,9 @@ describe('tools extended coverage', () => {
       },
     };
 
-    const contextError: ScriptContextHarness = {
-      getSelectedPage: () => pageError,
-      getSelectedFrame: () => frameError,
+    const targetError: ScriptPageHarness = {
+      rawPage: pageError,
+      getSelectedFrameOrNull: () => frameError,
       waitForEventsAfterAction: async (action: () => Promise<void>) => {
         await action();
       },
@@ -557,9 +575,12 @@ describe('tools extended coverage', () => {
     await assert.rejects(
       () =>
         evaluateScript.handler(
-          {params: {function: '() => { throw new Error("x") }'}},
+          {
+            page: targetError as never,
+            params: {function: '() => { throw new Error("x") }'},
+          },
           response as unknown as Parameters<typeof evaluateScript.handler>[1],
-          contextError,
+          {} as never,
         ),
       /eval failed/,
     );

@@ -104,10 +104,7 @@ function makeHarness(options: HarnessOptions = {}) {
   };
 
   return {
-    context: {
-      getSelectedPage: () => mockPage,
-      getSelectedFrame: () => mockFrame,
-    },
+    page: {rawPage: mockPage, getSelectedFrameOrNull: () => mockFrame},
     response,
     getContent: () => content,
     cdpCalls,
@@ -130,18 +127,19 @@ function makeHarness(options: HarnessOptions = {}) {
 describe('upload_file', () => {
   it('throws FRAME_REQUIRED when no frame is selected', async () => {
     const harness = makeHarness();
-    const contextWithoutFrame = {
-      getSelectedFrame: () => null,
+    const pageWithoutFrame = {
+      getSelectedFrameOrNull: () => null,
     };
 
     await assert.rejects(
       () =>
         uploadFile.handler(
           {
+            page: pageWithoutFrame,
             params: {selector: '#file-input', filePath: '/path/to/test.txt'},
           } as never,
           harness.response as never,
-          contextWithoutFrame as never,
+          {} as never,
         ),
       (error: unknown) => {
         assert.ok(error instanceof ToolError);
@@ -157,10 +155,11 @@ describe('upload_file', () => {
 
     await uploadFile.handler(
       {
+        page: harness.page,
         params: {selector: '#file-input', filePath: '/path/to/test.txt'},
       } as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
 
     const content = harness.getContent();
@@ -182,10 +181,11 @@ describe('upload_file', () => {
 
     await uploadFile.handler(
       {
+        page: harness.page,
         params: {selector: '#file-input', filePath: '/path/to/test.txt'},
       } as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
 
     const content = harness.getContent();
@@ -212,10 +212,11 @@ describe('upload_file', () => {
 
     await uploadFile.handler(
       {
+        page: harness.page,
         params: {selector: '#file-input', filePath: '/path/to/test.txt'},
       } as never,
       harness.response as never,
-      harness.context as never,
+      {} as never,
     );
 
     const content = harness.getContent();
@@ -245,10 +246,11 @@ describe('upload_file', () => {
       () =>
         uploadFile.handler(
           {
+            page: harness.page,
             params: {selector: '#file-input', filePath: '/path/to/test.txt'},
           } as never,
           harness.response as never,
-          harness.context as never,
+          {} as never,
         ),
       (error: unknown) => {
         assert.ok(error instanceof ToolError);
@@ -273,10 +275,11 @@ describe('upload_file', () => {
       () =>
         uploadFile.handler(
           {
+            page: harness.page,
             params: {selector: '#file-input', filePath: '/path/to/test.txt'},
           } as never,
           harness.response as never,
-          harness.context as never,
+          {} as never,
         ),
       (error: unknown) => {
         assert.ok(error instanceof ToolError);

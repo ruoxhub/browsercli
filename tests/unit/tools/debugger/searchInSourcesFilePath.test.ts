@@ -96,13 +96,13 @@ describe('search_in_sources filePath param', () => {
   });
 
   it('returns the built-in cache path when filePath is omitted', async () => {
-    const context = {getDebuggerContext: async () => makeDebuggerContext()};
+    const targetPage = {ensureDebugger: async () => makeDebuggerContext()};
     const response = makeResponse();
 
     await searchInSources.handler(
-      {params: {query: 'w_rid'}} as never,
+      {page: targetPage, params: {query: 'w_rid'}} as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {
@@ -116,13 +116,13 @@ describe('search_in_sources filePath param', () => {
   });
 
   it('writes each matched script into the provided directory and returns absolute paths', async () => {
-    const context = {getDebuggerContext: async () => makeDebuggerContext()};
+    const targetPage = {ensureDebugger: async () => makeDebuggerContext()};
     const response = makeResponse();
 
     await searchInSources.handler(
-      {params: {query: 'w_rid', filePath: tmpDir}} as never,
+      {page: targetPage, params: {query: 'w_rid', filePath: tmpDir}} as never,
       response as never,
-      context as never,
+      {} as never,
     );
 
     const content = response.structured as {

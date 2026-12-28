@@ -40,10 +40,6 @@ function createPage(overrides: Partial<TestPage> = {}): TestPage {
   };
 }
 
-function createRuntime(overrides: Record<string, unknown> = {}): any {
-  return overrides;
-}
-
 function getOutput(response: ToolResponseAccumulator): string {
   const result = response.toJSON();
   const structured = result.structuredContent as {message?: string} | undefined;
@@ -51,23 +47,6 @@ function getOutput(response: ToolResponseAccumulator): string {
 }
 
 describe('navigatePage (defineTool)', () => {
-  it('returns actionable message when no active page is selected', async () => {
-    const runtime = createRuntime({
-      getSelectedPage: () => null,
-      getPages: () => [],
-      getSelectedPageIndex: () => null,
-    });
-
-    const response = new ToolResponseAccumulator();
-
-    await assert.rejects(
-      () => navigatePage.handler({params: {type: 'reload'}}, response, runtime),
-      (error: unknown) =>
-        error instanceof ToolError &&
-        /new_page|select_page|无活跃页面|当前没有活动的页面/.test(error.message),
-    );
-  });
-
   it('maps closed-page errors to actionable diagnostics', async () => {
     const page = createPage({
       reload: async () => {
@@ -75,16 +54,15 @@ describe('navigatePage (defineTool)', () => {
       },
     });
 
-    const runtime = createRuntime({
-      getSelectedPage: () => page,
-      getPages: () => [page],
-      getSelectedPageIndex: () => 0,
-    });
-
     const response = new ToolResponseAccumulator();
 
     await assert.rejects(
-      () => navigatePage.handler({params: {type: 'reload'}}, response, runtime),
+      () =>
+        navigatePage.handler(
+          {page: {rawPage: page} as never, params: {type: 'reload'}},
+          response,
+          {} as never,
+        ),
       (error: unknown) =>
         error instanceof ToolError &&
         /页面已关闭|list_pages|导航失败/.test(error.message),
@@ -98,20 +76,17 @@ describe('navigatePage (defineTool)', () => {
       },
     });
 
-    const runtime = createRuntime({
-      getSelectedPage: () => page,
-      getPages: () => [page],
-      getSelectedPageIndex: () => 0,
-    });
-
     const response = new ToolResponseAccumulator();
 
     await assert.rejects(
       () =>
         navigatePage.handler(
-          {params: {type: 'url', url: 'https://slow.example'}},
+          {
+            page: {rawPage: page} as never,
+            params: {type: 'url', url: 'https://slow.example'},
+          },
           response,
-          runtime,
+          {} as never,
         ),
       (error: unknown) =>
         error instanceof ToolError && /超时/.test(error.message),

@@ -72,12 +72,12 @@ interface DebuggerContextHarness {
   getClient?(): object | null;
 }
 
-interface ToolContextHarness {
-  debuggerContext: DebuggerContextHarness;
-  getSelectedPage(): {
+interface PageHarness {
+  ensureDebugger(): Promise<DebuggerContextHarness>;
+  rawPage: {
     evaluate(script: string): Promise<unknown>;
   };
-  getSelectedFrame(): {
+  getSelectedFrameOrNull(): {
     evaluate(script: string): Promise<unknown>;
   };
   getNetworkRequestById(): {url(): string};
@@ -85,6 +85,7 @@ interface ToolContextHarness {
 }
 
 interface EmptyRequestHarness {
+  page: PageHarness;
   params: Record<string, never>;
 }
 
@@ -112,13 +113,13 @@ function makeResponse(): DebuggerResponseHarness {
   };
 }
 
-function makeDisabledContext(): ToolContextHarness {
+function makeDisabledPage(): PageHarness {
   return {
-    debuggerContext: {
+    ensureDebugger: async () => ({
       isEnabled: () => false,
-    },
-    getSelectedPage: () => ({evaluate: async () => ({})}),
-    getSelectedFrame: () => ({evaluate: async () => ({})}),
+    }),
+    rawPage: {evaluate: async () => ({})},
+    getSelectedFrameOrNull: () => ({evaluate: async () => ({})}),
     getNetworkRequestById: () => ({url: () => 'https://example.com'}),
     getRequestInitiator: () => undefined,
   };
@@ -127,25 +128,26 @@ function makeDisabledContext(): ToolContextHarness {
 describe('debugger tools error paths', () => {
   it('covers debugger-disabled early-return branches', async () => {
     const response = makeResponse();
-    const context = makeDisabledContext();
+    const targetPage = makeDisabledPage();
 
     await assert.rejects(async () => {
       await listScripts.handler(
-        {params: {}} as EmptyRequestHarness,
+        {page: targetPage, params: {}} as EmptyRequestHarness,
         response as unknown as Parameters<typeof listScripts.handler>[1],
-        context as unknown as Parameters<typeof listScripts.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await getScriptSource.handler(
-        {params: {scriptId: '1', length: 1000}},
+        {page: targetPage, params: {scriptId: '1', length: 1000}},
         response as unknown as Parameters<typeof getScriptSource.handler>[1],
-        context as unknown as Parameters<typeof getScriptSource.handler>[2],
+        {getPageId: () => 'page-1'} as never,
       );
     });
     await assert.rejects(async () => {
       await searchInSources.handler(
         {
+          page: targetPage,
           params: {
             scriptId: '1',
             query: 'x',
@@ -155,7 +157,7 @@ describe('debugger tools error paths', () => {
           },
         },
         response as unknown as Parameters<typeof searchInSources.handler>[1],
-        context as unknown as Parameters<typeof searchInSources.handler>[2],
+        {} as never,
       );
     });
     // 全局搜索（不带 scriptId）在 debugger 不可用时按 source='auto' 回退到本地缓存，
@@ -163,6 +165,7 @@ describe('debugger tools error paths', () => {
     await assert.doesNotReject(async () => {
       await searchInSources.handler(
         {
+          page: targetPage,
           params: {
             query: 'x',
             caseSensitive: false,
@@ -173,103 +176,113 @@ describe('debugger tools error paths', () => {
           },
         },
         response as unknown as Parameters<typeof searchInSources.handler>[1],
-        context as unknown as Parameters<typeof searchInSources.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await setBreakpoint.handler(
-        {params: {url: 'a.js', lineNumber: 1, columnNumber: 0, isRegex: false}},
+        {
+          page: targetPage,
+          params: {url: 'a.js', lineNumber: 1, columnNumber: 0, isRegex: false},
+        },
         response as unknown as Parameters<typeof setBreakpoint.handler>[1],
-        context as unknown as Parameters<typeof setBreakpoint.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await removeBreakpoint.handler(
-        {params: {breakpointId: 'bp'}},
+        {page: targetPage, params: {breakpointId: 'bp'}},
         response as unknown as Parameters<typeof removeBreakpoint.handler>[1],
-        context as unknown as Parameters<typeof removeBreakpoint.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await listBreakpoints.handler(
-        {params: {}} as EmptyRequestHarness,
+        {page: targetPage, params: {}} as EmptyRequestHarness,
         response as unknown as Parameters<typeof listBreakpoints.handler>[1],
-        context as unknown as Parameters<typeof listBreakpoints.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await getPausedInfo.handler(
-        {params: {includeScopes: false}},
+        {page: targetPage, params: {includeScopes: false}},
         response as unknown as Parameters<typeof getPausedInfo.handler>[1],
-        context as unknown as Parameters<typeof getPausedInfo.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await resume.handler(
-        {params: {}} as EmptyRequestHarness,
+        {page: targetPage, params: {}} as EmptyRequestHarness,
         response as unknown as Parameters<typeof resume.handler>[1],
-        context as unknown as Parameters<typeof resume.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await pause.handler(
-        {params: {}} as EmptyRequestHarness,
+        {page: targetPage, params: {}} as EmptyRequestHarness,
         response as unknown as Parameters<typeof pause.handler>[1],
-        context as unknown as Parameters<typeof pause.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await debuggerStep.handler(
-        {params: {direction: 'over'}},
+        {page: targetPage, params: {direction: 'over'}},
         response as unknown as Parameters<typeof debuggerStep.handler>[1],
-        context as unknown as Parameters<typeof debuggerStep.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await debuggerStep.handler(
-        {params: {direction: 'into'}},
+        {page: targetPage, params: {direction: 'into'}},
         response as unknown as Parameters<typeof debuggerStep.handler>[1],
-        context as unknown as Parameters<typeof debuggerStep.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await debuggerStep.handler(
-        {params: {direction: 'out'}},
+        {page: targetPage, params: {direction: 'out'}},
         response as unknown as Parameters<typeof debuggerStep.handler>[1],
-        context as unknown as Parameters<typeof debuggerStep.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await evaluateOnCallframe.handler(
-        {params: {expression: 'x', frameIndex: 0}},
-        response as unknown as Parameters<typeof evaluateOnCallframe.handler>[1],
-        context as unknown as Parameters<typeof evaluateOnCallframe.handler>[2],
+        {page: targetPage, params: {expression: 'x', frameIndex: 0}},
+        response as unknown as Parameters<
+          typeof evaluateOnCallframe.handler
+        >[1],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await setBreakpointOnText.handler(
-        {params: {text: 'token', occurrence: 1}},
-        response as unknown as Parameters<typeof setBreakpointOnText.handler>[1],
-        context as unknown as Parameters<typeof setBreakpointOnText.handler>[2],
+        {page: targetPage, params: {text: 'token', occurrence: 1}},
+        response as unknown as Parameters<
+          typeof setBreakpointOnText.handler
+        >[1],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await breakOnXhr.handler(
-        {params: {url: '/api'}},
+        {page: targetPage, params: {url: '/api'}},
         response as unknown as Parameters<typeof breakOnXhr.handler>[1],
-        context as unknown as Parameters<typeof breakOnXhr.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await removeXhrBreakpoint.handler(
-        {params: {url: '/api'}},
-        response as unknown as Parameters<typeof removeXhrBreakpoint.handler>[1],
-        context as unknown as Parameters<typeof removeXhrBreakpoint.handler>[2],
+        {page: targetPage, params: {url: '/api'}},
+        response as unknown as Parameters<
+          typeof removeXhrBreakpoint.handler
+        >[1],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await traceFunction.handler(
         {
+          page: targetPage,
           params: {
             functionName: 'sign',
             pause: false,
@@ -278,7 +291,7 @@ describe('debugger tools error paths', () => {
           },
         },
         response as unknown as Parameters<typeof traceFunction.handler>[1],
-        context as unknown as Parameters<typeof traceFunction.handler>[2],
+        {} as never,
       );
     });
   });
@@ -309,8 +322,8 @@ describe('debugger tools error paths', () => {
       }
       return {};
     };
-    const context: ToolContextHarness = {
-      debuggerContext: {
+    const targetPage: PageHarness = {
+      ensureDebugger: async () => ({
         isEnabled: () => true,
         getPausedState: () => ({
           isPaused: true,
@@ -328,11 +341,11 @@ describe('debugger tools error paths', () => {
           },
         }),
         getClient: () => null,
-      },
-      getSelectedPage: () => ({
-        evaluate: evaluateReverseScript,
       }),
-      getSelectedFrame: () => ({
+      rawPage: {
+        evaluate: evaluateReverseScript,
+      },
+      getSelectedFrameOrNull: () => ({
         evaluate: evaluateReverseScript,
       }),
       getNetworkRequestById: () => {
@@ -343,14 +356,17 @@ describe('debugger tools error paths', () => {
 
     await assert.rejects(async () => {
       await getRequestInitiator.handler(
-        {params: {requestId: 1}},
-        response as unknown as Parameters<typeof getRequestInitiator.handler>[1],
-        context as unknown as Parameters<typeof getRequestInitiator.handler>[2],
+        {page: targetPage, params: {requestId: 1}},
+        response as unknown as Parameters<
+          typeof getRequestInitiator.handler
+        >[1],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await inspectObject.handler(
         {
+          page: targetPage,
           params: {
             expression: 'window.__not_found__',
             depth: 2,
@@ -359,42 +375,44 @@ describe('debugger tools error paths', () => {
           },
         },
         response as unknown as Parameters<typeof inspectObject.handler>[1],
-        context as unknown as Parameters<typeof inspectObject.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await getStorage.handler(
-        {params: {type: 'all'}},
+        {page: targetPage, params: {type: 'all'}},
         response as unknown as Parameters<typeof getStorage.handler>[1],
-        context as unknown as Parameters<typeof getStorage.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await monitorEvents.handler(
-        {params: {selector: '#missing', monitorId: 'm1'}},
+        {page: targetPage, params: {selector: '#missing', monitorId: 'm1'}},
         response as unknown as Parameters<typeof monitorEvents.handler>[1],
-        context as unknown as Parameters<typeof monitorEvents.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await stopMonitor.handler(
-        {params: {monitorId: 'm1'}},
+        {page: targetPage, params: {monitorId: 'm1'}},
         response as unknown as Parameters<typeof stopMonitor.handler>[1],
-        context as unknown as Parameters<typeof stopMonitor.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await breakOnXhr.handler(
-        {params: {url: '/api'}},
+        {page: targetPage, params: {url: '/api'}},
         response as unknown as Parameters<typeof breakOnXhr.handler>[1],
-        context as unknown as Parameters<typeof breakOnXhr.handler>[2],
+        {} as never,
       );
     });
     await assert.rejects(async () => {
       await removeXhrBreakpoint.handler(
-        {params: {url: '/api'}},
-        response as unknown as Parameters<typeof removeXhrBreakpoint.handler>[1],
-        context as unknown as Parameters<typeof removeXhrBreakpoint.handler>[2],
+        {page: targetPage, params: {url: '/api'}},
+        response as unknown as Parameters<
+          typeof removeXhrBreakpoint.handler
+        >[1],
+        {} as never,
       );
     });
   });

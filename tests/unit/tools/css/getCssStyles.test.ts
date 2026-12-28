@@ -81,13 +81,13 @@ function makePage(
   };
 }
 
-function makeContext(page: unknown) {
+function makeTargetPage(page: unknown) {
   // Real Frame exposes both locator() and page(); the mock page carries the
   // locator bridge, so compose them into the selected-frame shape.
   const mockPage = page as {mainFrame: () => Record<string, unknown>};
   return {
-    getSelectedFrame: () => ({...mockPage.mainFrame(), page: () => page}),
-    getSelectedPage: () => page,
+    getSelectedFrameOrNull: () => ({...mockPage.mainFrame(), page: () => page}),
+    rawPage: page,
   };
 }
 
@@ -123,9 +123,9 @@ describe('get_css_styles', () => {
     const output = captureResponse();
 
     await getCssStyles.handler(
-      {params: {selector: '.btn'}} as never,
+      {page: makeTargetPage(page), params: {selector: '.btn'}} as never,
       output.response as never,
-      makeContext(page) as never,
+      {} as never,
     );
 
     // locator evaluate ran (probe attribute bridge)
@@ -168,9 +168,12 @@ describe('get_css_styles', () => {
     const output = captureResponse();
 
     await getCssStyles.handler(
-      {params: {selector: '.btn', pageSize: 1, pageIdx: 0}} as never,
+      {
+        page: makeTargetPage(page),
+        params: {selector: '.btn', pageSize: 1, pageIdx: 0},
+      } as never,
       output.response as never,
-      makeContext(page) as never,
+      {} as never,
     );
 
     const data = output.content?.data as {
@@ -178,18 +181,5 @@ describe('get_css_styles', () => {
     };
     assert.equal(data.page.pageSize, 1);
     assert.equal(data.page.pageIdx, 0);
-  });
-
-  it('throws a tool error when no frame/page is selected', async () => {
-    const output = captureResponse();
-    await assert.rejects(
-      () =>
-        getCssStyles.handler(
-          {params: {selector: '.btn'}} as never,
-          output.response as never,
-          {getSelectedFrame: () => null} as never,
-        ),
-      /当前没有活动的页面|当前无活跃页面|没有可用的 Frame|No active page/i,
-    );
   });
 });

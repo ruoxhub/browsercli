@@ -12,44 +12,30 @@ import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
+import {ToolResponseAccumulator} from '../../../src/worker/ToolResponse.js';
 
-function buildMockResponse() {
-  let content: any = null;
-  return {
-    response: {
-      setStructuredContent(c: any) {
-        content = c;
-      },
-    },
-    getContent: () => content,
-  };
-}
-
-describe('collect_code tool-layer error handling', () => {
-  it('throws ToolError with recovery suggestion when collect() returns NO_PAGE_CONTEXT', async () => {
-    const fakeCollector = {
-      getCollectedFilesSummary: () => [],
-      collect: async () => ({
-        files: [],
-        dependencies: {nodes: [], edges: []},
-        totalSize: 0,
-        collectTime: 0,
-        error: 'NO_PAGE_CONTEXT',
-        message:
-          '页面上下文未就绪。请先调用 select_page 或 new_page 选择一个页面。',
-      }),
-    };
-    const {response} = buildMockResponse();
-    await assert.rejects(
-      collectCode.handler(
-        {params: {url: 'https://example.com'}} as any,
-        response as any,
-        {getCodeCollector: () => fakeCollector} as any,
-      ),
-      (error: any) =>
-        error?.code === 'PAGE_REQUIRED' &&
-        /select_page|new_page/.test(error?.recovery?.command ?? error?.message),
+describe('collect_code without a selected page', () => {
+  it('returns an existing file summary offline', async t => {
+    await ensureToolsMeta();
+    const session = new SessionContext();
+    const summary = [
+      {url: 'https://example.test/app.js', size: 42, type: 'external'},
+    ];
+    t.mock.method(
+      session.getCodeCollector(),
+      'getCollectedFilesSummary',
+      () => summary,
     );
+    const executor = new ToolExecutor({session});
+    const result = (await executor.execute(getToolMeta('collect_code')!, {
+      url: 'https://example.test/',
+      returnMode: 'summary',
+    })) as {structuredContent: {data: unknown}};
+    assert.deepEqual(result.structuredContent.data, {
+      summary,
+      count: 1,
+      returnMode: 'summary',
+    });
   });
 
   it('throws ToolError on thrown browser init failure', async () => {
@@ -59,11 +45,10 @@ describe('collect_code tool-layer error handling', () => {
         throw new Error('Browser not initialized');
       },
     };
-    const {response} = buildMockResponse();
     await assert.rejects(
       collectCode.handler(
-        {params: {url: 'https://example.com'}} as any,
-        response as any,
+        {page: undefined, params: {url: 'https://example.com'}},
+        new ToolResponseAccumulator(),
         {getCodeCollector: () => fakeCollector} as any,
       ),
       (error: any) =>

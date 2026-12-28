@@ -15,7 +15,6 @@ import {
   createFakeBrowserPage,
   createFakeFrame,
   createFakeResponse,
-  createFakeToolContext,
 } from '../../helpers/fakeBrowserFixtures.js';
 import {createFakeCdpSession} from '../../helpers/fakeCdpSession.js';
 
@@ -82,13 +81,13 @@ function createMockPageAndFrame() {
     page: () => mockPage,
   });
 
-  const mockContext = createFakeToolContext({
-    page: mockPage,
-    frame: mockFrame,
+  const targetPage = {
+    rawPage: mockPage,
+    getSelectedFrameOrNull: () => mockFrame,
     getLocatorByUid: async (uid: string) =>
       await globalPageSnapshotManager.getLocatorByUid(mockPage as any, uid),
-  });
-  return {mockPage, mockFrame, mockContext, actions};
+  };
+  return {mockPage, mockFrame, targetPage, actions};
 }
 
 function captureResponse() {
@@ -106,7 +105,7 @@ function captureResponse() {
 
 describe('UID interaction dual-mode (click, fill, hover)', () => {
   it('click works with uid after take_snapshot', async () => {
-    const {mockPage, mockContext, actions} = createMockPageAndFrame();
+    const {mockPage, targetPage, actions} = createMockPageAndFrame();
     const snapshot = await globalPageSnapshotManager.capture(mockPage as any);
     const buttonUid = Array.from(snapshot.idToNode.entries()).find(
       ([_, n]) => n.role === 'button',
@@ -115,9 +114,9 @@ describe('UID interaction dual-mode (click, fill, hover)', () => {
 
     const output = captureResponse();
     await click.handler(
-      {params: {uid: buttonUid}} as any,
+      {page: targetPage, params: {uid: buttonUid}} as any,
       output.response as any,
-      mockContext as any,
+      {} as never,
     );
 
     assert.strictEqual(output.content?.success, true);
@@ -125,13 +124,13 @@ describe('UID interaction dual-mode (click, fill, hover)', () => {
   });
 
   it('click works with traditional selector without uid', async () => {
-    const {mockContext, actions} = createMockPageAndFrame();
+    const {targetPage, actions} = createMockPageAndFrame();
     const output = captureResponse();
 
     await click.handler(
-      {params: {selector: '#submit-btn'}} as any,
+      {page: targetPage, params: {selector: '#submit-btn'}} as any,
       output.response as any,
-      mockContext as any,
+      {} as never,
     );
 
     assert.strictEqual(output.content?.success, true);
@@ -143,15 +142,15 @@ describe('UID interaction dual-mode (click, fill, hover)', () => {
   });
 
   it('click throws validation error when neither uid nor selector is provided', async () => {
-    const {mockContext} = createMockPageAndFrame();
+    const {targetPage} = createMockPageAndFrame();
     const output = captureResponse();
 
     await assert.rejects(
       () =>
         click.handler(
-          {params: {}} as any,
+          {page: targetPage, params: {}} as any,
           output.response as any,
-          mockContext as any,
+          {} as never,
         ),
       {
         message: /uid 与 selector 至少需要提供一项/,
@@ -160,7 +159,7 @@ describe('UID interaction dual-mode (click, fill, hover)', () => {
   });
 
   it('fill works with uid', async () => {
-    const {mockPage, mockContext, actions} = createMockPageAndFrame();
+    const {mockPage, targetPage, actions} = createMockPageAndFrame();
     const snapshot = await globalPageSnapshotManager.capture(mockPage as any);
     const inputUid = Array.from(snapshot.idToNode.entries()).find(
       ([_, n]) => n.role === 'textbox',
@@ -169,9 +168,12 @@ describe('UID interaction dual-mode (click, fill, hover)', () => {
 
     const output = captureResponse();
     await fill.handler(
-      {params: {uid: inputUid, value: 'test@example.com'}} as any,
+      {
+        page: targetPage,
+        params: {uid: inputUid, value: 'test@example.com'},
+      } as any,
       output.response as any,
-      mockContext as any,
+      {} as never,
     );
 
     assert.strictEqual(output.content?.success, true);
@@ -181,7 +183,7 @@ describe('UID interaction dual-mode (click, fill, hover)', () => {
   });
 
   it('hover works with uid', async () => {
-    const {mockPage, mockContext, actions} = createMockPageAndFrame();
+    const {mockPage, targetPage, actions} = createMockPageAndFrame();
     const snapshot = await globalPageSnapshotManager.capture(mockPage as any);
     const buttonUid = Array.from(snapshot.idToNode.entries()).find(
       ([_, n]) => n.role === 'button',
@@ -190,9 +192,9 @@ describe('UID interaction dual-mode (click, fill, hover)', () => {
 
     const output = captureResponse();
     await hover.handler(
-      {params: {uid: buttonUid}} as any,
+      {page: targetPage, params: {uid: buttonUid}} as any,
       output.response as any,
-      mockContext as any,
+      {} as never,
     );
 
     assert.strictEqual(output.content?.success, true);

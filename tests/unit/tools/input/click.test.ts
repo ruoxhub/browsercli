@@ -45,10 +45,11 @@ describe('click', () => {
 
     await click.handler(
       {
+        page: {getSelectedFrameOrNull: () => frame},
         params: {selector: '#submit', dblClick: true, timeoutMs: 27},
       } as never,
       output.response as never,
-      {getSelectedFrame: () => frame} as never,
+      {} as never,
     );
 
     assert.deepEqual(calls, [
@@ -71,9 +72,12 @@ describe('click', () => {
     await assert.rejects(
       () =>
         click.handler(
-          {params: {selector: '#submit', timeoutMs: 10}} as never,
+          {
+            page: {getSelectedFrameOrNull: () => frame},
+            params: {selector: '#submit', timeoutMs: 10},
+          } as never,
           output.response as never,
-          {getSelectedFrame: () => frame} as never,
+          {} as never,
         ),
       (error: unknown) =>
         error instanceof ToolError && /超时 \(10ms\)/.test(error.message),
