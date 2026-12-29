@@ -445,6 +445,32 @@ export class SessionContext {
     return this.getOrCreateBrowserPage(resolved.page);
   }
 
+  /**
+   * 只读探针：检查受管 BrowserPage 中是否有已启用且处于断点暂停态的调试器。
+   * 不触发任何懒加载 CDP Debugger 会话。
+   */
+  hasPausedDebugger(): boolean {
+    for (const bp of this._browserPagesById.values()) {
+      if (bp.getExistingDebugger()?.isPaused() === true) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 只读探针：检查受管 BrowserPage 中是否存在运行中的录屏会话。
+   */
+  hasActiveScreenRecording(): boolean {
+    for (const bp of this._browserPagesById.values()) {
+      const sr = bp.getScreenRecorder();
+      if (sr && !sr.stopping) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   getPages(): Page[] {
     if (this._context) {
       const seen = new Set<Page>();

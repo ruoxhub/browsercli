@@ -15,6 +15,7 @@ import net from 'node:net';
 
 import {type ConfigLocator} from '../config/ConfigLocator.js';
 import {ConfigWatcher} from '../config/ConfigWatcher.js';
+import {DEFAULT_IDLE_TIMEOUT_MS} from '../config/options.js';
 import {parseConfigFile, SessionConfig} from '../config/SessionConfig.js';
 import type {DaemonPlan} from '../ipc/daemonArgs.js';
 import {startDaemonServer, type DaemonHandle} from '../ipc/daemonServer.js';
@@ -31,12 +32,14 @@ import {
   type SessionFile,
 } from '../ipc/registry.js';
 import {PROTOCOL_VERSION} from '../ipc/socketConnection.js';
+import {SocketWatchdog} from '../ipc/socketWatchdog.js';
 import {
   ensureToolsMeta,
   getAllToolsMeta,
   getToolMeta,
 } from '../tools/tools-meta.js';
 
+import {IdleTimeoutController} from './IdleTimeoutController.js';
 import {JobStore} from './JobStore.js';
 import {getBrowserConnectionMode, SessionContext} from './SessionContext.js';
 import {ToolExecutor} from './ToolExecutor.js';
@@ -193,7 +196,20 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
 
   const startedAt = Date.now();
   const sessionConfig = seedConfig(plan);
-  const configWatcher = startDaemonConfigWatcher(sessionConfig);
+  const state: {
+    sessionFile?: SessionFile;
+    handle?: DaemonHandle;
+    preserveFiles?: boolean;
+    idleController?: IdleTimeoutController;
+    socketWatchdog?: SocketWatchdog;
+  } = {};
+  const configWatcher = startDaemonConfigWatcher(sessionConfig, {
+    onReload: cfg => {
+      state.idleController?.updateTimeout(
+        cfg.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+      );
+    },
+  });
 
   // 2. 直接构造两层聚合根 SessionContext（显式注入 SessionConfig 与自动连接策略）
   const session = new SessionContext({
@@ -227,22 +243,41 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   hookStore.events.on('sample', onSampleListener);
 
   const socketPath = makePipePath(info.workspaceDirHash, plan.session);
-  const state: {sessionFile?: SessionFile; handle?: DaemonHandle} = {};
   async function closeServer(): Promise<void> {
+    state.idleController?.dispose();
+    state.socketWatchdog?.dispose();
     configWatcher?.dispose();
     unsubscribeToolInvoke();
     hookStore.events.off('sample', onSampleListener);
-    if (state.sessionFile) {
+    if (!state.preserveFiles && state.sessionFile) {
       await deleteSessionFile(state.sessionFile).catch(() => undefined);
       state.sessionFile = undefined;
     }
-    await state.handle?.close().catch(() => undefined);
+    await state.handle
+      ?.close({unlinkSocket: !state.preserveFiles})
+      .catch(() => undefined);
   }
   let closing: Promise<void> | undefined;
   const stop = () => (closing ??= closeServer());
   const gracefulShutdown = createGracefulShutdown({
     contextProvider: session,
     beforeDispose: stop,
+  });
+
+  state.idleController = new IdleTimeoutController({
+    timeoutMs: sessionConfig.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+    isBusy: () => {
+      const activity = session.activityCoordinator.getState();
+      return (
+        activity.activeTools > 0 ||
+        activity.browserOperation !== undefined ||
+        jobStore.hasActiveJobs() ||
+        wsHub.hasActiveSubscribers() ||
+        session.hasPausedDebugger() ||
+        session.hasActiveScreenRecording()
+      );
+    },
+    onIdle: () => gracefulShutdown('idle-timeout'),
   });
 
   state.handle = await startDaemonServer(
@@ -258,6 +293,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
       listToolsMeta: getAllToolsMeta,
       getToolMeta,
       onStop: () => gracefulShutdown('stop'),
+      onActivity: () => state.idleController?.touch(),
     },
     socketPath,
   );
@@ -272,6 +308,17 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
     pid: process.pid,
     workspaceDir: info.workspaceDir,
   });
+
+  state.idleController.start();
+  state.socketWatchdog = new SocketWatchdog({
+    socketPath,
+    onSocketGone: () => {
+      state.preserveFiles = true;
+      state.sessionFile = undefined;
+      void gracefulShutdown('socket-gone');
+    },
+  });
+  await state.socketWatchdog.start();
 
   // 就绪通知（兼容既有测试与外部脚本监听）
   console.log(`Daemon listening on ${socketPath}`);
