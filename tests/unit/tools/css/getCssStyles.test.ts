@@ -70,11 +70,14 @@ function makePage(
     mainFrame: () => ({
       locator: (_selector: string) => ({
         first: () => ({
-          evaluate:
-            evaluateImpl ??
-            (async (fn: string) => {
-              throw new Error(`unexpected locator evaluate: ${fn}`);
-            }),
+          elementHandle: async () => ({
+            dispose: async () => undefined,
+            evaluate:
+              evaluateImpl ??
+              (async (fn: string) => {
+                throw new Error(`unexpected locator evaluate: ${fn}`);
+              }),
+          }),
         }),
       }),
     }),

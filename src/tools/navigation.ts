@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {readPageFocus} from '../modules/browser/BackgroundPage.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {
   getPreloadPreset,
@@ -450,12 +451,7 @@ export const newPage = defineBrowserTool({
           ...(backgroundMode
             ? {
                 backgroundMode,
-                ...(await page
-                  .evaluate(() => ({
-                    hasFocus: document.hasFocus(),
-                    visibilityState: document.visibilityState,
-                  }))
-                  .catch(() => ({}))),
+                ...(await readPageFocus(page).catch(() => ({}))),
               }
             : {}),
           ...(isolatedContext !== undefined ? {isolatedContext} : {}),

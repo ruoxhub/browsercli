@@ -13,11 +13,12 @@ import {
   type ScreencastStopReason,
   type StructuredScreencast,
 } from '../formatters/ScreencastFormatter.js';
-import type {
-  ScreenRecorderData,
-  ScreenRecordingHandle,
+import {
+  getPagePixelSize,
+  type ScreenRecorderData,
+  type ScreenRecordingHandle,
 } from '../modules/browser/CdpScreenRecording.js';
-import {zod, type Page} from '../third_party/index.js';
+import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {validateOutputPath} from '../utils/fsSafe.js';
 import {logger} from '../utils/logger.js';
@@ -47,33 +48,6 @@ async function resolveMp4Path(
   const resolved = validateOutputPath(filePath);
   const currentExtension = path.extname(resolved);
   return `${resolved.slice(0, resolved.length - currentExtension.length)}.mp4`;
-}
-
-/**
- * Returns the size of the page viewport in device pixels.
- */
-async function getPagePixelSize(
-  rawPage: Page,
-  browserWindow: boolean,
-): Promise<{maxWidth: number; maxHeight: number}> {
-  const {width, height, dpr} = await rawPage.evaluate(
-    wholeWindow => ({
-      width: wholeWindow
-        ? window.outerWidth || window.innerWidth
-        : window.innerWidth,
-      height: wholeWindow
-        ? window.outerHeight || window.innerHeight
-        : window.innerHeight,
-      dpr: wholeWindow
-        ? Math.max(1, window.devicePixelRatio)
-        : window.devicePixelRatio,
-    }),
-    browserWindow,
-  );
-  return {
-    maxWidth: Math.max(1, Math.round(width * dpr)),
-    maxHeight: Math.max(1, Math.round(height * dpr)),
-  };
 }
 
 /**

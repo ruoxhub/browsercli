@@ -8,7 +8,7 @@ import {
   computedStyleNames,
   formatMatchedStyles,
 } from '../formatters/cssFormatter.js';
-import {withCdpSession} from '../modules/browser/cdpUtils.js';
+import {withCssNode, readCssValues} from '../modules/browser/CssInspection.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
@@ -19,8 +19,6 @@ import {resolveTargetLocator, toElementError} from './shared/elementLocator.js';
 import {definePageTool} from './ToolDefinition.js';
 
 // ─── getCssStyles.ts ─────────────────────────────────────
-
-const PROBE_ATTR = 'data-pcli-css-probe';
 
 /**
  * 获取元素匹配的 CSS 规则与层叠信息。支持 uid 与 selector 双模定位。
@@ -100,69 +98,43 @@ export const getCssStyles = definePageTool({
       selector,
       toolName: 'get_css_styles',
     });
-    const probe = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const element = locator.first();
-
     try {
-      // 1. 通过 locator 定位元素并打上一次性探针属性（只读语义：finally 里移除）。
-      await element.evaluate(
-        (node, [attr, value]) => {
-          node.setAttribute(attr, value);
-        },
-        [PROBE_ATTR, probe],
-      );
-
-      // 2. CDP 侧用探针属性查询 nodeId 并拉取匹配样式。
-      const report = await withCdpSession(page, async client => {
-        await client.send('DOM.enable');
-        await client.send('CSS.enable');
-        const {root} = (await client.send('DOM.getDocument', {
-          depth: 0,
-        })) as {root: {nodeId: number}};
-        const {nodeId} = (await client.send('DOM.querySelector', {
-          nodeId: root.nodeId,
-          selector: `[${PROBE_ATTR}="${probe}"]`,
-        })) as {nodeId: number};
-        if (!nodeId) {
-          throw createToolError(
-            ErrorCodes.VALIDATION,
-            `元素定位成功但 CDP 查询失败：${targetDescription}`,
-            {toolName: 'get_css_styles', selector, uid},
+      const report = await withCssNode(
+        page,
+        locator,
+        async (client, nodeId, element) => {
+          const raw = await client.send('CSS.getMatchedStylesForNode', {
+            nodeId,
+          });
+          const matched = formatMatchedStyles(raw, {
+            elementSelector: targetDescription,
+            pageSize,
+            pageIdx,
+          });
+          const variables = matched.rules
+            .flatMap(rule => rule.properties)
+            .filter(prop => /var\(/i.test(prop.value));
+          const {resolved, computedStyles} = await readCssValues(
+            client,
+            nodeId,
+            element,
+            computedStyleNames(raw, request.params.computedProperties),
+            variables.map(prop => prop.value),
           );
-        }
-        const raw = await client.send('CSS.getMatchedStylesForNode', {nodeId});
-        const matched = formatMatchedStyles(raw, {
-          elementSelector: targetDescription,
-          pageSize,
-          pageIdx,
-        });
-        const variables = matched.rules
-          .flatMap(rule => rule.properties)
-          .filter(prop => /var\(/i.test(prop.value));
-        if (variables.length) {
-          const resolved = await client
-            .send('CSS.resolveValues', {
-              nodeId,
-              values: variables.map(prop => prop.value),
-            })
-            .catch(() => undefined);
-          resolved?.results.forEach((value, index) => {
+          resolved?.forEach((value, index) => {
             const prop = variables[index];
             if (prop && value !== prop.value) prop.resolvedValue = value;
           });
-        }
-        const computedStyles = await element.evaluate(
-          (node, names) => {
-            const style = getComputedStyle(node);
-            return Object.fromEntries(
-              names.map(name => [name, style.getPropertyValue(name)]),
-            );
-          },
-          computedStyleNames(raw, request.params.computedProperties),
+          return {...matched, computedStyles};
+        },
+      );
+      if (!report) {
+        throw createToolError(
+          ErrorCodes.VALIDATION,
+          `元素定位成功但 CDP 查询失败：${targetDescription}`,
+          {toolName: 'get_css_styles', selector, uid},
         );
-        return {...matched, computedStyles};
-      });
-
+      }
       response.setStructuredContent({
         success: true,
         message: `Matched ${report.totalRules} CSS rule(s) for ${targetDescription}`,
@@ -176,15 +148,6 @@ export const getCssStyles = definePageTool({
         uid,
         target: targetDescription,
       });
-    } finally {
-      // 3. 清理探针属性（尽力而为；页面/元素已销毁时忽略）。
-      try {
-        await element.evaluate((node, attr) => {
-          node.removeAttribute(attr);
-        }, PROBE_ATTR);
-      } catch {
-        // 元素可能已被移除
-      }
     }
   },
 });

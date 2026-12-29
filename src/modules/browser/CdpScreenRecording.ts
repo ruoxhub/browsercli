@@ -12,6 +12,33 @@ import type {CDPSession, Page} from 'patchright';
 import type {StructuredScreencast} from '../../formatters/ScreencastFormatter.js';
 import {logger} from '../../utils/logger.js';
 
+/**
+ * Returns the size of the page viewport or browser window in device pixels.
+ */
+export async function getPagePixelSize(
+  rawPage: Page,
+  browserWindow: boolean,
+): Promise<{maxWidth: number; maxHeight: number}> {
+  const {width, height, dpr} = await rawPage.evaluate(
+    wholeWindow => ({
+      width: wholeWindow
+        ? window.outerWidth || window.innerWidth
+        : window.innerWidth,
+      height: wholeWindow
+        ? window.outerHeight || window.innerHeight
+        : window.innerHeight,
+      dpr: wholeWindow
+        ? Math.max(1, window.devicePixelRatio)
+        : window.devicePixelRatio,
+    }),
+    browserWindow,
+  );
+  return {
+    maxWidth: Math.max(1, Math.round(width * dpr)),
+    maxHeight: Math.max(1, Math.round(height * dpr)),
+  };
+}
+
 export interface StartScreenRecordingOptions {
   path: string;
   fps?: number;

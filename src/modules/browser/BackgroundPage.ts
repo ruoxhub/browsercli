@@ -16,6 +16,13 @@ export interface CreatedPage {
   backgroundMode?: 'native' | 'restored' | 'restoreFailed' | 'firstPage';
 }
 
+export function readPageFocus(page: Page) {
+  return page.evaluate(() => ({
+    hasFocus: document.hasFocus(),
+    visibilityState: document.visibilityState,
+  }));
+}
+
 async function nativeBackgroundPage(
   context: BrowserContext,
 ): Promise<Page | undefined> {
@@ -71,8 +78,9 @@ export async function createBackgroundPage(
     pages.map(async page => {
       try {
         return await withTimeout(
-          page.evaluate(
-            () => document.visibilityState === 'visible' && document.hasFocus(),
+          readPageFocus(page).then(
+            ({visibilityState, hasFocus}) =>
+              visibilityState === 'visible' && hasFocus,
           ),
           500,
           'focus probe',
