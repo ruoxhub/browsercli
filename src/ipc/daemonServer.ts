@@ -192,6 +192,7 @@ export async function startDaemonServer(
             error: {
               code: toErrorCode(err),
               message: err.message ?? String(error),
+              ...('details' in err ? {details: err.details} : {}),
               ...('state' in err
                 ? {details: (err as {state: unknown}).state}
                 : {}),
@@ -311,6 +312,10 @@ export async function startDaemonServer(
     if (final.status !== 'done') {
       throw Object.assign(new Error(final.error?.message ?? 'job failed'), {
         code: final.error?.code ?? 'RUNTIME',
+        ...(tool === 'set_logpoints' &&
+        Array.isArray(final.error?.details?.logpoints)
+          ? {details: {logpoints: final.error.details.logpoints}}
+          : {}),
       });
     }
     return final.result;

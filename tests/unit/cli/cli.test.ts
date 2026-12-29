@@ -308,6 +308,16 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
         params: {type: 'reload', ignoreCache: true},
       },
       {
+        argv: [
+          'call',
+          'set_logpoints',
+          '--data',
+          '{"logpoints":["app.ts:3 value"]}',
+        ],
+        tool: 'set_logpoints',
+        params: {logpoints: ['app.ts:3 value']},
+      },
+      {
         argv: ['wait_for', 'Hello', 'World', '--timeout', '3000'],
         tool: 'wait_for',
         params: {text: ['Hello', 'World'], timeout: 3000},

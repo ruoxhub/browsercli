@@ -166,13 +166,17 @@ export class DaemonConnection {
       this.pending.delete(id);
       clearTimeout(entry.timer);
       if (record.error) {
-        const err = record.error as {code?: string; message?: string};
+        const err = record.error as {
+          code?: string;
+          message?: string;
+          details?: unknown;
+        };
         entry.reject(
           Object.assign(
             new Error(
               `[${err.code ?? 'UNKNOWN'}] ${err.message ?? 'daemon 错误'}`,
             ),
-            {code: err.code ?? 'UNKNOWN'},
+            {code: err.code ?? 'UNKNOWN', details: err.details},
           ),
         );
       } else {

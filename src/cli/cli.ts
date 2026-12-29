@@ -238,7 +238,9 @@ export async function runCli(
         err instanceof Error && 'code' in err ? err.code : 'CLI_ERROR';
       const message = err instanceof Error ? err.message : String(err);
       const suggestions = err instanceof CliError ? err.suggestions : undefined;
-      stderr(JSON.stringify({error: {code, message, suggestions}}));
+      const details =
+        err instanceof Error && 'details' in err ? err.details : undefined;
+      stderr(JSON.stringify({error: {code, message, suggestions, details}}));
     } else if (err instanceof CliError) {
       stderr(`Error [${err.code}]: ${err.message}`);
       if (err.suggestions?.length) {
@@ -643,6 +645,14 @@ export async function runCli(
           const restoredFlags: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(argv)) {
             if (syntheticSlotNames.has(k)) continue;
+            // yargs synthesizes [] for an omitted variadic positional. Let JSON supply it.
+            if (
+              Array.isArray(v) &&
+              !v.length &&
+              directPositionalArgNames.has(k) &&
+              (argv.data || argv.file || argv.stdin)
+            )
+              continue;
             restoredFlags[k] = restore(v);
           }
           const res = await invokeTool({
