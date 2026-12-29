@@ -683,7 +683,7 @@ export async function runCli(
         const [toolName, ...positionals] = args;
         if (!toolName) {
           throw new CliError(
-            '请指定工具名。运行 browsercli --help 查看用法。',
+            '请指定子命令。运行 browsercli --help 查看用法。',
             'VALIDATION_ERROR',
           );
         }

@@ -469,7 +469,9 @@ describe('evaluate_script callback path', () => {
           {function: 'document.title', timeoutMs: 10},
         ),
       (error: unknown) =>
-        error instanceof ToolError && /timed out/i.test(error.message),
+        error instanceof ToolError &&
+        error.code === 'TIMEOUT' &&
+        /timed out/i.test(error.message),
     );
 
     assert.ok(Date.now() - startedAt < 1_000);

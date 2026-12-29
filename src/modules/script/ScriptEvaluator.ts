@@ -20,7 +20,7 @@ import type {
   Locator,
   Page,
 } from '../../third_party/index.js';
-import {createToolError, ErrorCodes} from '../../utils/errors.js';
+import {createToolError, ErrorCodes, ToolError} from '../../utils/errors.js';
 import {withTimeout} from '../../utils/withTimeout.js';
 import {
   type ExecutionContextInfo,
@@ -439,6 +439,7 @@ export async function runOnDebuggerContext(
       });
       return {outcome: 'handled', output};
     } catch (error) {
+      if (error instanceof ToolError || request.signal?.aborted) throw error;
       const raw = getUnknownErrorMessage(error);
       const isolationHint = getIsolationHint(
         request.functionCode,

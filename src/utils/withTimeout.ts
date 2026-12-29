@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {createToolError, ErrorCodes} from './errors.js';
+
 export async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -19,7 +21,10 @@ export async function withTimeout<T>(
         onAbort = () => reject(signal.reason);
         if (signal?.aborted) return onAbort();
         signal?.addEventListener('abort', onAbort, {once: true});
-        handle = setTimeout(() => reject(new Error(message)), timeoutMs);
+        handle = setTimeout(
+          () => reject(createToolError(ErrorCodes.TIMEOUT, message)),
+          timeoutMs,
+        );
       }),
     ]);
   } finally {

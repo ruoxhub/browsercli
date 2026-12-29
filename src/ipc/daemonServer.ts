@@ -460,6 +460,7 @@ async function runJob(
       ...(e.details !== undefined ? {details: e.details} : {}),
     };
     if (e.code === 'JOB_CANCELLED') deps.jobStore.cancel(jobId, error);
+    else if (e.code === 'TIMEOUT') deps.jobStore.markTimedOut(jobId, error);
     else deps.jobStore.fail(jobId, error);
   }
 }
