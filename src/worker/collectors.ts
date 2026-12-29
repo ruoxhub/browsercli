@@ -195,7 +195,10 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       Array<Pick<TrackedRequest, 'initiator' | 'emptyBody'>>
     >();
     // 两条事件流独立投递。页面事件先到时，后续 CDP 元数据不能留给下一次同 URL 请求。
-    const awaitingCdp = new Map<string, number>();
+    const awaitingCdp = new Map<
+      string,
+      {count: number; single?: WeakRef<TrackedRequest>}
+    >();
 
     const preflights = new Map<string, (response: PreflightResponse) => void>();
     const onRequest = (req: Request): void => {
@@ -203,15 +206,21 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       const queue = pending.get(key);
       const metadata = queue?.shift();
       if (!queue?.length) pending.delete(key);
-      if (!metadata) {
-        awaitingCdp.set(key, (awaitingCdp.get(key) ?? 0) + 1);
-      }
-
       const tracked: TrackedRequest = {
         stableId: idGenerator(),
         request: req,
         ...metadata,
       };
+      if (!metadata) {
+        const waiting = awaitingCdp.get(key);
+        if (waiting) {
+          waiting.count++;
+          // 同键有多个未匹配的请求时，只消费事件，不推断空体。
+          waiting.single = undefined;
+        } else {
+          awaitingCdp.set(key, {count: 1, single: new WeakRef(tracked)});
+        }
+      }
       (req as any).initiator = () => tracked.initiator;
 
       navigations[0]!.push(tracked);
@@ -265,17 +274,6 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
             const {method, url, hasPostData, postDataEntries, postData} =
               event.request;
             const key = `${method}:${url}`;
-            const earlierRequests = awaitingCdp.get(key);
-            if (earlierRequests) {
-              if (earlierRequests === 1) awaitingCdp.delete(key);
-              else awaitingCdp.set(key, earlierRequests - 1);
-              return;
-            }
-            let queue = pending.get(key);
-            if (!queue) {
-              queue = [];
-              pending.set(key, queue);
-            }
             // Patchright 对零字节 POST 与缺失的请求体均返回 null。并发同 URL
             // 的 CDP 事件不能按顺序证明空体，遇到歧义时禁止覆盖用户文件。
             const emptyBody =
@@ -285,6 +283,21 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
                     (entry: {bytes?: string}) => entry.bytes === '',
                   )
                 : !hasPostData);
+            const waiting = awaitingCdp.get(key);
+            if (waiting) {
+              const tracked = waiting.single?.deref();
+              if (tracked) {
+                tracked.initiator = initiator;
+                tracked.emptyBody = emptyBody;
+              }
+              if (--waiting.count === 0) awaitingCdp.delete(key);
+              return;
+            }
+            let queue = pending.get(key);
+            if (!queue) {
+              queue = [];
+              pending.set(key, queue);
+            }
             if (queue.length && (!emptyBody || !queue[0].emptyBody)) {
               for (const entry of queue) entry.emptyBody = false;
               queue.push({initiator, emptyBody: false});

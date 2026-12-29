@@ -105,9 +105,14 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     }
   });
 
-  it('keeps UIDs across same-document and child navigation until the main document reloads', async () => {
+  it('keeps UIDs across same-document and child navigation until the main document reloads', async t => {
     const {envCtx} = session;
-    await runCliJson(['navigate_page', server.baseUrl], envCtx);
+    // Keep the fixture tab's navigation history intact for back/forward checks.
+    const tab = await runCliJson(['new_page', server.baseUrl], envCtx);
+    const {pageId} = getStructured(tab).data as {pageId: string};
+    t.after(async () => {
+      await runCliJson(['close_page', pageId], envCtx);
+    });
     const snapshot = getStructured(
       await runCliJson(['take_snapshot', '--mode', 'ax'], envCtx),
     );

@@ -62,6 +62,8 @@ describe('NetworkRequestCollector', () => {
       request: {url, method: 'POST', hasPostData: true},
       initiator: {type: 'script'},
     });
+    assert.equal(collector.getById(page, 1)?.emptyBody, true);
+    assert.equal(collector.getById(page, 1)?.initiator?.type, 'script');
     const network = new NetworkModule(
       createFakeNetworkPageServices({
         getNetworkRequestById: (id: number) =>
@@ -77,6 +79,22 @@ describe('NetworkRequestCollector', () => {
     assert.equal(await readFile(target, 'utf-8'), 'keep');
     assert.equal(result.success, false);
     assert.match(result.message, /请求体/);
+  });
+
+  it('rejects ambiguous empty bodies when both page requests arrive before CDP', async () => {
+    const {page, cdp, collector} = await startCollection();
+    const url = 'http://localhost/form';
+    for (let i = 0; i < 2; i++) {
+      page.emit('request', {method: () => 'POST', url: () => url});
+    }
+    for (const hasPostData of [false, true]) {
+      cdp.emit('Network.requestWillBeSent', {
+        request: {url, method: 'POST', hasPostData},
+        initiator: {type: 'script'},
+      });
+    }
+    assert.ok(collector.getData(page).every(entry => !entry.emptyBody));
+    collector.dispose();
   });
 
   it('does not infer an empty body when concurrent requests have the same method and URL', async () => {

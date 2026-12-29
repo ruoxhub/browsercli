@@ -74,7 +74,7 @@
 
 DaemonSession 的 tool.invoke 进入 [ToolExecutor](../../src/worker/ToolExecutor.ts) 校验，解析目标，再检查前置条件与弹窗、进入并发队列。页面状态由 BrowserPage 持有。四个查询工具显式传 serviceWorkerId 时只要求浏览器已连接，按无状态读取处理，与 pageId 同传返回 VALIDATION。每个 handler 通过 [ToolResponse](../../src/worker/ToolResponse.ts) 物化 DeclarativeResponse，再由 CLI 格式化。脚本可读取 JSON 成功结果或 stderr.error，日志点失败另有 error.details.logpoints。取消结束调用方等待，浏览器侧动作仍可能完成。
 
-- Patchright 对空 Uint8Array 的 postDataBuffer 和 content-length 均可返回 null，CDP postDataEntries 有单个空 bytes。按页、方法和完整 URL 关联。无法核实空体、multipart 长度缺失或字节不完整时报告失败。磁盘上传样本的 Patchright 缓冲区仅 188 字节，CDP 报 807 字节。
+- Patchright 对空 Uint8Array 的 postDataBuffer 和 content-length 均可返回 null，CDP postDataEntries 有单个空 bytes。按页、方法和完整 URL 关联。真实并行测试曾出现空 POST 的 CDP 事件晚到，现仅对该键唯一待匹配的请求回填证据，同键并发存在歧义时放弃推断。无法核实空体、multipart 长度缺失或字节不完整时报告失败。磁盘上传样本的 Patchright 缓冲区仅 188 字节，CDP 报 807 字节。
 - Chrome 的主文档 Page.frameNavigated 用于历史切分。协议不可用时回退主 frame 的 framenavigated，SPA 区分能力受限。预检可能没有 frameId，补采 Network.requestWillBeSent。Patchright 路由可能自动应答 OPTIONS，显式预检规则走 CDP Fetch，预取走页面路由。浏览器未提供预检响应体时不能导出。
 - CSS 主 frame 使用同一元素句柄读声明和 getComputedStyle，按规则分页，CSS.resolveValues 不可用时省略解析值。PNG 走 Patchright，WebP 走 CDP。后台页优先 Target.createTarget，拿不到新隔离上下文 ID 时创建后恢复前台并返回实际模式。
 
@@ -162,7 +162,7 @@ Q1–Q41 沿用工单决策。下列第五轮为实验分支采用的候选值�
 | Q46、Q49      | 普通页面保留兼容路径，整窗要求有界面 Chrome 159+ 且协议成功。已有连接及本地启动均有正向实测。                                            |
 | Q48、Q50、Q51 | 静态契约、公开接口、真实 CLI、资源四层验收。生命周期 1+5 轮，性能数据用于选型，暂未设跨机器耗时硬门槛。                                  |
 
-以 d453bb5f 为代码集成点。回滚某批时先逆序撤销其审查修复，再撤销原提交。合并提交使用 git revert -m 1，普通提交用 git revert。保留其他批次在共享文件中的改动并重跑对应专项。
+四批在 d453bb5f 汇合，后续第一批补丁处理迟到的空体证据并隔离导航测试标签页。回滚某批时先逆序撤销其审查修复，再撤销原提交。合并提交使用 git revert -m 1，普通提交用 git revert。保留其他批次在共享文件中的改动并重跑对应专项。
 
 | 批次             | 主提交与审查修复                                 | 合入及局部回归                                                                                                                              |
 | ---------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -171,6 +171,17 @@ Q1–Q41 沿用工单决策。下列第五轮为实验分支采用的候选值�
 | 三，日志点       | 79bf3acf、0d5a10ad                               | 20d5fbe5。103 项中 102 通过，POSIX root 跳过 chmod 模拟。E05 和 F13 串行通过，曾并行偶发 F13 发起方查询 NOT_FOUND。                         |
 | 四，Worker       | 76129a81、12bb3920                               | c8e2709f。两版浏览器均验证路由、历史和扩展。与第二批共享 network.ts，与第一批共享 SessionContext。                                          |
 
+### 扩展套件的基线复核
+
+在 d38d5e05 的独立源码副本复用相同依赖、Chrome 147 和本机样本。以下 17 个失败在基线和集成点均复现。基线另有 Workflow 3 的 WebP 失败，集成后已通过。Tier 2、Tier 3 和额外集成测试的这些失败使整套结果为 FAIL。受影响用例中提前退出后的其余断言为 NOT RUN。
+
+| 套件                                           | 失败数 | 实测现象                                                                                  |
+| ---------------------------------------------- | -----: | ----------------------------------------------------------------------------------------- |
+| Tier 2 cli-ipc-boundaries                      |      4 | 启动参数互斥提示、无效布尔配置、screenshot 子串多义、双横线之后的 --json 被当作脚本字面量 |
+| Tier 2 tool-input-boundaries                   |      4 | 缺少快照、预期拒绝未出现、两个用例收到 WORKER_BUSY                                        |
+| Tier 3 workflows-pairwise                      |      4 | 工作流 1、2、6、7 分别涉及 Hook 记录、未定义值、WASM 全局对象和旧域数量 21（当前为 28）   |
+| browsercli-reliability 和 persistentHooks 集成 |      5 | fixtureAdd 不可见、等待暂停、后续导航和存储状态、跨上下文 Hook 断言                       |
+
 ### 复验命令
 
 仓库根目录设置 CHROME_PATH 为 147 的 Chrome 可执行文件。用 159 重跑页面、Worker 和日志点专项。有界面实验按 E08 在 Xvfb 内执行。原始数据仅放在未跟踪的 artifacts/tasks/issue-36/。
@@ -178,7 +189,9 @@ Q1–Q41 沿用工单决策。下列第五轮为实验分支采用的候选值�
 ```sh
 npm run verify:wsl
 export RUN_BROWSER_TESTS=true
+export RUN_E2E_TESTS=true
 npm run test:browser:no-build
+node --require ./build/tests/setup.js --test --test-force-exit --test-timeout=120000 build/tests/integration/{jshook-e2e,browsercli-reliability,tool-categories,persistentHooks}.integration.test.js
 node --require ./build/tests/setup.js --test --test-force-exit --test-concurrency=2 --test-timeout=120000 build/tests/e2e/tier1/{ipc-and-worker,logpoint-mappings,tools-*}.test.js build/tests/e2e/tier{2,3}/*.test.js build/tests/integration/browserTargetInspector.integration.test.js
 node --require ./build/tests/setup.js --test --test-force-exit --test-concurrency=1 --test-timeout=120000 build/tests/e2e/tier2/page-capabilities.test.js build/tests/e2e/tier1/logpoint-mappings.test.js build/tests/integration/browserTargetInspector.integration.test.js
 ```
