@@ -204,4 +204,26 @@ describe('EventHub (WsHub)', () => {
     assert.strictEqual(err.code, 'INVALID_CHANNEL');
     assert.strictEqual(hub.getSubscriberCount('session.request' as never), 0);
   });
+
+  it('hasActiveSubscribers reflects open active subscriptions only', () => {
+    assert.strictEqual(hub.hasActiveSubscribers(), false);
+
+    hub.subscribe(ws, 'tool.invoke');
+    assert.strictEqual(hub.hasActiveSubscribers(), true);
+
+    ws.readyState = 3;
+    assert.strictEqual(hub.hasActiveSubscribers(), false);
+
+    ws.readyState = 1;
+    assert.strictEqual(hub.hasActiveSubscribers(), true);
+
+    hub.unsubscribe(ws, 'tool.invoke');
+    assert.strictEqual(hub.hasActiveSubscribers(), false);
+
+    hub.subscribe(ws, 'hook.sample');
+    assert.strictEqual(hub.hasActiveSubscribers(), true);
+
+    hub.handleDisconnect(ws);
+    assert.strictEqual(hub.hasActiveSubscribers(), false);
+  });
 });

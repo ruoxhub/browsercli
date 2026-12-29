@@ -9,7 +9,14 @@ import {
   createFakeFrame,
 } from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, it, mock} from 'node:test';
@@ -17,6 +24,7 @@ import vm from 'node:vm';
 
 import type {Page} from 'patchright';
 
+import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {ToolCategory} from '../../../src/tools/categories.js';
 import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
 import {
@@ -213,7 +221,7 @@ describe('ToolExecutor prerequisites, recovery & result recording', () => {
       session.setSelectedPage(page);
 
       const recorder = new ToolResultRecorder(
-        () => ({enabled: true, outputDir}),
+        () => ({enabled: true, outputDir, outputMaxSize: 104_857_600}),
         () => new Date('2026-05-21T00:00:00.000Z'),
       );
 
@@ -825,5 +833,55 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     const result = await executor.execute(makeMeta('understandCode'), {});
 
     assert.deepEqual(result, {structuredContent: {ok: true}});
+  });
+
+  it('propagates hot-reloaded SessionConfig outputMaxSize to ToolResultRecorder', async () => {
+    const outputDir = mkdtempSync(
+      path.join(os.tmpdir(), 'executor-quota-reload-'),
+    );
+    try {
+      const oldLog = path.join(outputDir, '2020-01-01.jsonl');
+      writeFileSync(oldLog, 'x'.repeat(500), 'utf-8');
+      utimesSync(oldLog, 1_000, 1_000);
+
+      const sessionConfig = SessionConfig.create({
+        fileArgs: {
+          outputMaxSize: 0,
+          toolResultRecording: {enabled: true, outputDir},
+        },
+        validate: false,
+      });
+      const session = new SessionContext({sessionConfig});
+      const staticHandlers: Record<string, AnyToolDefinition> = {
+        [`${MODULE_PATH}:quota_tool`]: defineStatelessTool({
+          name: 'quota_tool',
+          description: '',
+          annotations: {
+            category: ToolCategory.REVERSE_ENGINEERING,
+            readOnlyHint: true,
+          },
+          schema: {},
+          handler: async (_req, resp) => {
+            resp.setStructuredContent({ok: true});
+          },
+        }),
+      };
+
+      const executor = new ToolExecutor({session, staticHandlers});
+      await executor.execute(makeMeta('quota_tool'), {});
+      // outputMaxSize = 0 -> disabled
+      assert.equal(existsSync(oldLog), true);
+
+      // Hot-reload outputMaxSize -> 100 bytes
+      const candidate = sessionConfig.withFileArgs({
+        outputMaxSize: 100,
+        toolResultRecording: {enabled: true, outputDir},
+      });
+      sessionConfig.commit(sessionConfig.mergeReloadable(candidate));
+      await executor.execute(makeMeta('quota_tool'), {});
+      assert.equal(existsSync(oldLog), false);
+    } finally {
+      rmSync(outputDir, {recursive: true, force: true});
+    }
   });
 });

@@ -18,6 +18,7 @@ import {CHANNELS} from './constants.js';
 import {
   type ConfigOptionSpec,
   DEFAULT_FILESYSTEM_ROOT,
+  DEFAULT_OUTPUT_MAX_SIZE,
   getBrowserConnectPatchSpecs,
   getCliFlagSpecs,
   getConfigAliasMap,
@@ -54,6 +55,7 @@ export {
 export interface ResolvedToolResultRecordingConfig {
   enabled: boolean;
   outputDir: string;
+  outputMaxSize: number;
 }
 
 export interface ParseConfigFileOptions {
@@ -245,12 +247,17 @@ export function parseEnvConfig(
   const browser: BrowserConfig = {};
 
   for (const {key, envKey, type} of getTopLevelEnvEntries()) {
+    if (type === 'number') {
+      const raw = readEnvString(env, envKey);
+      if (raw !== undefined) {
+        (out as Record<string, unknown>)[key] = parseOptionValue(key, raw);
+      }
+      continue;
+    }
     const val =
       type === 'boolean'
         ? readEnvBool(env, envKey)
-        : type === 'number'
-          ? readEnvNumber(env, envKey)
-          : readEnvString(env, envKey);
+        : readEnvString(env, envKey);
     if (val !== undefined) {
       (out as Record<string, unknown>)[key] = val;
     }
@@ -461,7 +468,11 @@ export function parseCliFlagArgs(
     if (valueKey) {
       let value: string | undefined = inlineValue;
       if (value === undefined) {
-        if (i + 1 >= args.length || args[i + 1].startsWith('-')) {
+        const next = args[i + 1];
+        const spec = SESSION_OPTION_SPECS[valueKey];
+        const isNegativeNumber =
+          spec.type === 'number' && next !== undefined && /^-\d/.test(next);
+        if (next === undefined || (next.startsWith('-') && !isNegativeNumber)) {
           console.warn(`[Config] 参数 ${rawArg} 缺少值，已忽略`);
           continue;
         }
@@ -1144,6 +1155,7 @@ export class SessionConfig implements ReadonlySessionConfig {
     return {
       enabled: cfg.toolResultRecording?.enabled ?? false,
       outputDir,
+      outputMaxSize: cfg.outputMaxSize ?? DEFAULT_OUTPUT_MAX_SIZE,
     };
   }
 

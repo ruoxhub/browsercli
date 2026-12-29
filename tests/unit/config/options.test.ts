@@ -194,9 +194,63 @@ describe('SESSION_OPTION_SPECS (framework-free L0 single source)', () => {
         /Invalid maxNavigationSaved/,
       );
     });
+
+    it('validates outputMaxSize and idleTimeoutMs as non-negative integers including 0', () => {
+      for (const key of ['outputMaxSize', 'idleTimeoutMs'] as const) {
+        assert.equal(parseOptionValue(key, undefined), undefined);
+        assert.equal(parseOptionValue(key, 0), 0);
+        assert.equal(parseOptionValue(key, '0'), 0);
+        assert.equal(parseOptionValue(key, 1024), 1024);
+        assert.equal(parseOptionValue(key, ' 4096 '), 4096);
+
+        for (const invalid of [
+          '',
+          '   ',
+          true,
+          false,
+          null,
+          -1,
+          '-1',
+          1.5,
+          '1.5',
+          Number.NaN,
+          Number.POSITIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+          'Infinity',
+          'abc',
+        ]) {
+          assert.throws(
+            () => parseOptionValue(key, invalid),
+            /Expected a non-negative integer/,
+            `expected ${key} to reject ${String(invalid)}`,
+          );
+        }
+      }
+    });
   });
 
   describe('invariant guards', () => {
+    it('exposes outputMaxSize and idleTimeoutMs as reloadable CLI flags with defaults and env keys', () => {
+      const cliSpecs = getCliFlagSpecs();
+      assert.equal('outputMaxSize' in cliSpecs, true);
+      assert.equal('idleTimeoutMs' in cliSpecs, true);
+      assert.equal(SESSION_OPTION_SPECS.outputMaxSize.default, 104_857_600);
+      assert.equal(SESSION_OPTION_SPECS.idleTimeoutMs.default, 3_600_000);
+      assert.equal(
+        SESSION_OPTION_SPECS.outputMaxSize.envKey,
+        'BROWSERCLI_OUTPUT_MAX_SIZE',
+      );
+      assert.equal(
+        SESSION_OPTION_SPECS.idleTimeoutMs.envKey,
+        'BROWSERCLI_IDLE_TIMEOUT_MS',
+      );
+      assert.equal(isReloadableOption('outputMaxSize'), true);
+      assert.equal(isReloadableOption('idleTimeoutMs'), true);
+      assert.equal(getOptionDefaults(false).outputMaxSize, 104_857_600);
+      assert.equal(getOptionDefaults(false).idleTimeoutMs, 3_600_000);
+      assert.equal(getOptionDefaults(true).outputMaxSize, 104_857_600);
+      assert.equal(getOptionDefaults(true).idleTimeoutMs, 3_600_000);
+    });
     it('excludes viaCli and all internal/nested keys from getCliFlagSpecs()', () => {
       const cliSpecs = getCliFlagSpecs();
       for (const forbidden of [

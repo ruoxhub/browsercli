@@ -15,6 +15,7 @@ import net from 'node:net';
 
 import {type ConfigLocator} from '../config/ConfigLocator.js';
 import {ConfigWatcher} from '../config/ConfigWatcher.js';
+import {DEFAULT_IDLE_TIMEOUT_MS} from '../config/options.js';
 import {parseConfigFile, SessionConfig} from '../config/SessionConfig.js';
 import type {DaemonPlan} from '../ipc/daemonArgs.js';
 import {startDaemonServer, type DaemonHandle} from '../ipc/daemonServer.js';
@@ -31,12 +32,14 @@ import {
   type SessionFile,
 } from '../ipc/registry.js';
 import {PROTOCOL_VERSION} from '../ipc/socketConnection.js';
+import {SocketWatchdog} from '../ipc/socketWatchdog.js';
 import {
   ensureToolsMeta,
   getAllToolsMeta,
   getToolMeta,
 } from '../tools/tools-meta.js';
 
+import {IdleTimeoutController} from './IdleTimeoutController.js';
 import {JobStore} from './JobStore.js';
 import {getBrowserConnectionMode, SessionContext} from './SessionContext.js';
 import {ToolExecutor} from './ToolExecutor.js';
@@ -91,6 +94,10 @@ export function seedConfig(
   return SessionConfig.fromDaemonPlan(plan, options);
 }
 
+export interface StartDaemonConfigWatcherOptions {
+  onReload?: (config: SessionConfig) => void;
+}
+
 /**
  * 若启用 `--watch-config` 且存在已定位的配置文件，启动热重载监听：
  * - 仅应用 `reloadable: true` 的配置变更，保留 CLI 与 env 高优先级覆盖；
@@ -99,6 +106,7 @@ export function seedConfig(
  */
 export function startDaemonConfigWatcher(
   sessionConfig: SessionConfig | undefined,
+  options?: StartDaemonConfigWatcherOptions,
 ): ConfigWatcher | undefined {
   if (!sessionConfig?.resolved.watchConfig || !sessionConfig.configPath) {
     return undefined;
@@ -120,6 +128,7 @@ export function startDaemonConfigWatcher(
     }
     const restartRequired = sessionConfig.getRestartRequiredChanges(candidate);
     sessionConfig.commit(merged);
+    options?.onReload?.(sessionConfig);
     if (restartRequired.length > 0) {
       console.warn(
         `[Daemon] 配置项 ${restartRequired.map(name => `--${String(name)}`).join(', ')} 的变更需要重启 daemon 后生效`,
@@ -187,7 +196,20 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
 
   const startedAt = Date.now();
   const sessionConfig = seedConfig(plan);
-  const configWatcher = startDaemonConfigWatcher(sessionConfig);
+  const state: {
+    sessionFile?: SessionFile;
+    handle?: DaemonHandle;
+    preserveFiles?: boolean;
+    idleController?: IdleTimeoutController;
+    socketWatchdog?: SocketWatchdog;
+  } = {};
+  const configWatcher = startDaemonConfigWatcher(sessionConfig, {
+    onReload: cfg => {
+      state.idleController?.updateTimeout(
+        cfg.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+      );
+    },
+  });
 
   // 2. 直接构造两层聚合根 SessionContext（显式注入 SessionConfig 与自动连接策略）
   const session = new SessionContext({
@@ -221,22 +243,41 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   hookStore.events.on('sample', onSampleListener);
 
   const socketPath = makePipePath(info.workspaceDirHash, plan.session);
-  const state: {sessionFile?: SessionFile; handle?: DaemonHandle} = {};
   async function closeServer(): Promise<void> {
+    state.idleController?.dispose();
+    state.socketWatchdog?.dispose();
     configWatcher?.dispose();
     unsubscribeToolInvoke();
     hookStore.events.off('sample', onSampleListener);
-    if (state.sessionFile) {
+    if (!state.preserveFiles && state.sessionFile) {
       await deleteSessionFile(state.sessionFile).catch(() => undefined);
       state.sessionFile = undefined;
     }
-    await state.handle?.close().catch(() => undefined);
+    await state.handle
+      ?.close({unlinkSocket: !state.preserveFiles})
+      .catch(() => undefined);
   }
   let closing: Promise<void> | undefined;
   const stop = () => (closing ??= closeServer());
   const gracefulShutdown = createGracefulShutdown({
     contextProvider: session,
     beforeDispose: stop,
+  });
+
+  state.idleController = new IdleTimeoutController({
+    timeoutMs: sessionConfig.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+    isBusy: () => {
+      const activity = session.activityCoordinator.getState();
+      return (
+        activity.activeTools > 0 ||
+        activity.browserOperation !== undefined ||
+        jobStore.hasActiveJobs() ||
+        wsHub.hasActiveSubscribers() ||
+        session.hasPausedDebugger() ||
+        session.hasActiveScreenRecording()
+      );
+    },
+    onIdle: () => gracefulShutdown('idle-timeout'),
   });
 
   state.handle = await startDaemonServer(
@@ -252,6 +293,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
       listToolsMeta: getAllToolsMeta,
       getToolMeta,
       onStop: () => gracefulShutdown('stop'),
+      onActivity: () => state.idleController?.touch(),
     },
     socketPath,
   );
@@ -266,6 +308,17 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
     pid: process.pid,
     workspaceDir: info.workspaceDir,
   });
+
+  state.idleController.start();
+  state.socketWatchdog = new SocketWatchdog({
+    socketPath,
+    onSocketGone: () => {
+      state.preserveFiles = true;
+      state.sessionFile = undefined;
+      void gracefulShutdown('socket-gone');
+    },
+  });
+  await state.socketWatchdog.start();
 
   // 就绪通知（兼容既有测试与外部脚本监听）
   console.log(`Daemon listening on ${socketPath}`);

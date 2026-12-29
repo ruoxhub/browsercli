@@ -7,6 +7,10 @@
 import {mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 
+import {
+  DEFAULT_ARTIFACT_MAX_SIZE_BYTES,
+  enforceDirectoryQuota,
+} from './artifactQuota.js';
 import {safeStringify} from './safeJson.js';
 
 export const DEFAULT_OFFLOAD_THRESHOLD_BYTES = 16 * 1024;
@@ -14,6 +18,7 @@ export const DEFAULT_OFFLOAD_THRESHOLD_BYTES = 16 * 1024;
 export interface ArtifactStorageConfig {
   thresholdBytes?: number;
   outputDir?: string;
+  maxSizeBytes?: number | (() => number | undefined);
 }
 
 export interface OffloadReference {
@@ -28,11 +33,21 @@ export interface OffloadReference {
 export class ArtifactStorage {
   private readonly thresholdBytes: number;
   private readonly outputDir: string;
+  private readonly maxSizeBytes?: number | (() => number | undefined);
 
   constructor(config: ArtifactStorageConfig = {}) {
     this.thresholdBytes =
       config.thresholdBytes ?? DEFAULT_OFFLOAD_THRESHOLD_BYTES;
     this.outputDir = config.outputDir ?? 'artifacts/outputs';
+    this.maxSizeBytes = config.maxSizeBytes;
+  }
+
+  private resolveMaxSizeBytes(): number {
+    const resolved =
+      typeof this.maxSizeBytes === 'function'
+        ? this.maxSizeBytes()
+        : this.maxSizeBytes;
+    return resolved ?? DEFAULT_ARTIFACT_MAX_SIZE_BYTES;
   }
 
   shouldOffload(content: unknown): boolean {
@@ -61,6 +76,11 @@ export class ArtifactStorage {
         ? content
         : safeStringify(content, undefined, 2);
     writeFileSync(filePath, serialized, 'utf8');
+    enforceDirectoryQuota({
+      directory: resolvedDir,
+      maxSizeBytes: this.resolveMaxSizeBytes(),
+      protectedFiles: [filePath],
+    });
     return {filePath, byteSize: Buffer.byteLength(serialized, 'utf8')};
   }
 

@@ -53,6 +53,7 @@ import type {
   ResponseIntent,
   SnapshotParams,
 } from '../tools/ToolDefinition.js';
+import {enforceDirectoryQuota} from '../utils/artifactQuota.js';
 import {
   ArtifactStorage,
   type ArtifactStorageConfig,
@@ -547,7 +548,15 @@ export interface ToolResultRecord {
   };
 }
 
+const RECORDER_PRUNE_EVERY_WRITES = 32;
+const RECORDER_PRUNE_BYTE_CAP = 256 * 1024;
+
 export class ToolResultRecorder {
+  private writesSincePrune = 0;
+  private bytesSincePrune = 0;
+  private lastPrunedDir?: string;
+  private lastPrunedMaxSize?: number;
+
   constructor(
     private readonly configProvider: () => ResolvedToolResultRecordingConfig = () =>
       SessionConfig.create({validate: false}).toToolResultRecordingConfig(),
@@ -575,8 +584,63 @@ export class ToolResultRecorder {
     record: ToolResultRecord,
   ): void {
     mkdirSync(config.outputDir, {recursive: true});
-    const filePath = path.join(config.outputDir, this.fileName());
-    appendFileSync(filePath, safeStringify(record) + '\n', 'utf-8');
+    const activeFile = this.fileName();
+    const filePath = path.join(config.outputDir, activeFile);
+    const line = safeStringify(record) + '\n';
+    appendFileSync(filePath, line, 'utf-8');
+    this.maybeEnforceQuota(
+      config,
+      activeFile,
+      Buffer.byteLength(line, 'utf-8'),
+    );
+  }
+
+  /**
+   * Throttled synchronous LRU quota check (microbenchmark-justified):
+   * avoids full top-level `readdir`+`lstat` on every high-frequency write
+   * while pruning immediately on first write, config/quota change, every 32 writes,
+   * or when accumulated written bytes reach min(256 KiB, 10% of quota).
+   */
+  private maybeEnforceQuota(
+    config: ResolvedToolResultRecordingConfig,
+    activeFile: string,
+    writtenBytes: number,
+  ): void {
+    const maxSizeBytes = config.outputMaxSize;
+    if (!Number.isFinite(maxSizeBytes) || maxSizeBytes <= 0) {
+      this.writesSincePrune = 0;
+      this.bytesSincePrune = 0;
+      this.lastPrunedDir = config.outputDir;
+      this.lastPrunedMaxSize = maxSizeBytes;
+      return;
+    }
+
+    const configChanged =
+      this.lastPrunedDir !== config.outputDir ||
+      this.lastPrunedMaxSize !== maxSizeBytes;
+    this.writesSincePrune += 1;
+    this.bytesSincePrune += writtenBytes;
+
+    const byteThreshold = Math.min(
+      RECORDER_PRUNE_BYTE_CAP,
+      Math.max(1, Math.floor(maxSizeBytes * 0.1)),
+    );
+
+    if (
+      configChanged ||
+      this.writesSincePrune >= RECORDER_PRUNE_EVERY_WRITES ||
+      this.bytesSincePrune >= byteThreshold
+    ) {
+      enforceDirectoryQuota({
+        directory: config.outputDir,
+        maxSizeBytes,
+        protectedFiles: [activeFile],
+      });
+      this.writesSincePrune = 0;
+      this.bytesSincePrune = 0;
+      this.lastPrunedDir = config.outputDir;
+      this.lastPrunedMaxSize = maxSizeBytes;
+    }
   }
 
   private fileName(): string {

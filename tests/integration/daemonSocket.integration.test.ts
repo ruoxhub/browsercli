@@ -84,6 +84,22 @@ function findSession(daemonDir: string): SessionConfig | undefined {
   return findSessionFiles(daemonDir)[0];
 }
 
+function findSessionRecord(
+  daemonDir: string,
+): {file: string; config: SessionConfig} | undefined {
+  if (!fs.existsSync(daemonDir)) return undefined;
+  for (const dirEntry of fs.readdirSync(daemonDir, {withFileTypes: true})) {
+    if (!dirEntry.isDirectory()) continue;
+    const file = path.join(daemonDir, dirEntry.name, `${SESSION_NAME}.session`);
+    if (!fs.existsSync(file)) continue;
+    return {
+      file,
+      config: JSON.parse(fs.readFileSync(file, 'utf-8')) as SessionConfig,
+    };
+  }
+  return undefined;
+}
+
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -419,4 +435,162 @@ describe('daemon socket end-to-end', () => {
       },
     );
   }
+
+  it(
+    'POSIX socket deletion triggers daemon self-exit',
+    {skip: process.platform === 'win32'},
+    async t => {
+      runCli([`-s=${SESSION_NAME}`, 'start']);
+      const record = await waitFor(() => findSessionRecord(daemonDir), 15_000);
+      t.after(() => {
+        try {
+          process.kill(record.config.pid, 'SIGKILL');
+        } catch {
+          // already exited
+        }
+        fs.rmSync(record.file, {force: true});
+      });
+
+      assert.ok(isProcessAlive(record.config.pid));
+      fs.unlinkSync(record.config.socketPath);
+
+      await waitFor(
+        () => (!isProcessAlive(record.config.pid) ? true : undefined),
+        10_000,
+      );
+    },
+  );
+
+  it(
+    'POSIX socket and session replacement causes old daemon to exit without deleting new socket or session file',
+    {skip: process.platform === 'win32'},
+    async t => {
+      runCli([`-s=${SESSION_NAME}`, 'start']);
+      const record = await waitFor(() => findSessionRecord(daemonDir), 15_000);
+      const {socketPath, pid: oldPid} = record.config;
+      const replacementPid = 999_999;
+
+      const replacementServer = net.createServer(raw => {
+        const conn = new SocketConnection(raw);
+        conn.onmessage = message => {
+          if (message['method'] === 'hello') {
+            void conn.send({
+              id: message['id'],
+              result: {pid: replacementPid},
+            });
+          }
+        };
+      });
+      t.after(async () => {
+        try {
+          process.kill(oldPid, 'SIGKILL');
+        } catch {
+          // already exited
+        }
+        if (replacementServer.listening) {
+          await new Promise<void>(resolve =>
+            replacementServer.close(() => resolve()),
+          );
+        }
+        fs.rmSync(socketPath, {force: true});
+        fs.rmSync(record.file, {force: true});
+      });
+
+      // Replace the Unix socket and overwrite the session file with a new daemon
+      fs.unlinkSync(socketPath);
+      replacementServer.listen(socketPath);
+      await once(replacementServer, 'listening');
+
+      fs.writeFileSync(
+        record.file,
+        JSON.stringify({...record.config, pid: replacementPid}),
+        'utf-8',
+      );
+
+      // Old daemon must detect inode change and self-exit
+      await waitFor(() => (!isProcessAlive(oldPid) ? true : undefined), 10_000);
+      // Give sync process.on('exit') hook a beat to settle if anything raced
+      await new Promise(resolve => setTimeout(resolve, 150));
+
+      // Replacement session file must remain intact with replacementPid
+      assert.ok(
+        fs.existsSync(record.file),
+        'replacement session file must not be deleted by old daemon',
+      );
+      const persisted = JSON.parse(
+        fs.readFileSync(record.file, 'utf-8'),
+      ) as SessionConfig;
+      assert.equal(persisted.pid, replacementPid);
+
+      // Replacement Unix socket must remain intact and connectable
+      assert.ok(
+        fs.existsSync(socketPath),
+        'replacement Unix socket must not be unlinked by old daemon',
+      );
+      const client = await DaemonConnection.connect(socketPath);
+      try {
+        const hello = await client.request<{pid: number}>(
+          'hello',
+          undefined,
+          2000,
+        );
+        assert.equal(hello.pid, replacementPid);
+      } finally {
+        client.close();
+      }
+    },
+  );
+
+  it('browser disconnect keeps DaemonSession alive and responsive', async t => {
+    runCli([`-s=${SESSION_NAME}`, 'start']);
+    const record = await waitFor(() => findSessionRecord(daemonDir), 15_000);
+    t.after(() => {
+      try {
+        runCli([`-s=${SESSION_NAME}`, 'stop']);
+      } catch {
+        try {
+          process.kill(record.config.pid, 'SIGKILL');
+        } catch {
+          // already exited
+        }
+      }
+      fs.rmSync(record.file, {force: true});
+    });
+
+    const client = await DaemonConnection.connect(record.config.socketPath);
+    try {
+      await client.request('browser.disconnect', {body: {force: true}}, 5000);
+      await new Promise(resolve => setTimeout(resolve, 200));
+      assert.ok(isProcessAlive(record.config.pid));
+      const hello = await client.request<{pid: number}>(
+        'hello',
+        undefined,
+        2000,
+      );
+      assert.equal(hello.pid, record.config.pid);
+    } finally {
+      client.close();
+    }
+  });
+
+  it('idle timeout causes DaemonSession to self-exit and clean up session file', async t => {
+    runCli([`-s=${SESSION_NAME}`, 'start', '--idle-timeout-ms=500']);
+    const record = await waitFor(() => findSessionRecord(daemonDir), 15_000);
+    t.after(() => {
+      try {
+        process.kill(record.config.pid, 'SIGKILL');
+      } catch {
+        // already exited
+      }
+      fs.rmSync(record.file, {force: true});
+    });
+
+    await waitFor(
+      () =>
+        !isProcessAlive(record.config.pid) && !fs.existsSync(record.file)
+          ? true
+          : undefined,
+      10_000,
+    );
+  });
 });

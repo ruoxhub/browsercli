@@ -45,11 +45,17 @@ export interface DaemonDeps {
   getToolMeta: (name: string) => ToolMeta | undefined;
   /** stop 方法触发：删 session 文件 + 关监听，由调用方退出进程。 */
   onStop: () => Promise<void>;
+  /** 每次收到合法 IPC 请求时触发（用于重置空闲超时计时器）。 */
+  onActivity?: () => void;
+}
+
+export interface DaemonCloseOptions {
+  unlinkSocket?: boolean;
 }
 
 export interface DaemonHandle {
   socketPath: string;
-  close: () => Promise<void>;
+  close: (options?: DaemonCloseOptions) => Promise<void>;
 }
 
 export interface DaemonStatusResult {
@@ -157,12 +163,17 @@ export async function startDaemonServer(
     deps.contextProvider?.sessionConfig ??
     SessionConfig.create({validate: false});
   let activeJob: ActiveJob | undefined;
+  let closed = false;
   const liveSockets = new Set<net.Socket>();
   const clearActiveJob = (jobId: string) => {
     if (activeJob?.jobId === jobId) activeJob = undefined;
   };
 
   const server = net.createServer(raw => {
+    if (closed) {
+      raw.destroy();
+      return;
+    }
     liveSockets.add(raw);
     raw.once('close', () => liveSockets.delete(raw));
     const conn = new SocketConnection(raw);
@@ -181,6 +192,7 @@ export async function startDaemonServer(
         params?: Record<string, unknown>;
       };
       if (typeof id !== 'number' || typeof method !== 'string') return;
+      deps.onActivity?.();
       try {
         const result = await dispatch(conn, adapter, method, params ?? {});
         await conn.send({id, result});
@@ -414,9 +426,19 @@ export async function startDaemonServer(
 
   return {
     socketPath,
-    close: async () => {
+    close: async (options?: DaemonCloseOptions) => {
+      closed = true;
+      const unlinkSocket = options?.unlinkSocket ?? true;
       for (const socket of liveSockets) {
         socket.destroy();
+      }
+      if (process.platform !== 'win32' && !unlinkSocket) {
+        // libuv uv_pipe_close on POSIX unconditionally unlinks the bound Unix
+        // socket path, which would delete a replacement daemon's socket.
+        // Unref the server so the event loop can exit and the kernel closes the
+        // fd without unlinking socketPath.
+        server.unref();
+        return;
       }
       await new Promise<void>(resolve => server.close(() => resolve()));
       if (process.platform !== 'win32') {

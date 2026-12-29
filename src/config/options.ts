@@ -285,12 +285,26 @@ const intParser =
   (name: string, min: number, max?: number) =>
   (raw: unknown): number | undefined => {
     if (raw === undefined) return undefined;
-    const v =
-      typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number(raw);
+    let v: number;
+    if (typeof raw === 'number') {
+      v = raw;
+    } else if (typeof raw === 'string' && raw.trim() !== '') {
+      v = Number(raw);
+    } else {
+      v = Number.NaN;
+    }
     if (!Number.isInteger(v) || v < min || (max !== undefined && v > max)) {
+      let expected: string;
+      if (max !== undefined) {
+        expected = `an integer between ${min} and ${max}`;
+      } else if (min === 0) {
+        expected = 'a non-negative integer';
+      } else {
+        expected = 'a positive integer';
+      }
       throw new SessionConfigError(
         'VALIDATION',
-        `Invalid ${name} ${String(raw)}. Expected ${max !== undefined ? `an integer between ${min} and ${max}` : 'a positive integer'}.`,
+        `Invalid ${name} ${String(raw)}. Expected ${expected}.`,
       );
     }
     return v;
@@ -428,6 +442,8 @@ const arrOpt = (
 export const DEFAULT_FILESYSTEM_ROOT: string[] = [os.tmpdir()];
 export const DEFAULT_MAX_NAVIGATION_SAVED = 3;
 export const MAX_NAVIGATION_SAVED_LIMIT = 25;
+export const DEFAULT_OUTPUT_MAX_SIZE = 104_857_600;
+export const DEFAULT_IDLE_TIMEOUT_MS = 3_600_000;
 
 // ─── 单一真源规格表 ──────────────────────────────────────
 
@@ -645,6 +661,22 @@ export const SESSION_OPTION_SPECS = {
     default: DEFAULT_MAX_NAVIGATION_SAVED,
     describe: `每个页面保留日志的导航次数（1-${MAX_NAVIGATION_SAVED_LIMIT}）`,
     parse: intParser('maxNavigationSaved', 1, MAX_NAVIGATION_SAVED_LIMIT),
+  },
+  outputMaxSize: {
+    type: 'number',
+    default: DEFAULT_OUTPUT_MAX_SIZE,
+    describe: '受控产物目录最大总字节数（0 表示禁用 LRU 清理）',
+    reloadable: true,
+    envKey: 'BROWSERCLI_OUTPUT_MAX_SIZE',
+    parse: intParser('outputMaxSize', 0),
+  },
+  idleTimeoutMs: {
+    type: 'number',
+    default: DEFAULT_IDLE_TIMEOUT_MS,
+    describe: 'Daemon 空闲自动退出超时毫秒数（0 表示禁用）',
+    reloadable: true,
+    envKey: 'BROWSERCLI_IDLE_TIMEOUT_MS',
+    parse: intParser('idleTimeoutMs', 0),
   },
   redactNetworkHeaders: boolOpt('脱敏敏感网络请求头', false, {
     reloadable: true,

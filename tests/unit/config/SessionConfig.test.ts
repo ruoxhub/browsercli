@@ -108,7 +108,11 @@ describe('SessionConfig (deep module interface)', () => {
       assert.deepEqual(bm.args, ['--disable-gpu', '--no-sandbox']);
 
       const rec = cfg.toToolResultRecordingConfig();
-      assert.deepEqual(rec, {enabled: true, outputDir: '/tmp/env-records'});
+      assert.deepEqual(rec, {
+        enabled: true,
+        outputDir: '/tmp/env-records',
+        outputMaxSize: 104_857_600,
+      });
     });
 
     it('suppresses lower-tier mutually exclusive browser targets when a higher tier declares one', () => {
@@ -185,6 +189,97 @@ describe('SessionConfig (deep module interface)', () => {
       assert.equal(cfg.resolved.allowUnrestrictedPaths, true);
       assert.equal(cfg.resolved.categoryExtensions, true);
       assert.equal(cfg.resolved.usageStatistics, false);
+      assert.equal(cfg.resolved.outputMaxSize, 104_857_600);
+      assert.equal(cfg.resolved.idleTimeoutMs, 3_600_000);
+    });
+
+    it('enforces CLI > env > config > default precedence for outputMaxSize and idleTimeoutMs including 0', () => {
+      // Defaults
+      const defaultsOnly = SessionConfig.create({
+        env: {},
+        suppressUsageStatisticsNotice: true,
+      });
+      assert.equal(defaultsOnly.resolved.outputMaxSize, 104_857_600);
+      assert.equal(defaultsOnly.resolved.idleTimeoutMs, 3_600_000);
+      assert.equal(
+        defaultsOnly.toToolResultRecordingConfig().outputMaxSize,
+        104_857_600,
+      );
+
+      // Config beats default (including 0)
+      const fromFile = SessionConfig.create({
+        fileArgs: {outputMaxSize: 0, idleTimeoutMs: 60_000},
+        env: {},
+        suppressUsageStatisticsNotice: true,
+      });
+      assert.equal(fromFile.resolved.outputMaxSize, 0);
+      assert.equal(fromFile.resolved.idleTimeoutMs, 60_000);
+      assert.equal(fromFile.toToolResultRecordingConfig().outputMaxSize, 0);
+
+      // Env beats config (including 0)
+      const fromEnv = SessionConfig.create({
+        fileArgs: {outputMaxSize: 50_000, idleTimeoutMs: 60_000},
+        env: {
+          BROWSERCLI_OUTPUT_MAX_SIZE: '2048',
+          BROWSERCLI_IDLE_TIMEOUT_MS: '0',
+        },
+        suppressUsageStatisticsNotice: true,
+      });
+      assert.equal(fromEnv.resolved.outputMaxSize, 2048);
+      assert.equal(fromEnv.resolved.idleTimeoutMs, 0);
+      assert.equal(fromEnv.toToolResultRecordingConfig().outputMaxSize, 2048);
+
+      // CLI beats env & config (including 0)
+      const fromCli = SessionConfig.create({
+        cliArgs: {outputMaxSize: 0, idleTimeoutMs: 0},
+        fileArgs: {outputMaxSize: 50_000, idleTimeoutMs: 60_000},
+        env: {
+          BROWSERCLI_OUTPUT_MAX_SIZE: '2048',
+          BROWSERCLI_IDLE_TIMEOUT_MS: '15000',
+        },
+        suppressUsageStatisticsNotice: true,
+      });
+      assert.equal(fromCli.resolved.outputMaxSize, 0);
+      assert.equal(fromCli.resolved.idleTimeoutMs, 0);
+      assert.equal(fromCli.toToolResultRecordingConfig().outputMaxSize, 0);
+    });
+
+    it('rejects invalid outputMaxSize and idleTimeoutMs in env vars and config files', () => {
+      for (const envKey of [
+        'BROWSERCLI_OUTPUT_MAX_SIZE',
+        'BROWSERCLI_IDLE_TIMEOUT_MS',
+      ] as const) {
+        for (const bad of ['-1', '1.5', 'abc', '   ', 'Infinity']) {
+          assert.throws(
+            () => parseEnvConfig({[envKey]: bad}),
+            err =>
+              err instanceof SessionConfigError && err.code === 'VALIDATION',
+            `expected parseEnvConfig to reject ${envKey}=${JSON.stringify(bad)}`,
+          );
+          assert.throws(
+            () => SessionConfig.create({env: {[envKey]: bad}}),
+            err =>
+              err instanceof SessionConfigError && err.code === 'VALIDATION',
+            `expected SessionConfig.create to reject ${envKey}=${JSON.stringify(bad)}`,
+          );
+        }
+      }
+
+      for (const key of ['outputMaxSize', 'idleTimeoutMs'] as const) {
+        for (const bad of [-1, 1.5, '', '   ', null, false, 'abc']) {
+          const json = JSON.stringify({[key]: bad});
+          assert.throws(
+            () => parseConfigFileContent(json),
+            /Invalid configuration/,
+            `expected non-strict config file to reject ${key}=${JSON.stringify(bad)}`,
+          );
+          assert.throws(
+            () => parseConfigFileContent(json, {strict: true}),
+            /Expected a non-negative integer|Invalid configuration/,
+            `expected strict config file to reject ${key}=${JSON.stringify(bad)}`,
+          );
+        }
+      }
     });
   });
 
@@ -205,6 +300,8 @@ describe('SessionConfig (deep module interface)', () => {
         ['proxyServer', 'http://127.0.0.1:8080', 'http://127.0.0.1:8080'],
         ['viewport', '1440x900', {width: 1440, height: 900}],
         ['screenshotQuality', '85', 85],
+        ['outputMaxSize', '0', 0],
+        ['idleTimeoutMs', '120000', 120000],
         ['watchConfig', 'true', true],
         [
           'chromeArg',
@@ -335,6 +432,46 @@ describe('SessionConfig (deep module interface)', () => {
       );
     });
 
+    it('preserves 0 for --output-max-size and --idle-timeout-ms in parseCliFlagArgs and fromDaemonPlan', () => {
+      const spaceParsed = parseCliFlagArgs([
+        '--output-max-size',
+        '0',
+        '--idle-timeout-ms',
+        '0',
+      ]);
+      assert.equal(spaceParsed.outputMaxSize, 0);
+      assert.equal(spaceParsed.idleTimeoutMs, 0);
+
+      const cfg = SessionConfig.fromDaemonPlan(
+        {
+          spawnFlags: ['--output-max-size=0', '--idle-timeout-ms=0'],
+        },
+        {
+          env: {
+            BROWSERCLI_OUTPUT_MAX_SIZE: '9999',
+            BROWSERCLI_IDLE_TIMEOUT_MS: '8888',
+          },
+          locator: {locate: () => undefined} as unknown as ConfigLocator,
+        },
+      );
+      assert.equal(cfg.resolved.outputMaxSize, 0);
+      assert.equal(cfg.resolved.idleTimeoutMs, 0);
+      assert.equal(cfg.toToolResultRecordingConfig().outputMaxSize, 0);
+
+      assert.throws(
+        () => parseCliFlagArgs(['--output-max-size=-10']),
+        err => err instanceof SessionConfigError && err.code === 'VALIDATION',
+      );
+      assert.throws(
+        () => parseCliFlagArgs(['--idle-timeout-ms', '-1']),
+        err => err instanceof SessionConfigError && err.code === 'VALIDATION',
+      );
+      assert.throws(
+        () => parseCliFlagArgs(['--idle-timeout-ms=1.5']),
+        err => err instanceof SessionConfigError && err.code === 'VALIDATION',
+      );
+    });
+
     it('fromDaemonPlan merges explicit --config file, env, and CLI flags in strict ADR-0004 order', () => {
       const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'bcli-sc-'));
       try {
@@ -433,6 +570,38 @@ describe('SessionConfig (deep module interface)', () => {
       assert.equal(cfg.resolved.redactNetworkHeaders, true); // reloadable updated
       assert.equal(cfg.resolved.headless, true); // non-reloadable kept
       assert.equal(cfg.toBrowserManagerConfig().channel, 'stable'); // runtime patch preserved
+    });
+
+    it('hot-reloads outputMaxSize and idleTimeoutMs across 0 <-> >0 transitions and reflects in toToolResultRecordingConfig', () => {
+      const cfg = SessionConfig.create({
+        fileArgs: {outputMaxSize: 10_000, idleTimeoutMs: 5_000},
+        env: {},
+        suppressUsageStatisticsNotice: true,
+      });
+      assert.equal(cfg.resolved.outputMaxSize, 10_000);
+      assert.equal(cfg.resolved.idleTimeoutMs, 5_000);
+      assert.equal(cfg.toToolResultRecordingConfig().outputMaxSize, 10_000);
+
+      // >0 -> 0
+      const disabledCandidate = cfg.withFileArgs({
+        outputMaxSize: 0,
+        idleTimeoutMs: 0,
+      });
+      assert.deepEqual(cfg.getRestartRequiredChanges(disabledCandidate), []);
+      cfg.commit(cfg.mergeReloadable(disabledCandidate));
+      assert.equal(cfg.resolved.outputMaxSize, 0);
+      assert.equal(cfg.resolved.idleTimeoutMs, 0);
+      assert.equal(cfg.toToolResultRecordingConfig().outputMaxSize, 0);
+
+      // 0 -> >0
+      const reenabledCandidate = cfg.withFileArgs({
+        outputMaxSize: 20_000,
+        idleTimeoutMs: 12_000,
+      });
+      cfg.commit(cfg.mergeReloadable(reenabledCandidate));
+      assert.equal(cfg.resolved.outputMaxSize, 20_000);
+      assert.equal(cfg.resolved.idleTimeoutMs, 12_000);
+      assert.equal(cfg.toToolResultRecordingConfig().outputMaxSize, 20_000);
     });
 
     it('parseEnvConfig and normalizeBrowserUrl handle bare host:port and malformed env JSON safely', () => {

@@ -14,6 +14,11 @@
 import {OUTPUT_FORMATS, type OutputFormat} from '../config/schema.js';
 import {renderEnrichmentSections} from '../formatters/enrichmentFormatter.js';
 import {getToonEncode, type ToonEncode} from '../third_party/toon.js';
+import {
+  normalizeWellFormedValue,
+  sanitizeTerminalText,
+  stringifySafeJson,
+} from '../utils/terminalSanitizer.js';
 
 export {OUTPUT_FORMATS, type OutputFormat};
 
@@ -103,10 +108,10 @@ export function formatToolResponseAsMarkdown(
   result: unknown,
 ): string {
   if (typeof result === 'string') {
-    return result;
+    return sanitizeTerminalText(result);
   }
   if (!isRecord(result)) {
-    return String(result ?? '');
+    return sanitizeTerminalText(String(result ?? ''));
   }
 
   const {message, snapshot, consoleErrors, enrichmentSections, payload} =
@@ -147,10 +152,10 @@ export function formatToolResponseAsMarkdown(
 
   // 业务负载 data（或其余核心字段）
   if (payload !== undefined) {
-    lines.push('', '```json', JSON.stringify(payload, null, 2), '```');
+    lines.push('', '```json', stringifySafeJson(payload, 2), '```');
   }
 
-  return lines.join('\n');
+  return sanitizeTerminalText(lines.join('\n'));
 }
 
 /**
@@ -164,13 +169,13 @@ export function renderStructuredAsToon(
   encode: ToonEncode,
 ): string {
   if (typeof result === 'string') {
-    return result;
+    return sanitizeTerminalText(result);
   }
   if (Array.isArray(result)) {
-    return encode(result);
+    return sanitizeTerminalText(encode(normalizeWellFormedValue(result)));
   }
   if (!isRecord(result)) {
-    return String(result ?? '');
+    return sanitizeTerminalText(String(result ?? ''));
   }
 
   const {message, snapshot, consoleErrors, enrichmentSections, payload} =
@@ -198,19 +203,23 @@ export function renderStructuredAsToon(
         '```',
       );
     } else {
-      lines.push('', '## Snapshot', encode(snapshot));
+      lines.push('', '## Snapshot', encode(normalizeWellFormedValue(snapshot)));
     }
   }
 
   if (consoleErrors.length > 0) {
-    lines.push('', '## Console Errors', encode(consoleErrors));
+    lines.push(
+      '',
+      '## Console Errors',
+      encode(normalizeWellFormedValue(consoleErrors)),
+    );
   }
 
   if (payload !== undefined) {
-    lines.push('', encode(payload));
+    lines.push('', encode(normalizeWellFormedValue(payload)));
   }
 
-  return lines.join('\n');
+  return sanitizeTerminalText(lines.join('\n'));
 }
 
 /**
@@ -231,7 +240,7 @@ export async function formatToolResponse(
   format: OutputFormat = 'toon',
 ): Promise<string> {
   if (format === 'json') {
-    return JSON.stringify(result, null, 2);
+    return stringifySafeJson(result, 2);
   }
   if (format === 'toon') {
     return await formatToolResponseAsToon(toolName, result);

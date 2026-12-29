@@ -27,6 +27,10 @@ import {
   resolveSessionName,
 } from '../ipc/registry.js';
 import type {ToolMeta} from '../types/tool-manifest.js';
+import {
+  sanitizeTerminalText,
+  stringifySafeJson,
+} from '../utils/terminalSanitizer.js';
 
 import {
   buildCommandPatterns,
@@ -102,7 +106,7 @@ function defaultConnect(
     const conn = await DaemonConnection.connect(cfg.socketPath, 3000);
     void verifyDaemonVersion(session, CLI_VERSION, daemonDir)
       .then(warn => {
-        if (warn) console.warn(warn);
+        if (warn) console.warn(sanitizeTerminalText(warn));
       })
       .catch(() => undefined);
     return conn;
@@ -231,14 +235,20 @@ export async function runCli(
       const suggestions = err instanceof CliError ? err.suggestions : undefined;
       const details =
         err instanceof Error && 'details' in err ? err.details : undefined;
-      stderr(JSON.stringify({error: {code, message, suggestions, details}}));
+      stderr(stringifySafeJson({error: {code, message, suggestions, details}}));
     } else if (err instanceof CliError) {
-      stderr(`Error [${err.code}]: ${err.message}`);
+      stderr(
+        `Error [${sanitizeTerminalText(err.code)}]: ${sanitizeTerminalText(err.message)}`,
+      );
       if (err.suggestions?.length) {
-        for (const s of err.suggestions) stderr(`  Hint: ${s}`);
+        for (const s of err.suggestions) {
+          stderr(`  Hint: ${sanitizeTerminalText(s)}`);
+        }
       }
     } else {
-      stderr(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      stderr(
+        `Error: ${sanitizeTerminalText(err instanceof Error ? err.message : String(err))}`,
+      );
     }
     exit(1);
   };
@@ -316,14 +326,18 @@ export async function runCli(
           ...(browser ? {browser} : {}),
         };
         if (argv.json) {
-          stdout(JSON.stringify(payload, null, 2));
+          stdout(stringifySafeJson(payload, 2));
         } else {
           stdout(
-            `browsercli daemon ${payload.action === 'restart' ? 'restarted' : 'started'}: session=${cfg.name} pid=${cfg.pid} socket=${cfg.socketPath}`,
+            sanitizeTerminalText(
+              `browsercli daemon ${payload.action === 'restart' ? 'restarted' : 'started'}: session=${cfg.name} pid=${cfg.pid} socket=${cfg.socketPath}`,
+            ),
           );
           if (browser) {
             stdout(
-              `browser: connected=${browser.connected} mode=${browser.mode} pages=${browser.pages}`,
+              sanitizeTerminalText(
+                `browser: connected=${browser.connected} mode=${browser.mode} pages=${browser.pages}`,
+              ),
             );
           }
         }
@@ -360,12 +374,13 @@ export async function runCli(
           }
           stdout(
             argv.json
-              ? JSON.stringify(
+              ? stringifySafeJson(
                   {action: 'stop-all', stopped: true, killed},
-                  null,
                   2,
                 )
-              : `已停止全部 daemon 会话 (killed=${killed.length})`,
+              : sanitizeTerminalText(
+                  `已停止全部 daemon 会话 (killed=${killed.length})`,
+                ),
           );
           return;
         }
@@ -374,20 +389,19 @@ export async function runCli(
         if (!cfg) {
           stdout(
             argv.json
-              ? JSON.stringify(
+              ? stringifySafeJson(
                   {session, stopped: false, message: `会话 ${session} 未运行`},
-                  null,
                   2,
                 )
-              : `会话 ${session} 未运行`,
+              : sanitizeTerminalText(`会话 ${session} 未运行`),
           );
           return;
         }
         await stopSession(cfg, daemonDir);
         stdout(
           argv.json
-            ? JSON.stringify({session, stopped: true}, null, 2)
-            : `已停止会话 ${session}`,
+            ? stringifySafeJson({session, stopped: true}, 2)
+            : sanitizeTerminalText(`已停止会话 ${session}`),
         );
       } catch (err) {
         reportError(err, argv);
@@ -441,7 +455,7 @@ export async function runCli(
 
         if (argv.json) {
           stdout(
-            JSON.stringify(
+            stringifySafeJson(
               {
                 online: Boolean(current),
                 session,
@@ -451,7 +465,6 @@ export async function runCli(
                 sessions: rows,
                 ...(warnings.length ? {warnings} : {}),
               },
-              null,
               2,
             ),
           );
@@ -460,19 +473,25 @@ export async function runCli(
 
         if (current) {
           stdout(
-            `session=${session} status=running pid=${current.pid} socket=${current.socketPath ?? '-'} version=${current.version ?? '-'}`,
+            sanitizeTerminalText(
+              `session=${session} status=running pid=${current.pid} socket=${current.socketPath ?? '-'} version=${current.version ?? '-'}`,
+            ),
           );
           if (browser) {
             stdout(
-              `browser: ${browser.connected ? `connected (${browser.mode}, ${browser.pages} pages)` : 'disconnected'}`,
+              sanitizeTerminalText(
+                `browser: ${browser.connected ? `connected (${browser.mode}, ${browser.pages} pages)` : 'disconnected'}`,
+              ),
             );
           }
         } else {
           stdout(
-            `session=${session} status=stopped (run 'browsercli start' to launch)`,
+            sanitizeTerminalText(
+              `session=${session} status=stopped (run 'browsercli start' to launch)`,
+            ),
           );
         }
-        for (const w of warnings) console.warn(w);
+        for (const w of warnings) console.warn(sanitizeTerminalText(w));
       } catch (err) {
         reportError(err, argv);
       }
@@ -507,7 +526,7 @@ export async function runCli(
           action: argv.action as string | undefined,
           arg: argv.arg as string | undefined,
         });
-        stdout(JSON.stringify(res, null, 2));
+        stdout(stringifySafeJson(res, 2));
       } catch (err) {
         reportError(err, argv);
       }
