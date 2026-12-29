@@ -180,7 +180,7 @@ browsercli get_network_request 12                                  # 请求详�
 browsercli get_network_request 12 --fullBody
 browsercli get_network_request 12 --includeSecrets                 # 确需核查凭据头时显式输出 cookie/authorization 原文
 browsercli get_network_request 12 --json | jq 'del(.requestHeaders)' # 仅关注响应状态与内容时剔除请求头
-browsercli get_network_request 12 --requestFilePath artifacts/req.bin --responseFilePath artifacts/res.json
+browsercli get_network_request 12 --requestFilePath artifacts/req.bin --responseFilePath artifacts/res.json # 请求体按字节保存，确认空体写空文件，缺失或无法核实 multipart 长度时失败并保护原文件
 browsercli get_request_initiator 12                                # ★ 发起者 JS 调用栈：定位签名生成代码
 browsercli clear_network_requests
 browsercli mock_network "https://example.com/app.js*" --body ./patched/app.js     # 用本地文件替换响应
@@ -268,6 +268,8 @@ browsercli debugger_disable                                     # 恢复页面�
 
 ```bash
 browsercli evaluate_script "document.title"
+browsercli evaluate_script "() => prompt('name')" --dialogAction '' # 提交空字符串。省略该参数时查看 events.dialogOpened，再用 handle_dialog 回答
+# events.documentNavigated=true 表示主文档已替换，须重新 take_snapshot。同文档跳转后，仍在页面中的节点可沿用 UID。
 browsercli evaluate_script "async (el) => el.innerText" --args 1_4
 browsercli evaluate_script --sourcePath ./probe.js --format script
 browsercli evaluate_script "() => window.__data" --frameId <frameId> --filePath artifacts/data.json

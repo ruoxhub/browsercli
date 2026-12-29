@@ -207,7 +207,7 @@
 
 ### `get_network_request` — get_network_request
 
-**Description:** 按 reqid 获取网络请求详情（含响应体）；必须提供 reqid。
+**Description:** 按 reqid 获取网络请求详情（含响应体）。requestFilePath 按原始字节导出请求体，确认空体时写入空文件，数据缺失时保留已有文件。
 
 **Parameters:**
 
@@ -343,7 +343,7 @@
 
 ### `evaluate_script` — evaluate_script
 
-**Description:** 在页面上执行 JavaScript（支持 inline function 或本地 sourcePath 文件，支持按 function / script 模式解释、传入元素 uid args、处理执行期间弹窗及保存到文件）。
+**Description:** 在页面上执行 JavaScript（支持 inline function 或本地 sourcePath 文件，支持按 function / script 模式解释、传入元素 uid args 及保存到文件）。未指定 dialogAction 时返回待处理的弹窗，空字符串会提交空回答。
 
 **Parameters:**
 

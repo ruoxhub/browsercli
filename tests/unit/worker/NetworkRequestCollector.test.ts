@@ -5,13 +5,43 @@
  */
 
 import assert from 'node:assert';
+import {EventEmitter} from 'node:events';
 import {describe, it} from 'node:test';
 
 import type {Page, Request} from 'patchright';
 
 import {NetworkRequestCollector} from '../../../src/worker/collectors.js';
+import {createFakeBrowserPage} from '../helpers/fakeBrowserFixtures.js';
 
 describe('NetworkRequestCollector', () => {
+  it('does not infer an empty body when concurrent requests have the same method and URL', async () => {
+    const collector = new NetworkRequestCollector();
+    const cdp = Object.assign(new EventEmitter(), {
+      send: async () => undefined,
+      detach: async () => undefined,
+    });
+    const page = createFakeBrowserPage({
+      context: () => ({newCDPSession: async () => cdp}),
+    });
+    collector.attachToPage(page);
+    await new Promise(resolve => setImmediate(resolve));
+    const url = 'http://localhost/form';
+    for (const hasPostData of [false, true]) {
+      cdp.emit('Network.requestWillBeSent', {
+        request: {url, method: 'POST', hasPostData},
+        initiator: {type: 'script'},
+      });
+    }
+    for (let index = 0; index < 2; index++) {
+      page.emit('request', {method: () => 'POST', url: () => url});
+    }
+    assert.deepEqual(
+      collector.getData(page).map(entry => entry.emptyBody),
+      [false, false],
+    );
+    collector.dispose();
+  });
+
   it('prunes async parent stacks from cdp initiator events', async () => {
     const collector = new NetworkRequestCollector();
     const handlers = new Map<string, (...args: unknown[]) => void>();
@@ -124,7 +154,11 @@ describe('NetworkRequestCollector', () => {
         newCDPSession: async () => ({
           on: () => undefined,
           off: () => undefined,
-          send: async () => ({frameTree: {frame: {id: 'main-1'}}}),
+          send: async (method: string) => {
+            if (method === 'Page.enable')
+              throw new Error('Page domain unavailable');
+            return {frameTree: {frame: {id: 'main-1'}}};
+          },
           detach: async () => undefined,
         }),
       }),

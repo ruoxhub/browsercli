@@ -54,6 +54,95 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
     await server.close();
   });
 
+  it('exports binary and empty request bodies byte for byte', async () => {
+    const {envCtx} = session;
+    const target = path.join(envCtx.artifactsDir, 'request.bin');
+    for (const bytes of [[0, 255, 128, 65], []]) {
+      const url = '/api/sign?payload=bytes' + bytes.length;
+      await runCliJson(
+        [
+          'evaluate_script',
+          `async () => (await fetch('${url}', {method:'POST', body:new Uint8Array(${JSON.stringify(bytes)})})).status`,
+        ],
+        envCtx,
+      );
+      const list = await runCliJson(
+        ['list_network_requests', '--urlFilter', url],
+        envCtx,
+      );
+      const {requests} = getStructured(list).data as {
+        requests: Array<{reqid: number}>;
+      };
+      assert.equal(requests.length, 1);
+      await runCliJson(
+        [
+          'get_network_request',
+          String(requests[0].reqid),
+          '--requestFilePath',
+          target,
+        ],
+        envCtx,
+      );
+      assert.deepEqual(fs.readFileSync(target), Buffer.from(bytes));
+    }
+  });
+
+  it('protects existing files when a multipart upload omits file bytes', async () => {
+    const {envCtx} = session;
+    const target = path.join(envCtx.artifactsDir, 'upload.bin');
+    const files = ['one.bin', 'two.bin'].map(name =>
+      path.join(envCtx.artifactsDir, name),
+    );
+    fs.writeFileSync(target, 'original');
+    for (const file of files) fs.writeFileSync(file, path.basename(file));
+    await runCliJson(['navigate_page', `${server.baseUrl}/form`], envCtx);
+    try {
+      await runCliJson(
+        ['upload_file', '#file-input', '--filePaths', JSON.stringify(files)],
+        envCtx,
+      );
+      const upload = await runCliJson(
+        [
+          'evaluate_script',
+          `async () => {
+            const form = new FormData();
+            for (const file of document.querySelector('#file-input').files) form.append('file', file);
+            const response = await fetch('/api/sign?payload=files', {method:'POST', body:form});
+            return (await response.json()).body;
+          }`,
+        ],
+        envCtx,
+      );
+      const body = getEvalValue(upload) as string;
+      assert.match(body, /\r\none\.bin\r\n/);
+      assert.match(body, /\r\ntwo\.bin\r\n/);
+      const list = await runCliJson(
+        ['list_network_requests', '--urlFilter', 'payload=files'],
+        envCtx,
+      );
+      const {requests} = getStructured(list).data as {
+        requests: Array<{reqid: number}>;
+      };
+      const result = await runCli(
+        [
+          'get_network_request',
+          String(requests[0].reqid),
+          '--requestFilePath',
+          target,
+        ],
+        envCtx,
+      );
+      if (result.status === 0) {
+        assert.equal(fs.readFileSync(target, 'utf-8'), body);
+      } else {
+        assert.match(result.stdout + result.stderr, /请求体/);
+        assert.equal(fs.readFileSync(target, 'utf-8'), 'original');
+      }
+    } finally {
+      await runCliJson(['navigate_page', server.baseUrl], envCtx);
+    }
+  });
+
   it('F9 & F28: covers anti-debug (2) and evaluate_script (functions, UID args, allowAnyFrame, timeout)', async () => {
     const envCtx = session.envCtx;
 

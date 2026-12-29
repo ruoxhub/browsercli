@@ -73,6 +73,7 @@ export interface NetworkPageServices {
   readonly id: string;
   getNetworkRequests(includePreserved?: boolean): HTTPRequest[];
   getNetworkRequestById(reqid: number): HTTPRequest;
+  hasEmptyRequestBody?(reqid: number, request: HTTPRequest): boolean;
   getNetworkRequestStableId(request: unknown): number;
   clearNetworkRequests(): void;
   getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined;

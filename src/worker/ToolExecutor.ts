@@ -175,7 +175,8 @@ export class ToolExecutor {
         const response = await this.concurrencyQueue.run(
           tool.concurrency,
           pageKey,
-          async () => await this.runTool(tool, params!, toolName, targetPage),
+          async () =>
+            await this.runTool(tool, params!, toolName, targetPage, signal),
           signal,
         );
 
@@ -315,6 +316,7 @@ export class ToolExecutor {
     params: Record<string, unknown>,
     toolName: string,
     targetPage?: BrowserPage,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const accumulator = new ToolResponseAccumulator();
     const context = this.session.toToolContext(targetPage);
@@ -322,7 +324,7 @@ export class ToolExecutor {
     try {
       if (isPageToolDefinition(tool)) {
         await tool.handler(
-          {params: params as never, page: targetPage},
+          {params: params as never, page: targetPage, signal},
           accumulator as Response,
           context,
         );

@@ -147,6 +147,7 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
       method: () => 'POST',
       resourceType: () => 'xhr',
       postData: () => '{"hello":"world"}',
+      postDataBuffer: () => Buffer.from('{"hello":"world"}'),
       headers: () => ({'content-type': 'application/json'}),
       response: async () => ({
         status: () => 200,
@@ -180,5 +181,34 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
     assert.equal(result.data.responseSavedPath, respFile);
     assert.equal(await readFile(reqFile, 'utf-8'), '{"hello":"world"}');
     assert.equal(await readFile(respFile, 'utf-8'), '{"result":42}');
+  });
+
+  it('preserves the existing file when raw request bytes are unavailable or incomplete', async () => {
+    const target = path.join(tmpDir, 'preserve.bin');
+    await writeFile(target, 'existing');
+    for (const raw of [null, Buffer.from([0xff])]) {
+      const request = {
+        url: () => 'http://localhost/upload',
+        method: () => 'POST',
+        resourceType: () => 'fetch',
+        postData: () => '�',
+        postDataBuffer: () => raw,
+        headers: () => ({'content-length': '2'}),
+        response: async () => null,
+      };
+      const network = new NetworkModule({
+        getNetworkRequestById: () => request,
+        getRequestInitiator: () => undefined,
+      } as unknown as NetworkPageServices);
+      const result = await network.getRequest({
+        reqid: 1,
+        requestFilePath: target,
+      });
+      assert.equal(await readFile(target, 'utf-8'), 'existing');
+      assert.equal(result.success, false);
+      assert.match(result.message, /请求体/);
+      const preview = await network.getRequest({reqid: 1});
+      assert.equal(preview.data.postData, '�');
+    }
   });
 });

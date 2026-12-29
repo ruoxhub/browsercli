@@ -41,7 +41,11 @@ describe('SessionContext dispose page ownership', () => {
     const cdpSession = {
       on: () => undefined,
       off: () => undefined,
-      send: async () => ({frameTree: {frame: {id: 'main'}}}),
+      send: async (method: string) => {
+        if (method === 'Page.enable')
+          throw new Error('Page domain unavailable');
+        return {frameTree: {frame: {id: 'main'}}};
+      },
       detach: async () => undefined,
     };
     const isoContext = {
