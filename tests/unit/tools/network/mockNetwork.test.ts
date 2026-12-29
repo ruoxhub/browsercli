@@ -6,7 +6,14 @@
 
 import {createFakeBrowserPage} from '../../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
-import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {
+  link,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
@@ -141,7 +148,7 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
     assert.equal(data.removedCount, 2);
   });
 
-  it('NetworkModule.getRequest saves requestFilePath and responseFilePath independently', async () => {
+  function createNetworkModule() {
     const request = {
       url: () => 'https://api.example.com/submit',
       method: () => 'POST',
@@ -167,7 +174,50 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
       getWebSocketConnectionById: () => ({connection: {}, frames: []}) as never,
       getWebSocketStableId: () => 0,
     } as unknown as NetworkPageServices;
-    const networkModule = new NetworkModule(services);
+    return new NetworkModule(services);
+  }
+
+  it('rejects conflicting request and response destinations before writing either body', async () => {
+    const networkModule = createNetworkModule();
+    const target = path.join(tmpDir, 'same.bin');
+    const alias = path.join(tmpDir, 'alias.bin');
+    await writeFile(target, 'keep');
+    await link(target, alias);
+    for (const destination of [
+      {responseFilePath: target},
+      {saveTo: target},
+      {responseFilePath: tmpDir + '/./same.bin'},
+      {saveTo: path.relative(process.cwd(), target)},
+      {responseFilePath: alias},
+    ]) {
+      const result = await networkModule.getRequest({
+        reqid: 5,
+        requestFilePath: target,
+        ...destination,
+      });
+      assert.equal(await readFile(target, 'utf-8'), 'keep');
+      assert.equal(result.success, false);
+      assert.match(result.message, /同一文件/);
+    }
+  });
+
+  it('rejects a shared destination via a directory link before creating a new file', async () => {
+    const directory = await mkdtemp(path.join(tmpDir, 'real-'));
+    const alias = path.join(tmpDir, 'alias-dir');
+    await symlink(directory, alias, 'junction');
+    const target = path.join(directory, 'new.bin');
+    const result = await createNetworkModule().getRequest({
+      reqid: 5,
+      requestFilePath: target,
+      saveTo: path.join(alias, 'new.bin'),
+    });
+    assert.equal(result.success, false);
+    assert.match(result.message, /同一文件/);
+    await assert.rejects(readFile(target), {code: 'ENOENT'});
+  });
+
+  it('NetworkModule.getRequest saves requestFilePath and responseFilePath independently', async () => {
+    const networkModule = createNetworkModule();
 
     const reqFile = path.join(tmpDir, 'nested', 'req.json');
     const respFile = path.join(tmpDir, 'nested', 'resp.json');
