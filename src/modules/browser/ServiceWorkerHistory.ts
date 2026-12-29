@@ -4,7 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import {createToolError, ErrorCodes} from '../../utils/errors.js';
-import {sanitizeNetworkHeaders} from '../network/NetworkModule.js';
+import {
+  isExtensionRequest,
+  sanitizeNetworkHeaders,
+} from '../network/NetworkModule.js';
 import type {
   GetNetworkRequestParams,
   ListNetworkRequestsParams,
@@ -87,7 +90,18 @@ export class ServiceWorkerHistory {
     const key = origin.runId + ':' + requestId;
     this.append(reqid, {...origin, ...event, reqid}, key);
   }
+  responseReceived(runId: number, requestId: string, statusCode: number) {
+    this.updateRequest(runId, requestId, {statusCode});
+  }
   requestFinished(
+    runId: number,
+    requestId: string,
+    result?: {statusCode?: number; failure?: string},
+  ) {
+    if (result) this.updateRequest(runId, requestId, result);
+    this.pending.delete(runId + ':' + requestId);
+  }
+  private updateRequest(
     runId: number,
     requestId: string,
     result: {statusCode?: number; failure?: string},
@@ -95,7 +109,6 @@ export class ServiceWorkerHistory {
     const key = runId + ':' + requestId;
     const id = this.pending.get(key);
     if (id === undefined) return;
-    this.pending.delete(key);
     const entry = this.entries.get(id);
     if (!entry) return;
     Object.assign(entry.data, result);
@@ -221,6 +234,8 @@ export class ServiceWorkerHistory {
         stack: _stack,
         ...request
       } = this.request(serviceWorkerId, {reqid: id});
+      if (!options.includeExtensionRequests && isExtensionRequest(request.url))
+        continue;
       if (
         options.resourceTypes?.length &&
         !options.resourceTypes.some(t => t === request.resourceType)

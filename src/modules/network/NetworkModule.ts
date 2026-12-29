@@ -16,8 +16,8 @@
  * - 不 import `worker/` 或 `tools/`，避免循环依赖。
  */
 
-import {mkdir, stat, writeFile} from 'node:fs/promises';
-import {basename, dirname, relative} from 'node:path';
+import {mkdir, readlink, stat, writeFile} from 'node:fs/promises';
+import {basename, dirname, isAbsolute, relative, sep} from 'node:path';
 
 import type {HTTPRequest} from '../../third_party/index.js';
 
@@ -51,23 +51,38 @@ const DEFAULT_WAIT_TIMEOUT_MS = 5000;
 const WAIT_POLL_INTERVAL_MS = 50;
 const DEFAULT_GET_BODY_LENGTH = 300;
 
+function allowMissing(error: NodeJS.ErrnoException): undefined {
+  if (error.code === 'ENOENT') return undefined;
+  throw error;
+}
+
+/** 保留相对链接中的 ..，让文件系统先跟随前面的目录链接再回到上级目录。 */
+async function linkTarget(file: string): Promise<string | undefined> {
+  const target = await readlink(file).catch(allowMissing);
+  if (!target || isAbsolute(target)) return target;
+  return dirname(file) + sep + target;
+}
+
 /** 文件尚未创建时也要识别经目录软链接指向同一位置的路径。 */
 async function sameDestination(
   first: string,
   second: string,
 ): Promise<boolean> {
   if (!relative(first, second)) return true;
-  try {
-    const [left, right] = await Promise.all([
-      stat(first, {bigint: true}),
-      stat(second, {bigint: true}),
-    ]);
-    return left.dev === right.dev && left.ino === right.ino;
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    if (!basename(first) || basename(first) !== basename(second)) return false;
-    return sameDestination(dirname(first), dirname(second));
-  }
+  const [left, right] = await Promise.all([
+    stat(first, {bigint: true}).catch(allowMissing),
+    stat(second, {bigint: true}).catch(allowMissing),
+  ]);
+  if (left && right) return left.dev === right.dev && left.ino === right.ino;
+  if (left || right) return false;
+  const [firstTarget, secondTarget] = await Promise.all([
+    linkTarget(first),
+    linkTarget(second),
+  ]);
+  if (firstTarget || secondTarget)
+    return sameDestination(firstTarget ?? first, secondTarget ?? second);
+  if (!basename(first) || basename(first) !== basename(second)) return false;
+  return sameDestination(dirname(first), dirname(second));
 }
 
 /** Patchright 按 UTF-8 解码 postData()，且上传文件的字节可能从 postDataBuffer() 中缺失。 */
@@ -141,15 +156,17 @@ export function sanitizeNetworkHeaders(
 const NO_ACTIVE_PAGE_MESSAGE =
   '当前无活跃页面，请先通过 new_page 或 select_page 创建/选择页面';
 
+export function isExtensionRequest(url: string): boolean {
+  return url.startsWith('chrome-extension://');
+}
+
 function filterExtensionRequests(
   requests: HTTPRequest[],
   includeExtensionRequests = false,
 ): HTTPRequest[] {
   return includeExtensionRequests
     ? requests
-    : requests.filter(
-        request => !request.url().startsWith('chrome-extension://'),
-      );
+    : requests.filter(request => !isExtensionRequest(request.url()));
 }
 
 function sleep(ms: number): Promise<void> {

@@ -362,6 +362,55 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
     }
   });
 
+  it('honors output format precedence for deprecated commands and early validation errors', async t => {
+    const dir = await fs.promises.mkdtemp(
+      path.join(os.tmpdir(), 'cli-errors-'),
+    );
+    t.after(() => fs.promises.rm(dir, {recursive: true, force: true}));
+    await fs.promises.writeFile(
+      path.join(dir, 'config.json'),
+      '{"outputFormat":"json"}',
+    );
+    const cli = fileURLToPath(
+      new URL('../../../src/cli/bin/browsercli.js', import.meta.url),
+    );
+    const failure = async (args: string[], format?: string) => {
+      const env = {
+        ...process.env,
+        BROWSERCLI_CONFIG_DIR: dir,
+        BROWSERCLI_NO_CONFIG_DISCOVERY: 'false',
+        BROWSERCLI_OUTPUT_FORMAT: format,
+      };
+      return promisify(execFile)(process.execPath, [cli, ...args], {env}).then(
+        () => assert.fail('Expected CLI failure'),
+        error => {
+          assert.equal(error.code, 1);
+          return String(error.stderr);
+        },
+      );
+    };
+    for (const args of [['step_into'], ['call', 'step_into']]) {
+      const stderr = await failure(args, 'json');
+      assert.equal(JSON.parse(stderr).error.code, 'COMMAND_DEPRECATED');
+    }
+    const invalid = ['--session', 'invalid/session', 'list_pages'];
+    assert.match(
+      JSON.parse(await failure(invalid)).error.message,
+      /Invalid session/,
+    );
+    assert.match(await failure(invalid, 'md'), /^Error/);
+    const badFormat = await failure(
+      ['list_pages', '--output-format', 'bad'],
+      'json',
+    );
+    assert.equal(JSON.parse(badFormat).error.code, 'VALIDATION_ERROR');
+    assert.match(await failure(['step_into', '--toon'], 'json'), /^Error/);
+    assert.match(
+      JSON.parse(await failure([...invalid, '--json'], 'md')).error.message,
+      /Invalid session/,
+    );
+  });
+
   it('reports COMMAND_DEPRECATED for retired commands (open/close/list/kill-all/browser)', async () => {
     for (const [cmd, expected] of [
       ['open', 'browsercli start'],

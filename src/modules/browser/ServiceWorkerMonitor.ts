@@ -265,7 +265,14 @@ export class ServiceWorkerMonitor {
           headers: Record<string, string>;
         };
         const initiator = event.initiator as {stack?: unknown};
-        this.history.requestStarted(origin(), String(event.requestId), {
+        const requestId = String(event.requestId);
+        // Redirects reuse the request ID and carry the previous response here.
+        const redirect = event.redirectResponse as {status: number} | undefined;
+        if (redirect)
+          this.history.requestFinished(run.runId, requestId, {
+            statusCode: redirect.status,
+          });
+        this.history.requestStarted(origin(), requestId, {
           url: request.url,
           method: request.method,
           requestHeaders: request.headers,
@@ -275,9 +282,14 @@ export class ServiceWorkerMonitor {
         });
       });
       router.on(sessionId, 'Network.responseReceived', event => {
-        this.history.requestFinished(run.runId, String(event.requestId), {
-          statusCode: (event.response as {status: number}).status,
-        });
+        this.history.responseReceived(
+          run.runId,
+          String(event.requestId),
+          (event.response as {status: number}).status,
+        );
+      });
+      router.on(sessionId, 'Network.loadingFinished', event => {
+        this.history.requestFinished(run.runId, String(event.requestId));
       });
       router.on(sessionId, 'Network.loadingFailed', event => {
         this.history.requestFinished(run.runId, String(event.requestId), {

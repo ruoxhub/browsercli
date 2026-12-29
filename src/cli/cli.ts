@@ -49,6 +49,7 @@ import {
   type DaemonLike,
 } from './daemonClient.js';
 import {DEPRECATED_HINTS} from './deprecatedHints.js';
+import {isOutputFormat} from './formatResponse.js';
 import {
   buildBrowserConnectOptions,
   hasExplicitBrowserFlags,
@@ -211,27 +212,17 @@ export async function runCli(
       ? () => deps.connect!(session, spawnFlags)
       : () => defaultConnect(session, spawnFlags, daemonDir);
 
-  const jsonRequested = (argv?: Record<string, unknown>): boolean => {
-    if (!argv) {
-      return (
-        cliArgs.includes('--json') ||
-        cliArgs.some(
-          (arg, i) =>
-            /^--output(?:-f|F)ormat(=json)?$/.test(arg) &&
-            (arg.endsWith('=json') || cliArgs[i + 1] === 'json'),
-        )
-      );
-    }
+  const jsonRequested = (argv: Record<string, unknown>): boolean => {
+    const flags = extractControlFlags(argv);
+    // An invalid format can itself be the validation error. Use the next valid preference.
+    if (!isOutputFormat(flags.outputFormat)) flags.outputFormat = undefined;
     try {
-      return (
-        resolveOutputFormat(extractControlFlags(argv), config.outputFormat) ===
-        'json'
-      );
+      return resolveOutputFormat(flags, config.outputFormat) === 'json';
     } catch {
       return argv.json === true;
     }
   };
-  const reportError = (err: unknown, argv?: Record<string, unknown>): void => {
+  const reportError = (err: unknown, argv: Record<string, unknown>): void => {
     exitCode = 1;
     if (jsonRequested(argv)) {
       const code =
@@ -277,10 +268,11 @@ export async function runCli(
     .wrap(120)
     .exitProcess(false)
     .fail((msg, err) => {
+      const argv = y.parsed ? y.parsed.argv : {};
       if (err) {
-        reportError(err);
+        reportError(err, argv);
       } else if (msg) {
-        reportError(new CliError(msg, 'VALIDATION_ERROR'));
+        reportError(new CliError(msg, 'VALIDATION_ERROR'), argv);
       }
     });
 
@@ -527,14 +519,15 @@ export async function runCli(
     y.command(
       deprecated,
       false,
-      b => b.strict(false),
-      () => {
+      b => addToolControlOptions(b).strict(false),
+      argv => {
         reportError(
           new CliError(
             `命令 '${deprecated}' 已废弃，请改用 '${replacement}'。`,
             'COMMAND_DEPRECATED',
             [`请使用替代命令: ${replacement}`],
           ),
+          argv,
         );
       },
     );

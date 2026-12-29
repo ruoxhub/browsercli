@@ -187,6 +187,7 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
       {responseFilePath: target},
       {saveTo: target},
       {responseFilePath: tmpDir + '/./same.bin'},
+      {responseFilePath: tmpDir + '/missing/../same.bin'},
       {saveTo: path.relative(process.cwd(), target)},
       {responseFilePath: alias},
     ]) {
@@ -214,6 +215,46 @@ describe('mock_network, remove_network_mock & request/response file paths', () =
     assert.equal(result.success, false);
     assert.match(result.message, /同一文件/);
     await assert.rejects(readFile(target), {code: 'ENOENT'});
+  });
+
+  it('rejects dangling file links to the other export before creating either file', async t => {
+    const dir = await mkdtemp(path.join(tmpDir, 'dangling-'));
+    const target = path.join(dir, 'request.bin');
+    const relativeLink = path.join(dir, 'relative.bin');
+    const absoluteLink = path.join(dir, 'absolute.bin');
+    const alias = path.join(tmpDir, 'dangling-dir');
+    await symlink(dir, alias, 'junction');
+    try {
+      await symlink('request.bin', relativeLink, 'file');
+      await symlink(relativeLink, absoluteLink, 'file');
+    } catch (error) {
+      if (process.platform === 'win32' && error.code === 'EPERM')
+        return t.skip(
+          'File symlinks require Windows Developer Mode or privilege',
+        );
+      throw error;
+    }
+    const cases = [
+      {requestFilePath: target, responseFilePath: relativeLink},
+      {requestFilePath: absoluteLink, saveTo: target},
+      {requestFilePath: path.join(alias, 'request.bin'), saveTo: absoluteLink},
+    ];
+    if (process.platform !== 'win32') {
+      const child = await mkdtemp(path.join(dir, 'child-'));
+      const viaParent = path.join(tmpDir, 'via-parent.bin');
+      await symlink(child, path.join(tmpDir, 'child-alias'), 'dir');
+      await symlink('child-alias/../request.bin', viaParent, 'file');
+      cases.push({requestFilePath: target, responseFilePath: viaParent});
+    }
+    for (const paths of cases) {
+      const result = await createNetworkModule().getRequest({
+        reqid: 5,
+        ...paths,
+      });
+      assert.equal(result.success, false);
+      assert.match(result.message, /同一文件/);
+      await assert.rejects(readFile(target), {code: 'ENOENT'});
+    }
   });
 
   it('NetworkModule.getRequest saves requestFilePath and responseFilePath independently', async () => {

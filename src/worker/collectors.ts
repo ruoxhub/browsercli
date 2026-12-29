@@ -190,6 +190,7 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
 
   protected attachListeners(page: Page, navigations: TrackedRequest[][]): void {
     const idGenerator = this.idGenerators.get(page)!;
+    let networkReady = false;
     const pending = new Map<
       string,
       Array<Pick<TrackedRequest, 'initiator' | 'emptyBody'>>
@@ -211,7 +212,8 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
         request: req,
         ...metadata,
       };
-      if (!metadata) {
+      // Network.enable 完成前的页面请求可能没有 CDP 事件，不能消费后续同 URL 请求的空体证据。
+      if (!metadata && networkReady) {
         const waiting = awaitingCdp.get(key);
         if (waiting) {
           waiting.count++;
@@ -232,7 +234,7 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
     page
       .context()
       .newCDPSession(page)
-      .then(client => {
+      .then(async client => {
         if (this._onRequestHandlers.get(page) !== onRequest) {
           void client.detach().catch(() => undefined);
           return;
@@ -271,6 +273,7 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
               });
               return;
             }
+            if (!networkReady) return;
             const {method, url, hasPostData, postDataEntries, postData} =
               event.request;
             const key = `${method}:${url}`;
@@ -313,9 +316,8 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
         };
         client.on('Network.requestWillBeSent', onCdpRequest);
         this._cdpRequestListeners.set(page, onCdpRequest);
-        client.send('Network.enable').catch(() => {
-          /* ignore */
-        });
+        await client.send('Network.enable');
+        networkReady = true;
       })
       .catch(() => {
         /* ignore */

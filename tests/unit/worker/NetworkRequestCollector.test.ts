@@ -9,7 +9,7 @@ import {EventEmitter} from 'node:events';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {describe, it} from 'node:test';
+import {describe, it, type TestContext} from 'node:test';
 
 import type {Page, Request} from 'patchright';
 
@@ -23,23 +23,33 @@ import {
 describe('NetworkRequestCollector', () => {
   const url = 'http://localhost/form';
   const emitRequest = (page: EventEmitter) =>
-    page.emit('request', {method: () => 'POST', url: () => url});
+    page.emit('request', {
+      method: () => 'POST',
+      url: () => url,
+      resourceType: () => 'fetch',
+      headers: () => ({}),
+      postData: () => null,
+      postDataBuffer: () => null,
+      response: async () => null,
+    });
   const emitMetadata = (cdp: EventEmitter, hasPostData: boolean) =>
     cdp.emit('Network.requestWillBeSent', {
       request: {url, method: 'POST', hasPostData},
       initiator: {type: 'script'},
     });
 
-  function createCdp() {
+  function createCdp(enable?: Promise<void>) {
     return Object.assign(new EventEmitter(), {
-      send: async () => undefined,
+      send: async (method: string) => {
+        if (method === 'Network.enable') await enable;
+      },
       detach: async () => undefined,
     });
   }
 
-  async function startCollection() {
+  async function startCollection(enable?: Promise<void>) {
     const collector = new NetworkRequestCollector();
-    let cdp = createCdp();
+    let cdp = createCdp(enable);
     const page = createFakeBrowserPage({
       context: () => ({newCDPSession: async () => cdp}),
     });
@@ -55,31 +65,16 @@ describe('NetworkRequestCollector', () => {
     return {page, cdp, collector, reconnect};
   }
 
-  it('does not use late empty-body metadata for a later POST to the same URL', async t => {
-    const {page, cdp, collector} = await startCollection();
-    t.after(() => collector.dispose());
+  async function assertExportPreserved(
+    t: TestContext,
+    page: Page,
+    collector: NetworkRequestCollector,
+    reqid: number,
+  ) {
     const dir = await mkdtemp(path.join(tmpdir(), 'request-body-'));
     t.after(() => rm(dir, {recursive: true, force: true}));
     const target = path.join(dir, 'existing.bin');
     await writeFile(target, 'keep');
-    const request = {
-      method: () => 'POST',
-      url: () => url,
-      resourceType: () => 'fetch',
-      headers: () => ({}),
-      postData: () => null,
-      postDataBuffer: () => null,
-      response: async () => null,
-    };
-    page.emit('request', {...request});
-    cdp.emit('Network.requestWillBeSent', {
-      request: {url, method: 'POST', postDataEntries: [{bytes: ''}]},
-      initiator: {type: 'script'},
-    });
-    page.emit('request', {...request});
-    emitMetadata(cdp, true);
-    assert.equal(collector.getById(page, 1)?.emptyBody, true);
-    assert.equal(collector.getById(page, 1)?.initiator?.type, 'script');
     const network = new NetworkModule(
       createFakeNetworkPageServices({
         getNetworkRequestById: (id: number) =>
@@ -89,12 +84,43 @@ describe('NetworkRequestCollector', () => {
       }),
     );
     const result = await network.getRequest({
-      reqid: 2,
+      reqid,
       requestFilePath: target,
     });
-    assert.equal(await readFile(target, 'utf-8'), 'keep');
+    assert.equal(await readFile(target, 'utf8'), 'keep');
     assert.equal(result.success, false);
     assert.match(result.message, /请求体/);
+  }
+
+  it('preserves an unknown POST during startup when a later POST is empty', async t => {
+    let ready: () => void;
+    const enabled = new Promise<void>(resolve => {
+      ready = resolve;
+    });
+    const {page, cdp, collector} = await startCollection(enabled);
+    t.after(() => collector.dispose());
+    emitRequest(page);
+    ready();
+    await new Promise(resolve => setImmediate(resolve));
+    emitMetadata(cdp, false);
+    emitRequest(page);
+    await assertExportPreserved(t, page, collector, 1);
+    assert.equal(collector.getById(page, 2)?.emptyBody, true);
+  });
+
+  it('does not use late empty-body metadata for a later POST to the same URL', async t => {
+    const {page, cdp, collector} = await startCollection();
+    t.after(() => collector.dispose());
+    emitRequest(page);
+    cdp.emit('Network.requestWillBeSent', {
+      request: {url, method: 'POST', postDataEntries: [{bytes: ''}]},
+      initiator: {type: 'script'},
+    });
+    emitRequest(page);
+    emitMetadata(cdp, true);
+    assert.equal(collector.getById(page, 1)?.emptyBody, true);
+    assert.equal(collector.getById(page, 1)?.initiator?.type, 'script');
+    await assertExportPreserved(t, page, collector, 2);
   });
 
   for (const {events, expected} of [
