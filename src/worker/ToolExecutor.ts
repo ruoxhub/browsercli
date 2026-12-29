@@ -92,7 +92,12 @@ export class ToolExecutor {
 
   constructor(options: ToolExecutorOptions) {
     this.session = options.session;
-    this.processor = options.processor ?? new ToolResponseProcessor();
+    this.processor =
+      options.processor ??
+      new ToolResponseProcessor({
+        maxSizeBytes: () =>
+          options.session.sessionConfig.resolved.outputMaxSize,
+      });
     this.telemetry = options.telemetry ?? new ToolTelemetry(options.session);
     this.healthTracker = options.healthTracker ?? options.session.healthTracker;
     this.prerequisiteChecker =
