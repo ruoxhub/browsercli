@@ -118,11 +118,20 @@ export function createIsolatedWorkspace(
   envOverrides?: NodeJS.ProcessEnv,
 ): IsolatedWorkspace {
   const repoRoot = getRepoRoot();
-  const cliBin = path.join(repoRoot, 'build', 'src', 'cli', 'bin', 'browsercli.js');
+  const cliBin = path.join(
+    repoRoot,
+    'build',
+    'src',
+    'cli',
+    'bin',
+    'browsercli.js',
+  );
   const daemonEntry = path.join(repoRoot, 'build', 'src', 'index.js');
 
   const safePrefix = sanitizePrefix(prefix);
-  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), `bcli-e2e-${safePrefix}-`));
+  const rootDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), `bcli-e2e-${safePrefix}-`),
+  );
   const workspaceDir = path.join(rootDir, 'ws');
   const configDir = path.join(rootDir, 'cfg');
   const daemonDir = path.join(rootDir, 'daemon');

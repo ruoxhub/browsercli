@@ -106,8 +106,7 @@ describe('target collector tools', () => {
           {} as never,
         ),
       (err: unknown) =>
-        err instanceof ToolError &&
-        /BrowserTargetInspector/.test(err.message),
+        err instanceof ToolError && /BrowserTargetInspector/.test(err.message),
     );
   });
 });

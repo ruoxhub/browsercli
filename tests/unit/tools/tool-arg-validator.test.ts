@@ -11,7 +11,6 @@ import {validateToolInput} from '../../../src/tools/tool-arg-validator.js';
 import {zod} from '../../../src/third_party/index.js';
 import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
 
-
 function validateTool(
   toolName: string,
   rawArgs: Record<string, unknown>,

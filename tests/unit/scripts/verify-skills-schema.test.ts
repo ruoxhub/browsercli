@@ -297,8 +297,7 @@ browsercli create_hook --type fetch \\
     });
 
     it('strictly rejects invalid enum values', () => {
-      const md =
-        'browsercli create_hook --type cookie --action invalidAction';
+      const md = 'browsercli create_hook --type cookie --action invalidAction';
       const errors = validateMarkdownContent('test.md', md, toolDefs);
       assert.strictEqual(errors.length, 1);
       assert.strictEqual(errors[0]!.type, 'invalid_enum');

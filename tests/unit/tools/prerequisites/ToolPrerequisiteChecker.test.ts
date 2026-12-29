@@ -13,11 +13,14 @@ import {PageHealthTracker} from '../../../../src/worker/context/PageHealthTracke
 
 describe('ToolPrerequisiteChecker', () => {
   it('throws BROWSER_REQUIRED when browser is connected requirement fails', () => {
-    const checker = new ToolPrerequisiteChecker({
-      isBrowserConnected: () => false,
-      getBrowserContext: () => null,
-      getSelectedPage: () => null,
-    }, new PageHealthTracker());
+    const checker = new ToolPrerequisiteChecker(
+      {
+        isBrowserConnected: () => false,
+        getBrowserContext: () => null,
+        getSelectedPage: () => null,
+      },
+      new PageHealthTracker(),
+    );
 
     assert.throws(
       () => checker.check('click', {browser: 'connected'}),
@@ -31,20 +34,26 @@ describe('ToolPrerequisiteChecker', () => {
   });
 
   it('passes when browser: connected and browser is available', () => {
-    const checker = new ToolPrerequisiteChecker({
-      isBrowserConnected: () => true,
-      getBrowserContext: () => ({}),
-      getSelectedPage: () => null,
-    }, new PageHealthTracker());
+    const checker = new ToolPrerequisiteChecker(
+      {
+        isBrowserConnected: () => true,
+        getBrowserContext: () => ({}),
+        getSelectedPage: () => null,
+      },
+      new PageHealthTracker(),
+    );
 
     assert.doesNotThrow(() => checker.check('click', {browser: 'connected'}));
   });
 
   it('throws PAGE_REQUIRED when page: selected and no page is selected', () => {
-    const checker = new ToolPrerequisiteChecker({
-      isBrowserConnected: () => true,
-      getSelectedPage: () => null,
-    }, new PageHealthTracker());
+    const checker = new ToolPrerequisiteChecker(
+      {
+        isBrowserConnected: () => true,
+        getSelectedPage: () => null,
+      },
+      new PageHealthTracker(),
+    );
 
     assert.throws(
       () => checker.check('click', {page: 'selected'}),
@@ -58,9 +67,12 @@ describe('ToolPrerequisiteChecker', () => {
   });
 
   it('passes when page: selected and page exists', () => {
-    const checker = new ToolPrerequisiteChecker({
-      getSelectedPage: () => ({url: () => 'https://example.test'}),
-    }, new PageHealthTracker());
+    const checker = new ToolPrerequisiteChecker(
+      {
+        getSelectedPage: () => ({url: () => 'https://example.test'}),
+      },
+      new PageHealthTracker(),
+    );
 
     assert.doesNotThrow(() =>
       checker.check('click', {page: 'selected'}, undefined, {
@@ -71,7 +83,11 @@ describe('ToolPrerequisiteChecker', () => {
   });
 
   it('throws FRAME_REQUIRED when frame: selected and no frame is selected', () => {
-    const targetPage = {id: 'p1', rawPage: {}, getSelectedFrameOrNull: () => null};
+    const targetPage = {
+      id: 'p1',
+      rawPage: {},
+      getSelectedFrameOrNull: () => null,
+    };
     const checker = new ToolPrerequisiteChecker(
       {getSelectedPage: () => ({url: () => 'https://example.test'})},
       new PageHealthTracker(),
@@ -89,7 +105,11 @@ describe('ToolPrerequisiteChecker', () => {
   });
 
   it('passes when frame: selected and frame exists', () => {
-    const targetPage = {id: 'p1', rawPage: {}, getSelectedFrameOrNull: () => ({})};
+    const targetPage = {
+      id: 'p1',
+      rawPage: {},
+      getSelectedFrameOrNull: () => ({}),
+    };
     const checker = new ToolPrerequisiteChecker(
       {getSelectedPage: () => ({url: () => 'https://example.test'})},
       new PageHealthTracker(),
@@ -105,7 +125,10 @@ describe('ToolPrerequisiteChecker', () => {
     const targetPage = {
       id: 'p1',
       rawPage: {},
-      getExistingDebugger: () => ({isPaused: () => true, getPausedState: () => ({callFrames: []})}),
+      getExistingDebugger: () => ({
+        isPaused: () => true,
+        getPausedState: () => ({callFrames: []}),
+      }),
     };
     const checker = new ToolPrerequisiteChecker(
       {getSelectedPage: () => ({url: () => 'https://example.test'})},
@@ -113,7 +136,8 @@ describe('ToolPrerequisiteChecker', () => {
     );
 
     assert.throws(
-      () => checker.check('click', {debugger: 'running'}, undefined, targetPage),
+      () =>
+        checker.check('click', {debugger: 'running'}, undefined, targetPage),
       (error: unknown) => {
         assert.ok(error instanceof ToolError);
         assert.equal(error.code, ErrorCodes.DEBUGGER_PAUSED);
@@ -133,7 +157,10 @@ describe('ToolPrerequisiteChecker', () => {
     const targetPage = {
       id: 'p1',
       rawPage: {},
-      getExistingDebugger: () => ({isPaused: () => false, getPausedState: () => null}),
+      getExistingDebugger: () => ({
+        isPaused: () => false,
+        getPausedState: () => null,
+      }),
     };
     const checker = new ToolPrerequisiteChecker(
       {getSelectedPage: () => ({url: () => 'https://example.test'})},
@@ -165,7 +192,10 @@ describe('ToolPrerequisiteChecker', () => {
     const targetPage = {
       id: 'p1',
       rawPage: {},
-      getExistingDebugger: () => ({isPaused: () => false, getPausedState: () => null}),
+      getExistingDebugger: () => ({
+        isPaused: () => false,
+        getPausedState: () => null,
+      }),
     };
     const checker = new ToolPrerequisiteChecker(
       {getSelectedPage: () => ({url: () => 'https://example.test'})},
@@ -173,7 +203,13 @@ describe('ToolPrerequisiteChecker', () => {
     );
 
     assert.throws(
-      () => checker.check('evaluate_on_callframe', {debugger: 'paused'}, undefined, targetPage),
+      () =>
+        checker.check(
+          'evaluate_on_callframe',
+          {debugger: 'paused'},
+          undefined,
+          targetPage,
+        ),
       (error: unknown) => {
         assert.ok(error instanceof ToolError);
         assert.equal(error.code, ErrorCodes.DEBUGGER_NOT_PAUSED);
@@ -192,7 +228,10 @@ describe('ToolPrerequisiteChecker', () => {
     const targetPage = {
       id: 'p1',
       rawPage: {},
-      getExistingDebugger: () => ({isPaused: () => true, getPausedState: () => ({callFrames: []})}),
+      getExistingDebugger: () => ({
+        isPaused: () => true,
+        getPausedState: () => ({callFrames: []}),
+      }),
     };
     const checker = new ToolPrerequisiteChecker(
       {getSelectedPage: () => ({url: () => 'https://example.test'})},
@@ -200,7 +239,12 @@ describe('ToolPrerequisiteChecker', () => {
     );
 
     assert.doesNotThrow(() =>
-      checker.check('evaluate_on_callframe', {debugger: 'paused'}, undefined, targetPage),
+      checker.check(
+        'evaluate_on_callframe',
+        {debugger: 'paused'},
+        undefined,
+        targetPage,
+      ),
     );
   });
 
@@ -211,27 +255,43 @@ describe('ToolPrerequisiteChecker', () => {
     const targetPageRunning = {
       id: 'p1',
       rawPage: {},
-      getExistingDebugger: () => ({isPaused: () => false, getPausedState: () => null}),
+      getExistingDebugger: () => ({
+        isPaused: () => false,
+        getPausedState: () => null,
+      }),
     };
     const checkerRunning = new ToolPrerequisiteChecker(
       pageContext,
       new PageHealthTracker(),
     );
     assert.doesNotThrow(() =>
-      checkerRunning.check('list_scripts', {debugger: 'available'}, undefined, targetPageRunning),
+      checkerRunning.check(
+        'list_scripts',
+        {debugger: 'available'},
+        undefined,
+        targetPageRunning,
+      ),
     );
 
     const targetPagePaused = {
       id: 'p1',
       rawPage: {},
-      getExistingDebugger: () => ({isPaused: () => true, getPausedState: () => ({callFrames: []})}),
+      getExistingDebugger: () => ({
+        isPaused: () => true,
+        getPausedState: () => ({callFrames: []}),
+      }),
     };
     const checkerPaused = new ToolPrerequisiteChecker(
       pageContext,
       new PageHealthTracker(),
     );
     assert.doesNotThrow(() =>
-      checkerPaused.check('list_scripts', {debugger: 'available'}, undefined, targetPagePaused),
+      checkerPaused.check(
+        'list_scripts',
+        {debugger: 'available'},
+        undefined,
+        targetPagePaused,
+      ),
     );
   });
 
@@ -289,9 +349,12 @@ describe('ToolPrerequisiteChecker', () => {
   });
 
   it('handles legacy prerequisites array requiresPage', () => {
-    const checker = new ToolPrerequisiteChecker({
-      getSelectedPage: () => null,
-    }, new PageHealthTracker());
+    const checker = new ToolPrerequisiteChecker(
+      {
+        getSelectedPage: () => null,
+      },
+      new PageHealthTracker(),
+    );
 
     assert.throws(
       () =>

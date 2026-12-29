@@ -170,15 +170,20 @@ describe(
       });
 
       const session = new SessionContext();
-      const manager = await session.getOrCreateBrowserPage(page).ensureDebugger();
+      const manager = await session
+        .getOrCreateBrowserPage(page)
+        .ensureDebugger();
 
       // Pause the debugger without enabling any page-eval path.
       await manager.pause();
       await waitFor(() => manager.isPaused());
 
-      const checker = new ToolPrerequisiteChecker({
-        getSelectedPage: () => page,
-      }, new PageHealthTracker());
+      const checker = new ToolPrerequisiteChecker(
+        {
+          getSelectedPage: () => page,
+        },
+        new PageHealthTracker(),
+      );
 
       const startedAt = performance.now();
       assert.throws(
@@ -210,7 +215,9 @@ describe(
       await page.goto(fixtureUrl);
 
       const session = new SessionContext();
-      const manager = await session.getOrCreateBrowserPage(page).ensureDebugger();
+      const manager = await session
+        .getOrCreateBrowserPage(page)
+        .ensureDebugger();
       await manager.pause();
       await waitFor(() => manager.isPaused());
       await manager.resume();

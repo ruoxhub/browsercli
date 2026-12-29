@@ -6,7 +6,10 @@
 
 import {zod} from '../../../../src/third_party/index.js';
 import {ToolCategory} from '../../../../src/tools/categories.js';
-import {definePageTool, defineTool} from '../../../../src/tools/ToolDefinition.js';
+import {
+  definePageTool,
+  defineTool,
+} from '../../../../src/tools/ToolDefinition.js';
 
 export const frameFunctionFixture = definePageTool({
   name: 'frame_function_fixture',

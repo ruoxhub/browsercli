@@ -230,7 +230,11 @@ export async function spawnCliWatch(
       for (const line of stdout.split(/\r?\n/)) {
         if (line.startsWith('[stream] ')) {
           const payload = tryParseJson(line.slice('[stream] '.length));
-          if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          if (
+            payload &&
+            typeof payload === 'object' &&
+            !Array.isArray(payload)
+          ) {
             events.push(payload as Record<string, unknown>);
           }
         } else {

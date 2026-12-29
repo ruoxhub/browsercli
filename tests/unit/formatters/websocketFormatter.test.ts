@@ -46,11 +46,7 @@ describe('decodeWsPayload', () => {
 });
 
 describe('analyzeWebSocketFramesV2', () => {
-  const frame = (
-    opcode: number,
-    payloadData: string,
-    index: number,
-  ) => ({
+  const frame = (opcode: number, payloadData: string, index: number) => ({
     requestId: `r${index}`,
     direction: 'received' as const,
     timestamp: 1700000000000 + index,
@@ -61,7 +57,11 @@ describe('analyzeWebSocketFramesV2', () => {
   it('keeps one binary message type in a single group despite changing payloads', () => {
     // Same shape, only the id byte differs — the old head4B key split these apart.
     const frames = Array.from({length: 5}, (_, i) =>
-      frame(2, Buffer.from([0x0a, 0x08, i, 0x12, 0x02, 0x41, 0x42]).toString('base64'), i),
+      frame(
+        2,
+        Buffer.from([0x0a, 0x08, i, 0x12, 0x02, 0x41, 0x42]).toString('base64'),
+        i,
+      ),
     );
 
     const summary = analyzeWebSocketFramesV2(frames, 1, 'wss://example.com');

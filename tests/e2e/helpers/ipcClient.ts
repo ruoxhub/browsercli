@@ -61,7 +61,11 @@ export async function connectIpc(
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new Error(`IPC connect timed out (${connectTimeoutMs}ms): ${socketPath}`));
+      reject(
+        new Error(
+          `IPC connect timed out (${connectTimeoutMs}ms): ${socketPath}`,
+        ),
+      );
     }, connectTimeoutMs);
 
     socket.once('connect', () => {

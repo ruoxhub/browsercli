@@ -29,11 +29,7 @@ describe('WasmCollector', () => {
       off: () => undefined,
       on: () => undefined,
     } as unknown as Page;
-    const collector = new WasmCollector(
-      () => page,
-      {} as never,
-      {} as never,
-    );
+    const collector = new WasmCollector(() => page, {} as never, {} as never);
 
     await collector.collect({
       url: 'https://example.test/wasm',
@@ -95,11 +91,7 @@ describe('WasmCollector', () => {
       off: () => undefined,
       on: () => undefined,
     } as unknown as Page;
-    const collector = new WasmCollector(
-      () => page,
-      {} as never,
-      {} as never,
-    );
+    const collector = new WasmCollector(() => page, {} as never, {} as never);
 
     const result = await collector.collect({
       url: 'https://example.test/runtime-wasm',
@@ -159,11 +151,7 @@ describe('WasmCollector', () => {
       off: () => undefined,
       on: () => undefined,
     } as unknown as Page;
-    const collector = new WasmCollector(
-      () => page,
-      {} as never,
-      {} as never,
-    );
+    const collector = new WasmCollector(() => page, {} as never, {} as never);
 
     const first = await collector.collect({
       url: 'https://example.test/a',
@@ -239,7 +227,9 @@ describe('WasmCollector', () => {
             result: {
               value: {
                 modules: [],
-                events: [{id: 'evt_override', type: 'instantiate', timestamp: 9}],
+                events: [
+                  {id: 'evt_override', type: 'instantiate', timestamp: 9},
+                ],
               },
             },
           };
@@ -260,6 +250,9 @@ describe('WasmCollector', () => {
     );
     const refreshed = await nullDefaultCollector.refreshFromPage(overridePage);
     assert.equal(refreshed.addedEvents, 1);
-    assert.equal(nullDefaultCollector.getRuntimeEvents()[0]?.id, 'evt_override');
+    assert.equal(
+      nullDefaultCollector.getRuntimeEvents()[0]?.id,
+      'evt_override',
+    );
   });
 });
