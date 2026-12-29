@@ -42,6 +42,9 @@ class FakeDaemon implements DaemonLike {
   calls: Array<{method: string; params?: Record<string, unknown>}> = [];
   busyFailures = 0;
   busyMessages: string[] = [];
+  subscribeError?: Error;
+  streamEventsOnInvoke: DaemonEvent[] = [];
+  private eventHandlers: Array<(ev: DaemonEvent) => void> = [];
 
   constructor(
     private readonly tools: ToolMeta[],
@@ -54,9 +57,14 @@ class FakeDaemon implements DaemonLike {
   ): Promise<T> {
     this.calls.push({method, params});
     if (method === 'tools.list') return {tools: this.tools} as T;
-    if (method === 'subscribe')
+    if (method === 'subscribe') {
+      if (this.subscribeError) throw this.subscribeError;
       return {subscribed: params?.channels ?? []} as T;
+    }
     if (method === 'tool.invoke') {
+      for (const ev of this.streamEventsOnInvoke) {
+        this.emit(ev);
+      }
       if (this.busyFailures > 0) {
         this.busyFailures--;
         throw new Error(this.busyMessages.shift() ?? '[WORKER_BUSY] busy');
@@ -66,8 +74,15 @@ class FakeDaemon implements DaemonLike {
     return {} as T;
   }
 
-  onEvent(_cb: (ev: DaemonEvent) => void): () => void {
-    return () => undefined;
+  emit(ev: DaemonEvent): void {
+    for (const h of this.eventHandlers) h(ev);
+  }
+
+  onEvent(cb: (ev: DaemonEvent) => void): () => void {
+    this.eventHandlers.push(cb);
+    return () => {
+      this.eventHandlers = this.eventHandlers.filter(h => h !== cb);
+    };
   }
   close(): void {
     // noop
@@ -277,5 +292,62 @@ describe('toolInvoke', () => {
       if (prevEnv === undefined) delete process.env.BROWSERCLI_OUTPUT_FORMAT;
       else process.env.BROWSERCLI_OUTPUT_FORMAT = prevEnv;
     }
+  });
+
+  it('sanitizes --watch stream events and subscribe warnings', async () => {
+    const FORBIDDEN_TERMINAL_RE =
+      // eslint-disable-next-line no-control-regex
+      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202A-\u202E\u2066-\u2069]/;
+    const isWellFormed = (s: string): boolean =>
+      (s as string & {isWellFormed(): boolean}).isWellFormed();
+
+    const daemon = new FakeDaemon(SAMPLE_TOOLS, {ok: true});
+    daemon.streamEventsOnInvoke = [
+      {
+        channel: 'hook.sample',
+        payload: {
+          text: '\x1b[31mevil\x1b[0m\x1b]52;c;YWJj\x07\x9b31mC1\x9b0m\u202Ebidi\uD800',
+        },
+        ts: 1,
+      },
+    ];
+
+    const streams: string[] = [];
+    const warns: string[] = [];
+    await invokeTool({
+      toolName: 'my_tool',
+      rawFlags: {},
+      controlFlags: {watch: true},
+      connect: async () => daemon,
+      onStream: line => streams.push(line),
+      onWarn: line => warns.push(line),
+    });
+
+    assert.equal(streams.length, 1);
+    assert.ok(streams[0].startsWith('[stream] '));
+    assert.equal(isWellFormed(streams[0]), true);
+    assert.equal(FORBIDDEN_TERMINAL_RE.test(streams[0]), false);
+    assert.equal(streams[0].includes('\x1b'), false);
+    assert.equal(warns.length, 0);
+
+    const failDaemon = new FakeDaemon(SAMPLE_TOOLS, {ok: true});
+    failDaemon.subscribeError = new Error(
+      '\x1b[31msubscribe boom\x1b[0m \x1b]0;t\x07 \u202E \uDC00',
+    );
+    const failWarns: string[] = [];
+    await invokeTool({
+      toolName: 'my_tool',
+      rawFlags: {},
+      controlFlags: {watch: true},
+      connect: async () => failDaemon,
+      onWarn: line => failWarns.push(line),
+    });
+
+    assert.equal(failWarns.length, 1);
+    assert.ok(failWarns[0].startsWith('[watch] '));
+    assert.equal(isWellFormed(failWarns[0]), true);
+    assert.equal(FORBIDDEN_TERMINAL_RE.test(failWarns[0]), false);
+    assert.equal(failWarns[0].includes('\x1b'), false);
+    assert.match(failWarns[0], /subscribe boom/);
   });
 });

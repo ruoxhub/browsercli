@@ -492,4 +492,112 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
       assert.equal(data.stopped, true);
     });
   });
+
+  it('sanitizes untrusted error messages, yargs failures, and JSON stdout while preserving CLI-owned styling', async () => {
+    const FORBIDDEN_TERMINAL_RE =
+      // eslint-disable-next-line no-control-regex
+      /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202A-\u202E\u2066-\u2069]/;
+    const isWellFormed = (s: string): boolean =>
+      (s as string & {isWellFormed(): boolean}).isWellFormed();
+
+    // 1. Tool failure error (reportError CliError path)
+    const capToolErr = createCapture();
+    const failCode = await runCli(
+      ['evaluate_script', '--function', '() => 1'],
+      {
+        ...capToolErr.deps,
+        connect: async () => ({
+          async request<T>(): Promise<T> {
+            return {
+              structuredContent: {
+                success: false,
+                message:
+                  '\x1b[31mPAGE_ERR\x1b[0m\x1b]52;c;YWJj\x07\x9b31mC1\x9b0m\u202E\uD800\x1b',
+              },
+            } as T;
+          },
+          onEvent: () => () => undefined,
+          close: () => undefined,
+        }),
+      },
+    );
+    assert.equal(failCode, 1);
+    const errText = capToolErr.err.join('\n');
+    assert.equal(isWellFormed(errText), true);
+    assert.equal(FORBIDDEN_TERMINAL_RE.test(errText), false);
+    assert.equal(errText.includes('\x1b'), false);
+    assert.match(errText, /PAGE_ERR/);
+
+    // 2. Unexpected thrown Error (reportError non-CliError path) + CLI-owned ANSI styling preserved
+    const styledErrs: string[] = [];
+    const throwCode = await runCli(
+      ['evaluate_script', '--function', '() => 1'],
+      {
+        stdout: () => undefined,
+        stderr: msg => styledErrs.push(`\x1b[31m${msg}\x1b[0m`),
+        exit: () => undefined,
+        connect: async () => ({
+          async request<T>(): Promise<T> {
+            throw new Error('\x1b]0;hijack\x1b\\boom\x1bP+q\x1b\\\u202E\uDC00');
+          },
+          onEvent: () => () => undefined,
+          close: () => undefined,
+        }),
+      },
+    );
+    assert.equal(throwCode, 1);
+    assert.equal(styledErrs.length, 1);
+    // CLI-owned red color wrapper is intact, while inner payload has zero untrusted escapes
+    assert.ok(styledErrs[0].startsWith('\x1b[31mError: '));
+    assert.ok(styledErrs[0].endsWith('\x1b[0m'));
+    const inner = styledErrs[0].slice('\x1b[31m'.length, -'\x1b[0m'.length);
+    assert.equal(isWellFormed(inner), true);
+    assert.equal(FORBIDDEN_TERMINAL_RE.test(inner), false);
+    assert.equal(inner.includes('\x1b'), false);
+    assert.match(inner, /boom/);
+
+    // 3. yargs .fail() validation error path
+    const capYargs = createCapture();
+    const yargsCode = await runCli(
+      ['evaluate_script', '--output-format', '\x1b[31mbad\x1b[0m\u202E\uD800'],
+      capYargs.deps,
+    );
+    assert.equal(yargsCode, 1);
+    const yargsErr = capYargs.err.join('\n');
+    assert.equal(isWellFormed(yargsErr), true);
+    assert.equal(FORBIDDEN_TERMINAL_RE.test(yargsErr), false);
+    assert.equal(yargsErr.includes('\x1b'), false);
+
+    // 4. JSON stdout path
+    const capJson = createCapture();
+    const jsonCode = await runCli(
+      ['evaluate_script', '--function', '() => 1', '--json'],
+      {
+        ...capJson.deps,
+        connect: async () => ({
+          async request<T>(): Promise<T> {
+            return {
+              structuredContent: {
+                success: true,
+                data: {raw: 'a\x7fb\x9bc\uD800'},
+              },
+            } as T;
+          },
+          onEvent: () => () => undefined,
+          close: () => undefined,
+        }),
+      },
+    );
+    assert.equal(jsonCode, 0);
+    const jsonOut = capJson.out.join('\n');
+    assert.equal(isWellFormed(jsonOut), true);
+    // eslint-disable-next-line no-control-regex
+    assert.equal(/[\x1b\x7f-\x9f]/.test(jsonOut), false);
+    assert.deepEqual(JSON.parse(jsonOut), {
+      structuredContent: {
+        success: true,
+        data: {raw: 'a\x7fb\x9bc\uFFFD'},
+      },
+    });
+  });
 });

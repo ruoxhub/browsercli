@@ -231,3 +231,102 @@ describe('observation and read-back warnings rendering', () => {
     assert.match(toon, /value_truncated/);
   });
 });
+
+describe('formatResponse terminal output sanitization', () => {
+  const FORBIDDEN_TERMINAL_RE =
+    // eslint-disable-next-line no-control-regex
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202A-\u202E\u2066-\u2069]/;
+
+  const isWellFormed = (s: string): boolean =>
+    (s as string & {isWellFormed(): boolean}).isWellFormed();
+
+  const adversarialPayload = {
+    structuredContent: {
+      success: true,
+      message:
+        '\x1b[31mFAKE\x1b[0m \x1b]52;c;YWJj\x07 \x1b]0;title\x1b\\ \u202Ertl\u2066 \uD800ok',
+      snapshot: {
+        snapshotId: 's1',
+        nodeCount: 1,
+        textOutline:
+          'uid=1_0 root "\x1bP+q544e\x1b\\\x1b_Ga=T\x1b\\\x1b^pm\x1b\\safe\x1b"',
+      },
+      consoleErrors: ['\x9b31mC1err\x9b0m \x00\x07\x7f\x85\uDC00'],
+      data: {
+        title: '\x9d0;osc8\x9c\x90dcs\x9c\x9fapc\x9c\x9epm\x9cHello\tWorld',
+        lone: 'a\uD800b',
+      },
+    },
+  };
+
+  it('sanitizes TOON output across message, snapshot, consoleErrors, and data', async () => {
+    const out = await formatToolResponse(
+      'evaluate_script',
+      adversarialPayload,
+      'toon',
+    );
+    assert.equal(isWellFormed(out), true);
+    assert.equal(FORBIDDEN_TERMINAL_RE.test(out), false);
+    assert.equal(out.includes('\x1b'), false);
+    assert.match(out, /FAKE/);
+    assert.match(out, /safe/);
+    assert.match(out, /C1err/);
+    assert.match(out, /Hello/);
+
+    const rawStr = renderStructuredAsToon(
+      'echo',
+      '\x1b[31mraw\x1b[0m\u202E\uD800',
+      String,
+    );
+    assert.equal(rawStr, 'raw\uFFFD');
+  });
+
+  it('sanitizes Markdown output including raw string responses', async () => {
+    const out = await formatToolResponse(
+      'evaluate_script',
+      adversarialPayload,
+      'md',
+    );
+    assert.equal(isWellFormed(out), true);
+    assert.equal(FORBIDDEN_TERMINAL_RE.test(out), false);
+    assert.equal(out.includes('\x1b'), false);
+    assert.match(out, /FAKE/);
+    assert.match(out, /safe/);
+    assert.match(out, /C1err/);
+
+    const rawStr = formatToolResponseAsMarkdown(
+      'echo',
+      '\x1b]52;c;YWJj\x07hi\u202E\uD800',
+    );
+    assert.equal(rawStr, 'hi\uFFFD');
+  });
+
+  it('keeps JSON output terminal-safe and losslessly round-trippable after surrogate normalization', async () => {
+    const input = {
+      structuredContent: {
+        success: true,
+        data: {
+          csi: '\x1b[31mred\x1b[0m',
+          delC1: 'a\x7fb\x80c\x9bd\x9fe',
+          bidi: 'x\u202Ey',
+          surrogate: 'bad\uD800end\uDC00',
+        },
+      },
+    };
+    const json = await formatToolResponse('evaluate_script', input, 'json');
+    assert.equal(isWellFormed(json), true);
+    // eslint-disable-next-line no-control-regex
+    assert.equal(/[\x1b\x7f-\x9f]/.test(json), false);
+    assert.deepEqual(JSON.parse(json), {
+      structuredContent: {
+        success: true,
+        data: {
+          csi: '\x1b[31mred\x1b[0m',
+          delC1: 'a\x7fb\x80c\x9bd\x9fe',
+          bidi: 'x\u202Ey',
+          surrogate: 'bad\uFFFDend\uFFFD',
+        },
+      },
+    });
+  });
+});
