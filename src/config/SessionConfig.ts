@@ -468,7 +468,11 @@ export function parseCliFlagArgs(
     if (valueKey) {
       let value: string | undefined = inlineValue;
       if (value === undefined) {
-        if (i + 1 >= args.length || args[i + 1].startsWith('-')) {
+        const next = args[i + 1];
+        const spec = SESSION_OPTION_SPECS[valueKey];
+        const isNegativeNumber =
+          spec.type === 'number' && next !== undefined && /^-\d/.test(next);
+        if (next === undefined || (next.startsWith('-') && !isNegativeNumber)) {
           console.warn(`[Config] 参数 ${rawArg} 缺少值，已忽略`);
           continue;
         }

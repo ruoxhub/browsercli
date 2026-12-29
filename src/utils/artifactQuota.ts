@@ -7,7 +7,9 @@
 import {lstatSync, readdirSync, unlinkSync, type Stats} from 'node:fs';
 import path from 'node:path';
 
-export const DEFAULT_ARTIFACT_MAX_SIZE_BYTES = 104_857_600;
+import {DEFAULT_OUTPUT_MAX_SIZE} from '../config/options.js';
+
+export const DEFAULT_ARTIFACT_MAX_SIZE_BYTES = DEFAULT_OUTPUT_MAX_SIZE;
 
 export interface ArtifactQuotaFsOps {
   readdirSync: (dirPath: string) => string[];
@@ -37,11 +39,6 @@ const DEFAULT_FS_OPS: ArtifactQuotaFsOps = {
   unlinkSync: filePath => unlinkSync(filePath),
 };
 
-function isIgnorableFsError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === 'ENOENT' || code === 'EACCES' || code === 'EPERM';
-}
-
 /**
  * Enforce an LRU byte quota on top-level regular files inside a managed directory.
  *
@@ -49,7 +46,7 @@ function isIgnorableFsError(error: unknown): boolean {
  * - Uses `lstatSync` and skips symlinks so external targets are never touched.
  * - Never deletes files in `protectedFiles` (matched by basename or resolved path).
  * - `maxSizeBytes <= 0` disables pruning (no-op).
- * - Silently tolerates `ENOENT` / `EACCES` / `EPERM` so callers are never blocked.
+ * - Best-effort silent tolerance: filesystem errors during eviction never block tool execution.
  */
 export function enforceDirectoryQuota(
   options: EnforceDirectoryQuotaOptions,
@@ -82,8 +79,8 @@ export function enforceDirectoryQuota(
   let entries: string[];
   try {
     entries = fsOps.readdirSync(resolvedDir);
-  } catch (error) {
-    if (isIgnorableFsError(error)) return;
+  } catch {
+    // Best-effort eviction: directory read errors must never block tool execution.
     return;
   }
 
@@ -95,8 +92,8 @@ export function enforceDirectoryQuota(
     let stat: Pick<Stats, 'isFile' | 'isSymbolicLink' | 'size' | 'mtimeMs'>;
     try {
       stat = fsOps.lstatSync(fullPath);
-    } catch (error) {
-      if (isIgnorableFsError(error)) continue;
+    } catch {
+      // Best-effort eviction: skip unreadable or concurrently removed entries.
       continue;
     }
 

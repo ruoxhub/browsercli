@@ -463,6 +463,10 @@ describe('SessionConfig (deep module interface)', () => {
         err => err instanceof SessionConfigError && err.code === 'VALIDATION',
       );
       assert.throws(
+        () => parseCliFlagArgs(['--idle-timeout-ms', '-1']),
+        err => err instanceof SessionConfigError && err.code === 'VALIDATION',
+      );
+      assert.throws(
         () => parseCliFlagArgs(['--idle-timeout-ms=1.5']),
         err => err instanceof SessionConfigError && err.code === 'VALIDATION',
       );

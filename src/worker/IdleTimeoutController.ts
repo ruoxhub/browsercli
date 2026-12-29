@@ -10,6 +10,8 @@ export interface IdleTimeoutControllerOptions {
   onIdle: () => void | Promise<void>;
 }
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 /**
  * DaemonSession 空闲超时控制器：
  * - `timeoutMs === 0` 时禁用；
@@ -60,19 +62,25 @@ export class IdleTimeoutController {
     this.clearTimer();
   }
 
-  private schedule(): void {
+  private schedule(remainingMs = this.timeoutMs): void {
     this.clearTimer();
-    if (this.timeoutMs <= 0 || this.disposed || this.triggered) return;
+    if (remainingMs <= 0 || this.disposed || this.triggered) return;
+    const delay = Math.min(remainingMs, MAX_TIMEOUT_MS);
+    const nextRemaining = remainingMs - delay;
     const handle = setTimeout(() => {
       this.timer = undefined;
       if (this.disposed || this.triggered) return;
+      if (nextRemaining > 0) {
+        this.schedule(nextRemaining);
+        return;
+      }
       if (this.isBusy()) {
-        this.schedule();
+        this.schedule(this.timeoutMs);
         return;
       }
       this.triggered = true;
       void Promise.resolve(this.onIdle()).catch(() => undefined);
-    }, this.timeoutMs);
+    }, delay);
     handle.unref?.();
     this.timer = handle;
   }

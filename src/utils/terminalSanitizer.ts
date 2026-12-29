@@ -101,14 +101,14 @@ export function normalizeWellFormedValue(
   if (seen.has(value)) {
     return value;
   }
-  if (typeof (value as {toJSON?: unknown}).toJSON === 'function') {
-    return normalizeWellFormedValue(
-      (value as {toJSON: () => unknown}).toJSON(),
-      seen,
-    );
-  }
   seen.add(value);
   try {
+    if (typeof (value as {toJSON?: unknown}).toJSON === 'function') {
+      return normalizeWellFormedValue(
+        (value as {toJSON: () => unknown}).toJSON(),
+        seen,
+      );
+    }
     if (Array.isArray(value)) {
       return value.map(item => normalizeWellFormedValue(item, seen));
     }

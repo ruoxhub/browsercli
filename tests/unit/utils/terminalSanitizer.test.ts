@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {
+  normalizeWellFormedValue,
   sanitizeJsonText,
   sanitizeTerminalText,
   stringifySafeJson,
@@ -123,5 +124,19 @@ describe('terminalSanitizer', () => {
     const out = sanitizeJsonText(raw);
     assert.equal(out, '{"a":"\\u007f\\u0080\\u009d\uFFFD"}');
     assert.deepEqual(JSON.parse(out), {a: '\x7f\x80\x9d\uFFFD'});
+  });
+
+  it('guards against self-recursive toJSON() without overflowing the stack', () => {
+    const hostile = {
+      value: 'ok\x7f',
+      toJSON() {
+        return this;
+      },
+    };
+    assert.equal(normalizeWellFormedValue(hostile), hostile);
+    const json = stringifySafeJson(hostile);
+    assert.equal(isWellFormed(json), true);
+    assert.ok(json.includes('\\u007f'));
+    assert.deepEqual(JSON.parse(json), {value: 'ok\x7f'});
   });
 });

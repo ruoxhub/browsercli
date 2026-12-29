@@ -160,4 +160,20 @@ describe('IdleTimeoutController', () => {
     t.mock.timers.tick(10_000);
     assert.equal(idleCalls, 0);
   });
+
+  it('does not overflow setTimeout when timeoutMs exceeds 32-bit signed max', async t => {
+    let idleCalls = 0;
+    const ctrl = new IdleTimeoutController({
+      timeoutMs: 3_000_000_000,
+      isBusy: () => false,
+      onIdle: () => {
+        idleCalls++;
+      },
+    });
+    t.after(() => ctrl.dispose());
+
+    ctrl.start();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(idleCalls, 0);
+  });
 });
