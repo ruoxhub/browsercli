@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {preparePageForLongScreenshot} from '../modules/screenshot/LongScreenshotEngine.js';
+import {captureWebp} from '../modules/screenshot/WebpScreenshot.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
@@ -53,7 +54,7 @@ function readPngDimensions(
  */
 export const takeScreenshot = definePageTool({
   name: 'take_screenshot',
-  description: `对页面或指定元素（uid / selector）进行截图，支持全页与导出文件。`,
+  description: `对页面或指定元素（uid / selector）进行截图，支持全页与导出文件。PNG 和 WebP 可保留透明背景。`,
   annotations: {
     title: '截图',
     category: ToolCategory.DEBUGGING,
@@ -67,8 +68,13 @@ export const takeScreenshot = definePageTool({
       .enum(['png', 'jpeg', 'webp'])
       .default('png')
       .describe('截图保存的格式类型。默认 "png"'),
+    omitBackground: zod
+      .boolean()
+      .optional()
+      .describe('将默认背景设为透明，支持 PNG 和 WebP，与 JPEG 互斥。'),
     quality: zod
       .number()
+      .int()
       .min(0)
       .max(100)
       .optional()
@@ -101,7 +107,14 @@ export const takeScreenshot = definePageTool({
     const format = request.params.format;
     const quality = format === 'png' ? undefined : request.params.quality;
     const timeoutMs = request.params.timeoutMs ?? DEFAULT_SCREENSHOT_TIMEOUT_MS;
-    const {uid, selector, fullPage} = request.params;
+    const {uid, selector, fullPage, omitBackground} = request.params;
+    if (omitBackground && format === 'jpeg') {
+      throw createToolError(
+        ErrorCodes.VALIDATION,
+        'JPEG does not support omitBackground. Use PNG or WebP.',
+        {toolName: 'take_screenshot'},
+      );
+    }
 
     if ((uid || selector) && fullPage) {
       throw createToolError(
@@ -140,28 +153,31 @@ export const takeScreenshot = definePageTool({
 
       let screenshot: Buffer | Uint8Array;
       try {
-        screenshot = await withDebuggerTrapBypass(
-          request.page,
-          async () =>
-            await withOperationTimeout(
-              target
-                ? target.locator.screenshot({
-                    type: format as 'png' | 'jpeg',
-                    quality,
-                    path: resolvedFilePath,
-                    timeout: timeoutMs,
-                  })
-                : page.screenshot({
-                    type: format as 'png' | 'jpeg',
-                    fullPage,
-                    quality,
-                    path: resolvedFilePath,
-                    timeout: timeoutMs,
-                  }),
-              '执行截图',
-              timeoutMs,
-            ),
-        );
+        screenshot = await withDebuggerTrapBypass(request.page, async () => {
+          if (format === 'webp') {
+            return captureWebp(page, {
+              locator: target?.locator,
+              quality,
+              omitBackground,
+              fullPage,
+              timeout: timeoutMs,
+            });
+          }
+          const options = {
+            type: format,
+            quality,
+            omitBackground,
+            timeout: timeoutMs,
+            path: resolvedFilePath,
+          };
+          return withOperationTimeout(
+            target
+              ? target.locator.screenshot(options)
+              : page.screenshot({...options, fullPage}),
+            '执行截图',
+            timeoutMs,
+          );
+        });
       } finally {
         if (cleanupSticky) {
           await cleanupSticky();
@@ -183,6 +199,8 @@ export const takeScreenshot = definePageTool({
       let base64Image: string | null = null;
 
       if (resolvedFilePath) {
+        if (format === 'webp')
+          await fs.promises.writeFile(resolvedFilePath, screenshotBuffer);
         savedPath = resolvedFilePath;
       } else if (screenshotBuffer.length >= 2_000_000) {
         // 大文件保存临时文件

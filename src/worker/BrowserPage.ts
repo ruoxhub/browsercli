@@ -330,7 +330,12 @@ export class BrowserPage implements ContextPage {
       this.createActionWindowProbe(exceptionCapture?.errors),
     );
     try {
-      return await helper.waitForEventsAfterAction(action, options);
+      return await helper.waitForEventsAfterAction(action, {
+        ...options,
+        onDialogHandled: dialog => {
+          if (this.dialog === dialog) this.clearDialog();
+        },
+      });
     } finally {
       await exceptionCapture?.stop();
     }
@@ -653,16 +658,20 @@ export class BrowserPage implements ContextPage {
 
   getLogpointManager(): LogpointManager {
     if (!this.logpointManager) {
-      this.logpointManager = new LogpointManager();
+      this.logpointManager = new LogpointManager(this.rawPage);
     }
     return this.logpointManager;
   }
 
-  async setLogpoints(desired: LogpointOptions[]): Promise<Logpoint[]> {
+  async setLogpoints(
+    desired: LogpointOptions[],
+    sourceMaps?: Record<string, string>,
+  ): Promise<Logpoint[]> {
     const debuggerManager = await this.ensureDebugger();
     return await this.getLogpointManager().setLogpoints(
       debuggerManager,
       desired,
+      sourceMaps,
     );
   }
 
@@ -710,6 +719,11 @@ export class BrowserPage implements ContextPage {
       throw new Error(`请求 ID ${reqid} 未找到`);
     }
     return found.request as unknown as HTTPRequest;
+  }
+
+  hasEmptyRequestBody(reqid: number, request: HTTPRequest): boolean {
+    const tracked = this.collectors.network.getById(this.rawPage, reqid);
+    return tracked?.request === request && tracked.emptyBody === true;
   }
 
   getNetworkRequestStableId(request: unknown): number {

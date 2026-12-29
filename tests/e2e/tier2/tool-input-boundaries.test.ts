@@ -18,11 +18,7 @@ import {
   startFixtureServer,
   type FixtureServerHandle,
 } from '../helpers/fixtureServer.js';
-import {
-  connectIpc,
-  IpcRpcError,
-  type IpcClient,
-} from '../helpers/ipcClient.js';
+import {connectIpc, IpcRpcError, type IpcClient} from '../helpers/ipcClient.js';
 
 interface ToolInvokeEnvelope {
   structuredContent?: {
@@ -119,12 +115,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
 
   it('F2 & F7: enforces PAGE_REQUIRED, PAGE_NOT_FOUND, unknown flags, and 16384 vs 16385 byte UTF-8 boundary', async () => {
     // 0 open pages -> PAGE_REQUIRED
-    await expectIpcError(
-      ipc,
-      'evaluate_script',
-      {function: '() => 1'},
-      ['PAGE_REQUIRED'],
-    );
+    await expectIpcError(ipc, 'evaluate_script', {function: '() => 1'}, [
+      'PAGE_REQUIRED',
+    ]);
 
     // Open initial page
     await invokeTool(ipc, 'new_page', {url: `${server.baseUrl}/`});
@@ -176,7 +169,10 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     if (res16385.structuredContent?._referenceOverValue === true) {
       assert.ok((res16385.structuredContent.totalBytes ?? 0) > 16384);
       assert.ok(res16385.structuredContent.artifactPath);
-      assert.equal(fs.existsSync(res16385.structuredContent.artifactPath), true);
+      assert.equal(
+        fs.existsSync(res16385.structuredContent.artifactPath),
+        true,
+      );
     } else {
       assert.equal(res16385.structuredContent?.data?.value, str16385Utf8);
       assert.equal(
@@ -215,33 +211,21 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     await invokeTool(ipc, 'navigate_page', {url: `${server.baseUrl}/`});
 
     // F9: anti-debug (2 tools)
-    await expectIpcError(
-      ipc,
-      'anti_anti_debug',
-      {features: ['badFeature']},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'anti_anti_debug',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'anti_anti_debug', {features: ['badFeature']}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'anti_anti_debug', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     const emptyAnti = await invokeTool(ipc, 'anti_anti_debug', {features: []});
     assert.equal(emptyAnti.structuredContent?.success, true);
 
-    await expectIpcError(
-      ipc,
-      'bypass_debugger',
-      {targets: ['setTimeout']},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'bypass_debugger',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'bypass_debugger', {targets: ['setTimeout']}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'bypass_debugger', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     const emptyBypass = await invokeTool(ipc, 'bypass_debugger', {targets: []});
     assert.equal(emptyBypass.structuredContent?.success, true);
 
@@ -283,12 +267,7 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       session,
       /Invalid values|badMode/i,
     );
-    await expectIpcError(
-      ipc,
-      'collect_code',
-      {url: 'not-a-url'},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'collect_code', {url: 'not-a-url'}, ['RUNTIME']);
     await expectIpcError(
       ipc,
       'collect_code',
@@ -312,12 +291,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     assert.equal(targetsOk.structuredContent?.success, true);
 
     await expectIpcError(ipc, 'dump_target_scripts', {}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'dump_target_scripts',
-      {targetId: ''},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'dump_target_scripts', {targetId: ''}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'dump_target_scripts',
@@ -326,36 +302,24 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     );
 
     // F11: console (2 tools)
-    await expectIpcError(
-      ipc,
-      'list_console_messages',
-      {pageSize: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'list_console_messages',
-      {pageIdx: -1},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'list_console_messages',
-      {pageIdx: 1.5},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'list_console_messages', {pageSize: 0}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'list_console_messages', {pageIdx: -1}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'list_console_messages', {pageIdx: 1.5}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'list_console_messages',
       {types: ['bogus_console_type']},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'list_console_messages',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'list_console_messages', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     const outOfRangeConsole = await invokeTool(ipc, 'list_console_messages', {
       pageIdx: 9999,
     });
@@ -423,12 +387,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['VALIDATION'],
     );
     for (const badSyntax of ['() => {', "'unterminated", '/* unclosed']) {
-      await expectIpcError(
-        ipc,
-        'evaluate_script',
-        {function: badSyntax},
-        ['VALIDATION'],
-      );
+      await expectIpcError(ipc, 'evaluate_script', {function: badSyntax}, [
+        'VALIDATION',
+      ]);
     }
     await expectIpcError(
       ipc,
@@ -470,14 +431,17 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     );
 
     // Timeout enforcement on isolated temp tab
-    const tmpTab = await invokeTool(ipc, 'new_page', {url: `${server.baseUrl}/`});
-    const tmpPageId = (tmpTab.structuredContent?.data as {pageId: string}).pageId;
+    const tmpTab = await invokeTool(ipc, 'new_page', {
+      url: `${server.baseUrl}/`,
+    });
+    const tmpPageId = (tmpTab.structuredContent?.data as {pageId: string})
+      .pageId;
     try {
       await expectIpcError(
         ipc,
         'evaluate_script',
         {function: '() => new Promise(() => {})', timeoutMs: 150},
-        ['RUNTIME'],
+        ['TIMEOUT'],
         /timed out/i,
       );
     } finally {
@@ -488,7 +452,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
   it('F12, F15, F16, F19, F21, F22 & F24: covers css, dialog, dom, frames, input, navigation, and page boundaries', async () => {
     // F19: frames (2 tools) & child-frame restrictions for F12/F16
     await invokeTool(ipc, 'navigate_page', {url: `${server.baseUrl}/iframe`});
-    await expectIpcError(ipc, 'list_frames', {pageId: '999'}, ['PAGE_NOT_FOUND']);
+    await expectIpcError(ipc, 'list_frames', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     await expectIpcError(ipc, 'select_frame', {}, ['VALIDATION']);
     await expectIpcError(ipc, 'select_frame', {frameIdx: -1}, ['VALIDATION']);
     await expectIpcError(ipc, 'select_frame', {frameIdx: 1.5}, ['VALIDATION']);
@@ -496,12 +462,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
 
     await invokeTool(ipc, 'select_frame', {frameIdx: 1});
     try {
-      await expectIpcError(
-        ipc,
-        'get_css_styles',
-        {selector: '#child-text'},
-        ['FRAME_REQUIRED'],
-      );
+      await expectIpcError(ipc, 'get_css_styles', {selector: '#child-text'}, [
+        'FRAME_REQUIRED',
+      ]);
       await expectIpcError(
         ipc,
         'reveal_in_devtools',
@@ -527,55 +490,32 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       {selector: '#status-text', pageIdx: -1},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'get_css_styles',
-      {selector: 'div[unclosed'},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'get_css_styles',
-      {uid: '999_999'},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'get_css_styles', {selector: 'div[unclosed'}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'get_css_styles', {uid: '999_999'}, ['RUNTIME']);
 
     await expectIpcError(ipc, 'query_dom', {selector: ''}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'query_dom',
-      {selector: 'button', limit: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'query_dom',
-      {selector: 'div[unclosed'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'query_dom', {selector: 'button', limit: 0}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'query_dom', {selector: 'div[unclosed'}, [
+      'VALIDATION',
+    ]);
     const missingDom = await invokeTool(ipc, 'query_dom', {
       selector: '#does-not-exist-999',
     });
     assert.equal(missingDom.structuredContent?.data, null);
 
-    await expectIpcError(
-      ipc,
-      'get_dom_structure',
-      {maxDepth: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'get_dom_structure',
-      {maxDepth: 1.5},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'find_clickable_elements',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'get_dom_structure', {maxDepth: 0}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'get_dom_structure', {maxDepth: 1.5}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'find_clickable_elements', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     const noClickables = await invokeTool(ipc, 'find_clickable_elements', {
       filterText: 'zzz_never_matches_999',
     });
@@ -587,19 +527,13 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       session,
       /Invalid values|dom/i,
     );
-    await expectIpcError(
-      ipc,
-      'take_snapshot',
-      {filePath: '../../escape.txt'},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'take_snapshot', {filePath: '../../escape.txt'}, [
+      'RUNTIME',
+    ]);
 
-    await expectIpcError(
-      ipc,
-      'reveal_in_devtools',
-      {selector: ''},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'reveal_in_devtools', {selector: ''}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'reveal_in_devtools',
@@ -612,12 +546,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       {selector: '#main-heading', durationMs: 30001},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'reveal_in_devtools',
-      {selector: 'div['},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'reveal_in_devtools', {selector: 'div['}, [
+      'VALIDATION',
+    ]);
     const revealMin = await invokeTool(ipc, 'reveal_in_devtools', {
       selector: '#main-heading',
       durationMs: 200,
@@ -626,12 +557,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
 
     // F15: dialog (1 tool) + blockedByDialog [PREREQUISITE]
     await expectIpcError(ipc, 'handle_dialog', {}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'handle_dialog',
-      {action: 'ignore'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'handle_dialog', {action: 'ignore'}, [
+      'VALIDATION',
+    ]);
     await expectCliNonZero(
       ['handle_dialog', '--action', 'ignore'],
       session,
@@ -647,23 +575,18 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     const dlgTab = await invokeTool(ipc, 'new_page', {
       url: `${server.baseUrl}/dialog`,
     });
-    const dlgPageId = (dlgTab.structuredContent?.data as {pageId: string}).pageId;
+    const dlgPageId = (dlgTab.structuredContent?.data as {pageId: string})
+      .pageId;
     try {
       // No dialog open -> NOT_FOUND
-      await expectIpcError(
-        ipc,
-        'handle_dialog',
-        {action: 'accept'},
-        ['NOT_FOUND'],
-      );
+      await expectIpcError(ipc, 'handle_dialog', {action: 'accept'}, [
+        'NOT_FOUND',
+      ]);
       // Open alert -> blockedByDialog tool returns PREREQUISITE until handled
       await invokeTool(ipc, 'click', {selector: '#btn-alert'});
-      await expectIpcError(
-        ipc,
-        'evaluate_script',
-        {function: '() => 1'},
-        ['PREREQUISITE'],
-      );
+      await expectIpcError(ipc, 'evaluate_script', {function: '() => 1'}, [
+        'PREREQUISITE',
+      ]);
       await invokeTool(ipc, 'handle_dialog', {action: 'accept'});
     } finally {
       await invokeTool(ipc, 'close_page', {pageId: dlgPageId});
@@ -694,20 +617,16 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     );
 
     await expectIpcError(ipc, 'press_key', {key: ''}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'press_key',
-      {key: 'NotARealKey999'},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'press_key', {key: 'NotARealKey999'}, [
+      'RUNTIME',
+    ]);
 
-    await expectIpcError(ipc, 'fill', {selector: '#name-input'}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'fill',
-      {selector: '#name-input', value: ''},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'fill', {selector: '#name-input'}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'fill', {selector: '#name-input', value: ''}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(ipc, 'fill', {value: 'abc'}, ['VALIDATION']);
     await expectIpcError(
       ipc,
@@ -722,18 +641,10 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['NOT_FOUND', 'TIMEOUT'],
     );
 
-    await expectIpcError(
-      ipc,
-      'fill_form',
-      {elements: []},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'fill_form',
-      {elements: [{value: 'x'}]},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'fill_form', {elements: []}, ['VALIDATION']);
+    await expectIpcError(ipc, 'fill_form', {elements: [{value: 'x'}]}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'fill_form',
@@ -741,18 +652,12 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['TIMEOUT', 'NOT_FOUND'],
     );
 
-    await expectIpcError(
-      ipc,
-      'upload_file',
-      {filePath: '/tmp/x.txt'},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'upload_file',
-      {selector: '#file-input'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'upload_file', {filePath: '/tmp/x.txt'}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'upload_file', {selector: '#file-input'}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'upload_file',
@@ -764,12 +669,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     await expectIpcError(ipc, 'hover', {selector: 'div['}, ['VALIDATION']);
     await expectIpcError(ipc, 'hover', {uid: '999_999'}, ['RUNTIME']);
 
-    await expectIpcError(
-      ipc,
-      'drag',
-      {fromSelector: '#drag-source'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'drag', {fromSelector: '#drag-source'}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'drag',
@@ -790,35 +692,25 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
 
     // Ambiguous selector on / (multiple <button> elements)
     await invokeTool(ipc, 'navigate_page', {url: `${server.baseUrl}/`});
-    await expectIpcError(
-      ipc,
-      'click',
-      {selector: 'button'},
-      ['ELEMENT_LOCATOR_AMBIGUOUS'],
-    );
-    await expectIpcError(
-      ipc,
-      'hover',
-      {selector: 'button'},
-      ['ELEMENT_LOCATOR_AMBIGUOUS'],
-    );
+    await expectIpcError(ipc, 'click', {selector: 'button'}, [
+      'ELEMENT_LOCATOR_AMBIGUOUS',
+    ]);
+    await expectIpcError(ipc, 'hover', {selector: 'button'}, [
+      'ELEMENT_LOCATOR_AMBIGUOUS',
+    ]);
 
     // F22: navigation (5 tools)
     await expectIpcError(ipc, 'select_page', {}, ['VALIDATION']);
     await expectIpcError(ipc, 'select_page', {pageIdx: -1}, ['VALIDATION']);
     await expectIpcError(ipc, 'select_page', {pageIdx: 1.5}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'select_page',
-      {pageIdx: 999},
-      ['NOT_FOUND', 'PAGE_NOT_FOUND'],
-    );
-    await expectIpcError(
-      ipc,
-      'select_page',
-      {pageId: 'nonexistent-999'},
-      ['NOT_FOUND', 'PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'select_page', {pageIdx: 999}, [
+      'NOT_FOUND',
+      'PAGE_NOT_FOUND',
+    ]);
+    await expectIpcError(ipc, 'select_page', {pageId: 'nonexistent-999'}, [
+      'NOT_FOUND',
+      'PAGE_NOT_FOUND',
+    ]);
 
     await expectIpcError(ipc, 'new_page', {url: ''}, ['VALIDATION']);
     await expectIpcError(
@@ -834,12 +726,7 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['RUNTIME'],
     );
 
-    await expectIpcError(
-      ipc,
-      'navigate_page',
-      {type: 'url'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'navigate_page', {type: 'url'}, ['VALIDATION']);
     await expectCliNonZero(
       ['navigate_page', '--type', 'jump'],
       session,
@@ -860,12 +747,10 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
 
     await expectIpcError(ipc, 'close_page', {}, ['VALIDATION']);
     await expectIpcError(ipc, 'close_page', {pageIdx: -1}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'close_page',
-      {pageIdx: 999},
-      ['RUNTIME', 'NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'close_page', {pageIdx: 999}, [
+      'RUNTIME',
+      'NOT_FOUND',
+    ]);
     // Quirk: closing the last remaining page protects it
     const listRes = await invokeTool(ipc, 'list_pages');
     const onlyPageId = (
@@ -883,18 +768,12 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
 
     // F24: page (5 tools)
     await invokeTool(ipc, 'navigate_page', {url: `${server.baseUrl}/form`});
-    await expectIpcError(
-      ipc,
-      'wait_for_element',
-      {selector: ''},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'wait_for_element',
-      {selector: 'div['},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'wait_for_element', {selector: ''}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'wait_for_element', {selector: 'div['}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'wait_for_element',
@@ -933,24 +812,13 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['VALIDATION'],
     );
 
-    await expectIpcError(
-      ipc,
-      'detect_captcha',
-      {action: 'solve'},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'detect_captcha',
-      {timeout: 999},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'detect_captcha',
-      {timeout: 300001},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'detect_captcha', {action: 'solve'}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'detect_captcha', {timeout: 999}, ['VALIDATION']);
+    await expectIpcError(ipc, 'detect_captcha', {timeout: 300001}, [
+      'VALIDATION',
+    ]);
     const minCap = await invokeTool(ipc, 'detect_captcha', {
       action: 'detect',
       timeout: 1000,
@@ -964,24 +832,13 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     });
 
     // F13: debugger (23 tools) — not-paused prerequisites & parameter boundaries
-    await expectIpcError(
-      ipc,
-      'get_paused_info',
-      {},
-      ['DEBUGGER_NOT_PAUSED'],
-    );
-    await expectIpcError(
-      ipc,
-      'evaluate_on_callframe',
-      {expression: '1 + 1'},
-      ['DEBUGGER_NOT_PAUSED'],
-    );
-    await expectIpcError(
-      ipc,
-      'debugger_step',
-      {direction: 'over'},
-      ['DEBUGGER_NOT_PAUSED'],
-    );
+    await expectIpcError(ipc, 'get_paused_info', {}, ['DEBUGGER_NOT_PAUSED']);
+    await expectIpcError(ipc, 'evaluate_on_callframe', {expression: '1 + 1'}, [
+      'DEBUGGER_NOT_PAUSED',
+    ]);
+    await expectIpcError(ipc, 'debugger_step', {direction: 'over'}, [
+      'DEBUGGER_NOT_PAUSED',
+    ]);
 
     await expectIpcError(ipc, 'set_breakpoint', {}, ['VALIDATION']);
     await expectIpcError(
@@ -990,12 +847,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       {lineNumber: 1.5, url: `${server.baseUrl}/obfuscated.js`},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'set_breakpoint',
-      {lineNumber: 1},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'set_breakpoint', {lineNumber: 1}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'set_breakpoint',
@@ -1003,24 +857,18 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['RUNTIME'],
     );
 
-    await expectIpcError(
-      ipc,
-      'remove_breakpoint',
-      {breakpointId: '   '},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'remove_breakpoint', {breakpointId: '   '}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'remove_breakpoint',
       {breakpointId: 'bp-nonexistent-999'},
       ['RUNTIME'],
     );
-    await expectIpcError(
-      ipc,
-      'list_breakpoints',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'list_breakpoints', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     await expectIpcError(ipc, 'pause', {pageId: '999'}, ['PAGE_NOT_FOUND']);
     await expectIpcError(ipc, 'resume', {pageId: '999'}, ['PAGE_NOT_FOUND']);
 
@@ -1059,19 +907,12 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       {scriptId: obfScript.scriptId, startLine: 10, endLine: 2},
       ['RUNTIME'],
     );
-    await expectIpcError(
-      ipc,
-      'get_script_source',
-      {scriptId: '999999'},
-      ['RUNTIME', 'NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'get_script_source', {scriptId: '999999'}, [
+      'RUNTIME',
+      'NOT_FOUND',
+    ]);
 
-    await expectIpcError(
-      ipc,
-      'search_in_sources',
-      {query: ''},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'search_in_sources', {query: ''}, ['VALIDATION']);
     await expectIpcError(
       ipc,
       'search_in_sources',
@@ -1112,28 +953,23 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       query: 'NEVER_MATCH_999',
     });
     assert.equal(
-      (globalMiss.structuredContent?.data as {totalMatches: number}).totalMatches,
+      (globalMiss.structuredContent?.data as {totalMatches: number})
+        .totalMatches,
       0,
     );
 
-    await expectIpcError(
-      ipc,
-      'get_storage',
-      {type: 'indexeddb'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'get_storage', {type: 'indexeddb'}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'monitor_events',
       {selector: '#no-such-mon-999'},
       ['RUNTIME'],
     );
-    await expectIpcError(
-      ipc,
-      'monitor_events',
-      {selector: 'div['},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'monitor_events', {selector: 'div['}, [
+      'VALIDATION',
+    ]);
     await invokeTool(ipc, 'monitor_events', {
       selector: '#dbg-btn',
       events: ['click'],
@@ -1150,59 +986,38 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       await invokeTool(ipc, 'stop_monitor', {monitorId: 't2_dup_mon'});
     }
     await expectIpcError(ipc, 'stop_monitor', {monitorId: ''}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'stop_monitor',
-      {monitorId: 'mon-999'},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'stop_monitor', {monitorId: 'mon-999'}, [
+      'RUNTIME',
+    ]);
 
     await expectIpcError(ipc, 'trace_function', {target: ''}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'trace_function',
-      {target: 'noSuchFn999'},
-      ['NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'trace_function', {target: 'noSuchFn999'}, [
+      'NOT_FOUND',
+    ]);
 
-    await expectIpcError(
-      ipc,
-      'inspect_object',
-      {expression: ''},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'inspect_object', {expression: ''}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'inspect_object',
       {expression: 'window', depth: 1.5},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'inspect_object',
-      {expression: 'window.((('},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'inspect_object', {expression: 'window.((('}, [
+      'RUNTIME',
+    ]);
 
-    await expectIpcError(
-      ipc,
-      'get_request_initiator',
-      {requestId: 1.5},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'get_request_initiator',
-      {requestId: 999999},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'get_request_initiator', {requestId: 1.5}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'get_request_initiator', {requestId: 999999}, [
+      'RUNTIME',
+    ]);
 
-    await expectIpcError(
-      ipc,
-      'set_breakpoint_on_text',
-      {text: ''},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'set_breakpoint_on_text', {text: ''}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'set_breakpoint_on_text',
@@ -1221,12 +1036,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       `${server.baseUrl}/obfuscated.js:0 'x'`,
       `${server.baseUrl}/obfuscated.js:1 (((`,
     ]) {
-      await expectIpcError(
-        ipc,
-        'set_logpoints',
-        {logpoints: [badLp]},
-        ['VALIDATION'],
-      );
+      await expectIpcError(ipc, 'set_logpoints', {logpoints: [badLp]}, [
+        'VALIDATION',
+      ]);
     }
     await expectIpcError(
       ipc,
@@ -1235,36 +1047,24 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['RUNTIME'],
     );
 
-    await expectIpcError(
-      ipc,
-      'debugger_step',
-      {direction: 'sideways'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'debugger_step', {direction: 'sideways'}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'debugger_step',
       {direction: 'over', timeout: 0},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'debugger_wait_for_paused',
-      {timeout: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'debugger_wait_for_paused',
-      {timeout: 30001},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'debugger_wait_for_paused',
-      {timeout: 150},
-      ['TIMEOUT'],
-    );
+    await expectIpcError(ipc, 'debugger_wait_for_paused', {timeout: 0}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'debugger_wait_for_paused', {timeout: 30001}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'debugger_wait_for_paused', {timeout: 150}, [
+      'TIMEOUT',
+    ]);
 
     // Paused evaluate_on_callframe boundary checks (out-of-bounds frameIndex & bad expr)
     const bpSet = await invokeTool(ipc, 'set_breakpoint', {
@@ -1292,12 +1092,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
         {expression: '1+1', frameIndex: -1},
         ['RUNTIME'],
       );
-      await expectIpcError(
-        ipc,
-        'evaluate_on_callframe',
-        {expression: '((('},
-        ['RUNTIME'],
-      );
+      await expectIpcError(ipc, 'evaluate_on_callframe', {expression: '((('}, [
+        'RUNTIME',
+      ]);
       await expectIpcError(
         ipc,
         'get_paused_info',
@@ -1315,47 +1112,32 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     assert.equal(idempotentDisable.structuredContent?.success, true);
 
     // F17: emulation (2 tools)
-    await expectIpcError(
-      ipc,
-      'emulate',
-      {networkConditions: '5G'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'emulate', {networkConditions: '5G'}, [
+      'VALIDATION',
+    ]);
     await expectCliNonZero(
       ['emulate', '--colorScheme', 'sepia'],
       session,
       /Invalid values|sepia/i,
     );
-    await expectIpcError(
-      ipc,
-      'emulate',
-      {cpuThrottlingRate: 0.5},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'emulate',
-      {cpuThrottlingRate: 20.1},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'emulate', {cpuThrottlingRate: 0.5}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'emulate', {cpuThrottlingRate: 20.1}, [
+      'VALIDATION',
+    ]);
     for (const badGeo of ['91,0', '0,181', 'bad']) {
-      await expectIpcError(
-        ipc,
-        'emulate',
-        {geolocation: badGeo},
-        ['VALIDATION'],
-      );
+      await expectIpcError(ipc, 'emulate', {geolocation: badGeo}, [
+        'VALIDATION',
+      ]);
     }
     for (const badVp of ['0x600', '800x600,bogus', '800']) {
       await expectIpcError(ipc, 'emulate', {viewport: badVp}, ['VALIDATION']);
     }
     for (const badHdrs of ['[]', '{bad']) {
-      await expectIpcError(
-        ipc,
-        'emulate',
-        {extraHttpHeaders: badHdrs},
-        ['VALIDATION'],
-      );
+      await expectIpcError(ipc, 'emulate', {extraHttpHeaders: badHdrs}, [
+        'VALIDATION',
+      ]);
     }
     for (const badResize of [
       {width: 0, height: 600},
@@ -1392,28 +1174,19 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       'uninstall_extension',
     ]) {
       await expectIpcError(ipc, extTool, {id: ''}, ['VALIDATION']);
-      await expectIpcError(
-        ipc,
-        extTool,
-        {id: 'ext-nonexistent-999'},
-        ['RUNTIME'],
-      );
+      await expectIpcError(ipc, extTool, {id: 'ext-nonexistent-999'}, [
+        'RUNTIME',
+      ]);
     }
 
     // F20: hook (6 tools)
     await expectIpcError(ipc, 'create_hook', {type: ''}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'create_hook',
-      {type: 'nonexistent_hook_type'},
-      ['RUNTIME'],
-    );
-    await expectIpcError(
-      ipc,
-      'create_hook',
-      {type: 'function', params: {}},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'create_hook', {type: 'nonexistent_hook_type'}, [
+      'RUNTIME',
+    ]);
+    await expectIpcError(ipc, 'create_hook', {type: 'function', params: {}}, [
+      'RUNTIME',
+    ]);
     await expectIpcError(
       ipc,
       'create_hook',
@@ -1426,32 +1199,23 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       {type: 'object-method', params: {object: 'window'}},
       ['RUNTIME'],
     );
-    await expectIpcError(
-      ipc,
-      'create_hook',
-      {type: 'custom', params: {}},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'create_hook', {type: 'custom', params: {}}, [
+      'RUNTIME',
+    ]);
     await expectIpcError(
       ipc,
       'create_hook',
       {type: 'custom', params: {script: 'function('}, inject: true},
       ['RUNTIME'],
     );
-    await expectIpcError(
-      ipc,
-      'create_hook',
-      {type: 'eval', action: 'drop'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'create_hook', {type: 'eval', action: 'drop'}, [
+      'VALIDATION',
+    ]);
 
     await expectIpcError(ipc, 'inject_hook', {hookId: ''}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'inject_hook',
-      {hookId: 'no-such-hook-999'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'inject_hook', {hookId: 'no-such-hook-999'}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'inject_hook',
@@ -1465,18 +1229,8 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       ['VALIDATION'],
     );
 
-    await expectIpcError(
-      ipc,
-      'get_hook_data',
-      {maxRecords: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'get_hook_data',
-      {view: 'csv'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'get_hook_data', {maxRecords: 0}, ['VALIDATION']);
+    await expectIpcError(ipc, 'get_hook_data', {view: 'csv'}, ['VALIDATION']);
     const noHookData = await invokeTool(ipc, 'get_hook_data', {
       hookId: 'no-hook-999',
     });
@@ -1487,38 +1241,23 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       [],
     );
     await expectIpcError(ipc, 'remove_hook', {hookId: ''}, ['VALIDATION']);
-    await expectIpcError(
-      ipc,
-      'remove_hook',
-      {hookId: 'no-hook-999'},
-      ['NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'remove_hook', {hookId: 'no-hook-999'}, [
+      'NOT_FOUND',
+    ]);
 
     // F23: network (9 tools) — VALIDATION + IPC {success: false} + CLI TOOL_FAILURE
-    await expectIpcError(
-      ipc,
-      'list_network_requests',
-      {pageSize: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'list_network_requests',
-      {pageIdx: -1},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'list_network_requests',
-      {waitTimeoutMs: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'list_network_requests',
-      {targetPageIdx: -1},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'list_network_requests', {pageSize: 0}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'list_network_requests', {pageIdx: -1}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'list_network_requests', {waitTimeoutMs: 0}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'list_network_requests', {targetPageIdx: -1}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'list_network_requests',
@@ -1536,24 +1275,18 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     });
     assert.equal(waitMissRes.structuredContent?.success, false);
 
-    await expectIpcError(
-      ipc,
-      'get_network_request',
-      {maxBodyLength: 0},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'get_network_request', {maxBodyLength: 0}, [
+      'VALIDATION',
+    ]);
     await expectCliNonZero(
       ['get_network_request', '999999'],
       session,
       /TOOL_FAILURE/,
     );
 
-    await expectIpcError(
-      ipc,
-      'clear_network_requests',
-      {targetPageIdx: -1},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'clear_network_requests', {targetPageIdx: -1}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'clear_network_requests',
@@ -1566,18 +1299,12 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       /TOOL_FAILURE/,
     );
 
-    await expectIpcError(
-      ipc,
-      'list_websocket_connections',
-      {pageSize: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'list_websocket_connections',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'list_websocket_connections', {pageSize: 0}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'list_websocket_connections', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
 
     await expectIpcError(ipc, 'get_websocket_messages', {}, ['VALIDATION']);
     await expectIpcError(
@@ -1644,12 +1371,9 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     );
 
     // mock_network & remove_network_mock boundaries
-    await expectIpcError(
-      ipc,
-      'mock_network',
-      {route: '/api/sign'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'mock_network', {route: '/api/sign'}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'mock_network',
@@ -1693,45 +1417,28 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       },
       ['RUNTIME'],
     );
-    await expectIpcError(
-      ipc,
-      'remove_network_mock',
-      {route: '/relative'},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'remove_network_mock', {route: '/relative'}, [
+      'VALIDATION',
+    ]);
     const removeMissMock = await invokeTool(ipc, 'remove_network_mock', {
       route: 'https://no-such-999.invalid/*',
     });
     assert.equal(removeMissMock.structuredContent?.success, true);
 
     // F25 & F26: recorder & screencast
-    await expectIpcError(
-      ipc,
-      'record_start',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'record_start', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     await expectIpcError(ipc, 'record_stop', {}, ['RUNTIME']);
 
     await expectIpcError(ipc, 'screencast_stop', {}, ['PREREQUISITE']);
-    await expectIpcError(
-      ipc,
-      'screencast_start',
-      {maxDurationMs: 999},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'screencast_start',
-      {maxDurationMs: 600001},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'screencast_start',
-      {fps: 0},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'screencast_start', {maxDurationMs: 999}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'screencast_start', {maxDurationMs: 600001}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'screencast_start', {fps: 0}, ['VALIDATION']);
     await expectIpcError(
       ipc,
       'screencast_start',
@@ -1741,53 +1448,31 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
     const castPath = path.join(session.envCtx.workspaceDir, 't2-cast.mp4');
     await invokeTool(ipc, 'screencast_start', {filePath: castPath});
     try {
-      await expectIpcError(
-        ipc,
-        'screencast_start',
-        {filePath: castPath},
-        ['PREREQUISITE'],
-      );
+      await expectIpcError(ipc, 'screencast_start', {filePath: castPath}, [
+        'PREREQUISITE',
+      ]);
     } finally {
       await invokeTool(ipc, 'screencast_stop');
     }
 
     // F27: screenshot
-    await expectIpcError(
-      ipc,
-      'take_screenshot',
-      {quality: -1},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'take_screenshot',
-      {quality: 101},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'take_screenshot',
-      {format: 'bmp'},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'take_screenshot',
-      {timeoutMs: 0},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'take_screenshot', {quality: -1}, ['VALIDATION']);
+    await expectIpcError(ipc, 'take_screenshot', {quality: 101}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'take_screenshot', {format: 'bmp'}, [
+      'VALIDATION',
+    ]);
+    await expectIpcError(ipc, 'take_screenshot', {timeoutMs: 0}, [
+      'VALIDATION',
+    ]);
     await expectIpcError(
       ipc,
       'take_screenshot',
       {fullPage: true, selector: 'h1'},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'take_screenshot',
-      {uid: '999_999'},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'take_screenshot', {uid: '999_999'}, ['RUNTIME']);
     await expectIpcError(
       ipc,
       'take_screenshot',
@@ -1820,54 +1505,21 @@ describe('Tier 2: Tool Input Boundaries & Negative Contracts Across All 21 Domai
       {url: `${server.baseUrl}/wasm`, maxModules: 0},
       ['VALIDATION'],
     );
-    await expectIpcError(
-      ipc,
-      'collect_wasm',
-      {url: 'not-a-url'},
-      ['RUNTIME'],
-    );
+    await expectIpcError(ipc, 'collect_wasm', {url: 'not-a-url'}, ['RUNTIME']);
     // Before any collect_wasm -> NOT_FOUND
-    await expectIpcError(
-      ipc,
-      'wasm_dump',
-      {moduleIndex: 0},
-      ['NOT_FOUND'],
-    );
-    await expectIpcError(
-      ipc,
-      'wasm_dump',
-      {moduleIndex: -1},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'wasm_dump',
-      {moduleIndex: 1.5},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'wasm_dump', {moduleIndex: 0}, ['NOT_FOUND']);
+    await expectIpcError(ipc, 'wasm_dump', {moduleIndex: -1}, ['VALIDATION']);
+    await expectIpcError(ipc, 'wasm_dump', {moduleIndex: 1.5}, ['VALIDATION']);
     await invokeTool(ipc, 'collect_wasm', {
       url: `${server.baseUrl}/wasm`,
       waitAfterLoadMs: 250,
     });
-    await expectIpcError(
-      ipc,
-      'wasm_dump',
-      {moduleIndex: 99},
-      ['VALIDATION'],
-    );
+    await expectIpcError(ipc, 'wasm_dump', {moduleIndex: 99}, ['VALIDATION']);
 
-    await expectIpcError(
-      ipc,
-      'wasm_vmp_trace',
-      {maxEvents: 0},
-      ['VALIDATION'],
-    );
-    await expectIpcError(
-      ipc,
-      'wasm_vmp_trace',
-      {pageId: '999'},
-      ['PAGE_NOT_FOUND'],
-    );
+    await expectIpcError(ipc, 'wasm_vmp_trace', {maxEvents: 0}, ['VALIDATION']);
+    await expectIpcError(ipc, 'wasm_vmp_trace', {pageId: '999'}, [
+      'PAGE_NOT_FOUND',
+    ]);
     const missVmp = await invokeTool(ipc, 'wasm_vmp_trace', {
       filterModule: 'no-such-module-999',
     });

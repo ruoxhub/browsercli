@@ -381,7 +381,7 @@ export const monitorEvents = definePageTool({
  */
 export const setLogpoints = definePageTool({
   name: 'set_logpoints',
-  description: `Set the complete set of logpoints on the selected page: logpoints not in the list are removed, new ones are added, and an empty list removes all. Format: ${LOGPOINT_FORMAT}. Output appears in list_console_messages.`,
+  description: `Set the complete set of logpoints on the selected page: logpoints not in the list are removed, new ones are added, and an empty list removes all. Format: ${LOGPOINT_FORMAT}. Use a loaded script URL or an original source path (1-based line and column). Resolves inline and same-origin source maps and reports pending, bound or failed with actual generated locations. Expressions use generated variable names. Output appears in list_console_messages.`,
   annotations: {
     title: '设置日志点',
     category: ToolCategory.DEBUGGING,
@@ -390,6 +390,12 @@ export const setLogpoints = definePageTool({
   blockedByDialog: false,
   concurrency: 'page',
   schema: {
+    sourceMaps: zod
+      .record(zod.string().min(1))
+      .optional()
+      .describe(
+        'Optional JSON object mapping exact loaded script URLs to absolute local Source Map v3 file paths.',
+      ),
     logpoints: zod
       .array(zod.string())
       .describe(
@@ -399,7 +405,10 @@ export const setLogpoints = definePageTool({
   handler: async (request, response) => {
     try {
       const parsed = request.params.logpoints.map(parseLogpoint);
-      const logpoints = await request.page.setLogpoints(parsed);
+      const logpoints = await request.page.setLogpoints(
+        parsed,
+        request.params.sourceMaps,
+      );
       const formatted = formatLogpoints(logpoints);
       response.emit({
         kind: 'debugger',
@@ -410,10 +419,15 @@ export const setLogpoints = definePageTool({
       });
     } catch (error) {
       if (error instanceof LogpointError) {
-        throw createToolError(ErrorCodes.RUNTIME, error.message, {
-          toolName: 'set_logpoints',
-          logpoints: error.logpoints,
-        });
+        throw createToolError(
+          ErrorCodes.RUNTIME,
+          error.message,
+          {
+            toolName: 'set_logpoints',
+            logpoints: error.logpoints,
+          },
+          {details: {logpoints: error.logpoints}},
+        );
       }
       throw createToolError(
         ErrorCodes.VALIDATION,

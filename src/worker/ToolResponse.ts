@@ -270,7 +270,6 @@ export class ToolResponseAccumulator implements Response {
     targetPage?: BrowserPage,
   ): Promise<void> {
     this.flushIntents();
-    const bp = targetPage ?? session.getSelectedBrowserPage() ?? undefined;
 
     const hasEnrichment =
       Boolean(this.snapshotParams) ||
@@ -286,6 +285,7 @@ export class ToolResponseAccumulator implements Response {
     if (!hasEnrichment) {
       return;
     }
+    const bp = targetPage ?? session.getSelectedBrowserPage() ?? undefined;
 
     const base: Record<string, unknown> =
       this.structuredContent &&

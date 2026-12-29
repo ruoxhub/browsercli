@@ -20,7 +20,7 @@ import type {
   Locator,
   Page,
 } from '../../third_party/index.js';
-import {createToolError, ErrorCodes} from '../../utils/errors.js';
+import {createToolError, ErrorCodes, ToolError} from '../../utils/errors.js';
 import {withTimeout} from '../../utils/withTimeout.js';
 import {
   type ExecutionContextInfo,
@@ -256,7 +256,9 @@ async function evaluateScriptInExecutionContext(
   functionCode: string,
   timeoutMs: number,
   format: ScriptFormat = 'function',
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
+  signal?.throwIfAborted();
   const runtimeResult = (await withTimeout(
     client.send('Runtime.evaluate', {
       expression: buildContextEvaluationExpression(functionCode, format),
@@ -266,6 +268,7 @@ async function evaluateScriptInExecutionContext(
     }),
     timeoutMs,
     'Script execution timed out',
+    signal,
   )) as RuntimeEvaluateResult;
 
   if (runtimeResult.exceptionDetails) {
@@ -279,9 +282,14 @@ export async function evaluateScriptFn(
   frame: Frame,
   functionCode: string,
   timeoutMs = DEFAULT_SCRIPT_TIMEOUT,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  options: {format?: ScriptFormat; args?: Array<JSHandle<any>>} = {},
+  options: {
+    format?: ScriptFormat;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    args?: Array<JSHandle<any>>;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<ScriptStructuredResult> {
+  options.signal?.throwIfAborted();
   const format = options.format ?? 'function';
   const evalArgs = options.args ?? [];
   let fn: JSHandle<unknown> | undefined;
@@ -295,6 +303,7 @@ export async function evaluateScriptFn(
         }, functionCode),
         timeoutMs,
         'Script evaluation timed out',
+        options.signal,
       );
       return buildScriptStructuredPayload(
         'evaluate_script',
@@ -308,7 +317,9 @@ export async function evaluateScriptFn(
       frame.evaluateHandle(`(${functionCode})`),
       timeoutMs,
       'Script evaluation timed out',
+      options.signal,
     );
+    options.signal?.throwIfAborted();
     const result = await withTimeout(
       evalArgs.length === 0
         ? frame.evaluate(async (value: unknown) => {
@@ -330,6 +341,7 @@ export async function evaluateScriptFn(
           ),
       timeoutMs,
       'Script evaluation timed out',
+      options.signal,
     );
 
     return buildScriptStructuredPayload(
@@ -347,12 +359,13 @@ export async function evaluateScriptFn(
     );
   } finally {
     if (fn) {
-      void fn.dispose();
+      void fn.dispose().catch(() => undefined);
     }
   }
 }
 
 export interface ScriptEvaluationRequest {
+  signal?: AbortSignal;
   functionCode: string;
   format: ScriptFormat;
   uidArgs?: string[];
@@ -417,13 +430,16 @@ export async function runOnDebuggerContext(
         request.functionCode,
         request.timeoutMs,
         request.format,
+        request.signal,
       );
+      request.signal?.throwIfAborted();
       const output = await formatEvaluationOutput(evalResult, {
         filePath: request.filePath,
         saveFile,
       });
       return {outcome: 'handled', output};
     } catch (error) {
+      if (error instanceof ToolError || request.signal?.aborted) throw error;
       const raw = getUnknownErrorMessage(error);
       const isolationHint = getIsolationHint(
         request.functionCode,
@@ -471,6 +487,7 @@ export async function runOnFrame(
   try {
     if (request.uidArgs?.length) {
       for (const uid of request.uidArgs) {
+        request.signal?.throwIfAborted();
         const locator = await ctx.getLocatorByUid(uid);
         const handle = await locator.elementHandle();
         if (!handle) {
@@ -488,8 +505,9 @@ export async function runOnFrame(
       frame,
       request.functionCode,
       request.timeoutMs,
-      {format: request.format, args: handles},
+      {format: request.format, args: handles, signal: request.signal},
     );
+    request.signal?.throwIfAborted();
     if (request.filePath && saveFile) {
       return await formatEvaluationOutput(result.result, {
         filePath: request.filePath,

@@ -124,6 +124,19 @@ export class ToolExecutor {
       try {
         const tool = await this.resolveTool(toolName, meta);
         params = this.validateParams(toolName, meta, tool, rawParams);
+        const workerId =
+          isPageToolDefinition(tool) &&
+          tool.serviceWorkerHandler &&
+          typeof params.serviceWorkerId === 'string'
+            ? params.serviceWorkerId
+            : undefined;
+        if (workerId && params.pageId !== undefined) {
+          throw createToolError(
+            ErrorCodes.VALIDATION,
+            'pageId 与 serviceWorkerId 互斥',
+            {toolName},
+          );
+        }
 
         // 仅页级工具支持框架级 pageId 路由；浏览器级工具（如 select_page / close_page）
         // 自行处理其 pageId 参数，不在此处预解析。
@@ -135,22 +148,20 @@ export class ToolExecutor {
             ? String(rawPageId).trim()
             : undefined;
 
-        const targetPage = this.resolveTargetPage(
-          toolName,
-          tool,
-          meta,
-          explicitPageId,
-        );
+        const targetPage = workerId
+          ? undefined
+          : this.resolveTargetPage(toolName, tool, meta, explicitPageId);
 
         this.prerequisiteChecker.check(
           toolName,
-          meta.requirements,
+          workerId ? {browser: 'connected'} : meta.requirements,
           meta.prerequisites,
           targetPage,
         );
 
         if (
           isPageToolDefinition(tool) &&
+          !workerId &&
           tool.requirePage !== false &&
           !targetPage
         ) {
@@ -171,11 +182,20 @@ export class ToolExecutor {
 
         this.checkDialogBlock(toolName, tool, targetPage);
 
-        const pageKey = targetPage?.id ?? this.resolveSelectedPageKey();
+        const pageKey =
+          workerId ?? targetPage?.id ?? this.resolveSelectedPageKey();
         const response = await this.concurrencyQueue.run(
-          tool.concurrency,
+          workerId ? 'none' : tool.concurrency,
           pageKey,
-          async () => await this.runTool(tool, params!, toolName, targetPage),
+          async () =>
+            await this.runTool(
+              tool,
+              params!,
+              toolName,
+              targetPage,
+              signal,
+              workerId,
+            ),
           signal,
         );
 
@@ -185,7 +205,7 @@ export class ToolExecutor {
           response,
           startedAt,
           traceId,
-          targetPage,
+          workerId ? null : targetPage,
         );
         return response;
       } catch (error) {
@@ -315,14 +335,23 @@ export class ToolExecutor {
     params: Record<string, unknown>,
     toolName: string,
     targetPage?: BrowserPage,
+    signal?: AbortSignal,
+    workerId?: string,
   ): Promise<unknown> {
     const accumulator = new ToolResponseAccumulator();
     const context = this.session.toToolContext(targetPage);
 
     try {
-      if (isPageToolDefinition(tool)) {
+      if (workerId && isPageToolDefinition(tool)) {
+        const history = await this.session.getServiceWorkerHistory(workerId);
+        tool.serviceWorkerHandler(
+          history,
+          {...params, serviceWorkerId: workerId},
+          accumulator as Response,
+        );
+      } else if (isPageToolDefinition(tool)) {
         await tool.handler(
-          {params: params as never, page: targetPage},
+          {params: params as never, page: targetPage, signal},
           accumulator as Response,
           context,
         );
@@ -341,7 +370,7 @@ export class ToolExecutor {
 
     this.recordToolCall(toolName);
     let tabContext: ToolTabContext | undefined;
-    if (this.isContextSensitive(toolName)) {
+    if (!workerId && this.isContextSensitive(toolName)) {
       tabContext = targetPage
         ? this.session.getContextMetaForPage(targetPage)
         : this.session.getContextMeta();
@@ -383,7 +412,7 @@ export class ToolExecutor {
     response: unknown,
     startedAt: number,
     traceId: string,
-    targetPage?: BrowserPage,
+    targetPage?: BrowserPage | null,
   ): void {
     const durationMs = Date.now() - startedAt;
     this.telemetry.success(
@@ -403,7 +432,10 @@ export class ToolExecutor {
       request: params,
       response,
     });
-    const bp = targetPage ?? this.session.getSelectedBrowserPage();
+    const bp =
+      targetPage === undefined
+        ? this.session.getSelectedBrowserPage()
+        : targetPage;
     bp?.recordHealthy();
   }
 

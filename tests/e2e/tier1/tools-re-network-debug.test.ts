@@ -11,6 +11,7 @@ import {after, before, describe, it} from 'node:test';
 
 import {
   startIsolatedBrowserSession,
+  withTemporaryPage,
   type BrowserSessionHandle,
 } from '../helpers/browserFixture.js';
 import {runCli, runCliJson} from '../helpers/cliRunner.js';
@@ -52,6 +53,95 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
   after(async () => {
     await session.stop();
     await server.close();
+  });
+
+  it('exports binary and empty request bodies byte for byte', async () => {
+    const {envCtx} = session;
+    const target = path.join(envCtx.artifactsDir, 'request.bin');
+    for (const bytes of [[0, 255, 128, 65], []]) {
+      const url = '/api/sign?payload=bytes' + bytes.length;
+      await runCliJson(
+        [
+          'evaluate_script',
+          `async () => (await fetch('${url}', {method:'POST', body:new Uint8Array(${JSON.stringify(bytes)})})).status`,
+        ],
+        envCtx,
+      );
+      const list = await runCliJson(
+        ['list_network_requests', '--urlFilter', url],
+        envCtx,
+      );
+      const {requests} = getStructured(list).data as {
+        requests: Array<{reqid: number}>;
+      };
+      assert.equal(requests.length, 1);
+      await runCliJson(
+        [
+          'get_network_request',
+          String(requests[0].reqid),
+          '--requestFilePath',
+          target,
+        ],
+        envCtx,
+      );
+      assert.deepEqual(fs.readFileSync(target), Buffer.from(bytes));
+    }
+  });
+
+  it('protects existing files when a multipart upload omits file bytes', async () => {
+    const {envCtx} = session;
+    const target = path.join(envCtx.artifactsDir, 'upload.bin');
+    const files = ['one.bin', 'two.bin'].map(name =>
+      path.join(envCtx.artifactsDir, name),
+    );
+    fs.writeFileSync(target, 'original');
+    for (const file of files) fs.writeFileSync(file, path.basename(file));
+    await runCliJson(['navigate_page', `${server.baseUrl}/form`], envCtx);
+    try {
+      await runCliJson(
+        ['upload_file', '#file-input', '--filePaths', JSON.stringify(files)],
+        envCtx,
+      );
+      const upload = await runCliJson(
+        [
+          'evaluate_script',
+          `async () => {
+            const form = new FormData();
+            for (const file of document.querySelector('#file-input').files) form.append('file', file);
+            const response = await fetch('/api/sign?payload=files', {method:'POST', body:form});
+            return (await response.json()).body;
+          }`,
+        ],
+        envCtx,
+      );
+      const body = getEvalValue(upload) as string;
+      assert.match(body, /\r\none\.bin\r\n/);
+      assert.match(body, /\r\ntwo\.bin\r\n/);
+      const list = await runCliJson(
+        ['list_network_requests', '--urlFilter', 'payload=files'],
+        envCtx,
+      );
+      const {requests} = getStructured(list).data as {
+        requests: Array<{reqid: number}>;
+      };
+      const result = await runCli(
+        [
+          'get_network_request',
+          String(requests[0].reqid),
+          '--requestFilePath',
+          target,
+        ],
+        envCtx,
+      );
+      if (result.status === 0) {
+        assert.equal(fs.readFileSync(target, 'utf-8'), body);
+      } else {
+        assert.match(result.stdout + result.stderr, /请求体/);
+        assert.equal(fs.readFileSync(target, 'utf-8'), 'original');
+      }
+    } finally {
+      await runCliJson(['navigate_page', server.baseUrl], envCtx);
+    }
   });
 
   it('F9 & F28: covers anti-debug (2) and evaluate_script (functions, UID args, allowAnyFrame, timeout)', async () => {
@@ -133,22 +223,18 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
     assert.deepEqual(getEvalValue(bypassEvalRes), {ev: 42, fn: 99, ctor: 77});
 
     // Timeout enforcement on evaluate_script in an isolated page
-    const timeoutPage = await runCliJson(
-      ['new_page', '--url', `${server.baseUrl}/`],
-      envCtx,
-    );
-    const tmpPageId = (getStructured(timeoutPage).data as {pageId: string})
-      .pageId;
-
-    const timeoutRes = await runCli(
-      ['evaluate_script', '() => new Promise(() => {})', '--timeoutMs', '300'],
-      envCtx,
-    );
-    assert.notEqual(timeoutRes.status, 0);
-
-    if (tmpPageId) {
-      await runCliJson(['close_page', tmpPageId], envCtx);
-    }
+    await withTemporaryPage(session, server.baseUrl, async () => {
+      const timeoutRes = await runCli(
+        [
+          'evaluate_script',
+          '() => new Promise(() => {})',
+          '--timeoutMs',
+          '300',
+        ],
+        envCtx,
+      );
+      assert.notEqual(timeoutRes.status, 0);
+    });
   });
 
   it('F10: covers all 4 collector tools (collect_code, collection_diff, list_targets, dump_target_scripts)', async () => {
@@ -455,13 +541,8 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
 
   it('F13: covers all 23 debugger tools', async () => {
     const envCtx = session.envCtx;
-    const dbgPage = await runCliJson(
-      ['new_page', '--url', `${server.baseUrl}/debug-target`],
-      envCtx,
-    );
-    const dbgPageId = (getStructured(dbgPage).data as {pageId: string}).pageId;
-
-    try {
+    const debugUrl = `${server.baseUrl}/debug-target`;
+    await withTemporaryPage(session, debugUrl, async () => {
       // 1. list_scripts
       const scriptsRes = await runCliJson(['list_scripts'], envCtx);
       const scripts = (
@@ -844,11 +925,7 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
       // 23. debugger_disable
       const disableRes = await runCliJson(['debugger_disable'], envCtx);
       assert.equal(getStructured(disableRes).success, true);
-    } finally {
-      if (dbgPageId) {
-        await runCli(['close_page', dbgPageId], envCtx);
-      }
-    }
+    });
   });
 
   it('F29: covers all 3 wasm tools (collect_wasm, wasm_dump, wasm_vmp_trace)', async () => {

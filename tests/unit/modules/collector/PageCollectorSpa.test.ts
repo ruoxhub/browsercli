@@ -12,7 +12,7 @@ interface Tracked {
   stableId: number;
 }
 
-/** Minimal page mock wired like patchright: framenavigated + CDP nwid events. */
+/** Minimal page mock wired like patchright: framenavigated + CDP document and same-document events. */
 function makePage() {
   const pageListeners = new Map<string, (...args: unknown[]) => void>();
   const onceListeners = new Map<string, (...args: unknown[]) => void>();
@@ -53,12 +53,15 @@ function makePage() {
   const sent: string[] = [];
   const emitFrameNav = (frame: unknown) =>
     pageListeners.get('framenavigated')?.(frame);
+  const commitNavigation = (parentId?: string) =>
+    cdpListeners.get('Page.frameNavigated')?.({frame: {parentId}});
   const emitNwid = (frameId = 'main') =>
     cdpListeners.get('Page.navigatedWithinDocument')?.({frameId});
   const closePage = () => onceListeners.get('close')?.();
   return {
     page,
     emitFrameNav,
+    commitNavigation,
     emitNwid,
     closePage,
     mainFrame,
@@ -90,7 +93,7 @@ class TestCollector extends PageCollector<Tracked> {
   }
 }
 
-/** Yield to the event loop so setImmediate-deferred splits run. */
+/** Yield to the event loop between events from independent protocol sessions. */
 const flush = () => new Promise<void>(resolve => setImmediate(() => resolve()));
 
 describe('PageCollector SPA navigation handling', () => {
@@ -101,7 +104,8 @@ describe('PageCollector SPA navigation handling', () => {
 
     await flush(); // let the CDP session attach resolve
     emitFrameNav(mainFrame);
-    emitNwid(); // same tick — before the deferred split
+    await flush();
+    emitNwid(); // different protocol sessions can report the same event in different turns
     await flush();
 
     assert.equal(
@@ -112,19 +116,21 @@ describe('PageCollector SPA navigation handling', () => {
   });
 
   it('splits storage on cross-document navigation (no nwid)', async () => {
-    const {page, emitFrameNav, mainFrame} = makePage();
+    const {page, emitFrameNav, commitNavigation, mainFrame} = makePage();
     const collector = new TestCollector();
     collector.attachToPage(page as never);
 
     await flush();
     emitFrameNav(mainFrame);
+    commitNavigation();
     await flush();
 
     assert.equal(collector.splitCount, 1, 'cross-doc navigation must split');
   });
 
   it('splits after a same-document navigation when a real navigation follows', async () => {
-    const {page, emitFrameNav, emitNwid, mainFrame} = makePage();
+    const {page, commitNavigation, emitFrameNav, emitNwid, mainFrame} =
+      makePage();
     const collector = new TestCollector();
     collector.attachToPage(page as never);
 
@@ -136,30 +142,34 @@ describe('PageCollector SPA navigation handling', () => {
     assert.equal(collector.splitCount, 0);
     // then a real navigation
     emitFrameNav(mainFrame);
+    commitNavigation();
     await flush();
     assert.equal(collector.splitCount, 1);
   });
 
   it('ignores sub-frame navigations entirely', async () => {
-    const {page, emitFrameNav} = makePage();
+    const {page, commitNavigation, emitFrameNav} = makePage();
     const collector = new TestCollector();
     collector.attachToPage(page as never);
 
     await flush();
     emitFrameNav({frameId: 'iframe-1'});
+    commitNavigation('main');
     await flush();
 
     assert.equal(collector.splitCount, 0);
   });
 
   it('does not let a sub-frame nwid cancel a pending main-frame split', async () => {
-    const {page, emitFrameNav, emitNwid, mainFrame} = makePage();
+    const {page, commitNavigation, emitFrameNav, emitNwid, mainFrame} =
+      makePage();
     const collector = new TestCollector();
     collector.attachToPage(page as never);
 
     await flush();
     // 主 frame 跨文档导航，同 tick 内子 frame 发 nwid（如 iframe pushState）。
     emitFrameNav(mainFrame);
+    commitNavigation();
     emitNwid('iframe-1');
     await flush();
 
@@ -280,7 +290,7 @@ describe('PageCollector SPA navigation handling', () => {
   });
 
   it('caps navigation buckets strictly at maxNavigationSaved and supports single-page queries', async () => {
-    const {page, emitFrameNav, mainFrame} = makePage();
+    const {page, emitFrameNav, commitNavigation, mainFrame} = makePage();
     const other = makePage();
     const collector = new TestCollector(3);
     collector.useRealSplit = true;
@@ -292,6 +302,7 @@ describe('PageCollector SPA navigation handling', () => {
       collector.record(page, nav);
       if (nav < 4) {
         emitFrameNav(mainFrame);
+        commitNavigation();
         await flush();
       }
     }

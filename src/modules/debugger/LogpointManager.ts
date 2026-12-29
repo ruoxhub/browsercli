@@ -5,7 +5,15 @@
  */
 import {Script} from 'node:vm';
 
+import type {Page} from '../../third_party/index.js';
+
 import type {DebuggerManager} from './DebuggerManager.js';
+import {
+  resolveLogpointTargets,
+  type LogpointTarget,
+  type Resolution,
+} from './LogpointSourceMaps.js';
+import type {BreakpointInfo} from './types.js';
 
 export interface LogpointOptions {
   url: string;
@@ -13,11 +21,16 @@ export interface LogpointOptions {
   columnNumber?: number;
   expression: string;
 }
-export interface Logpoint {
-  url: string;
-  lineNumber: number;
-  columnNumber?: number;
-  expression: string;
+export interface Logpoint extends LogpointOptions {
+  status: 'pending' | 'bound' | 'failed';
+  sourceMapped: boolean;
+  generatedLocations: Array<{
+    url: string;
+    scriptId: string;
+    lineNumber: number;
+    columnNumber: number;
+  }>;
+  error?: string;
   breakpointId: string;
   bound: boolean;
 }
@@ -64,91 +77,219 @@ export function validateLogpointExpression(expression: string): void {
   }
 }
 
-function resolveScriptUrl(
-  scripts: Array<{url?: string}>,
-  requestedUrl: string,
-): string {
-  const exact = scripts.find(s => s.url === requestedUrl);
-  if (exact?.url) return exact.url;
-  const suffix = requestedUrl.startsWith('/')
-    ? requestedUrl
-    : `/${requestedUrl}`;
-  const matches = scripts.filter(
-    s =>
-      typeof s.url === 'string' &&
-      (s.url.endsWith(suffix) || s.url.endsWith(requestedUrl)),
-  );
-  return matches.length === 1 && matches[0]?.url
-    ? matches[0].url
-    : requestedUrl;
+interface ActivePoint extends Resolution {
+  entries: BreakpointInfo[];
 }
 
 export class LogpointManager {
-  readonly #records = new Map<string, Logpoint>();
+  #records: ActivePoint[] = [];
+  #installed = new Map<string, BreakpointInfo>();
+  #debugger?: DebuggerManager;
+  #unwatch?: () => void;
+  #desired: LogpointOptions[] = [];
+  #sourceMaps: Record<string, string> = {};
+  #queue = Promise.resolve();
+  #refreshQueued = false;
+
+  constructor(private readonly page?: Page) {}
 
   async setLogpoints(
-    debuggerManager: DebuggerManager,
+    manager: DebuggerManager,
     desired: LogpointOptions[],
+    sourceMaps: Record<string, string> = {},
   ): Promise<Logpoint[]> {
     desired.forEach(item => validateLogpointExpression(item.expression));
-    const scripts = debuggerManager.getScripts();
-    const resolvedByKey = new Map<
-      string,
-      {options: LogpointOptions; resolvedUrl: string}
-    >();
-    for (const options of desired) {
-      const resolvedUrl = resolveScriptUrl(scripts, options.url);
-      const key = `${resolvedUrl}:${options.lineNumber}${options.columnNumber === undefined ? '' : `:${options.columnNumber}`}`;
-      resolvedByKey.set(key, {options, resolvedUrl});
+    if (this.#debugger !== manager) {
+      this.clear();
+      this.#debugger = manager;
     }
-    for (const [key, existing] of [...this.#records.entries()]) {
-      const next = resolvedByKey.get(key);
-      if (!next || next.options.expression !== existing.expression) {
-        await debuggerManager
-          .removeBreakpoint(existing.breakpointId)
-          .catch(() => undefined);
-        this.#records.delete(key);
-      }
-    }
-    const failedKeys: string[] = [];
-    for (const [key, {options, resolvedUrl}] of resolvedByKey.entries()) {
-      if (this.#records.has(key)) continue;
-      try {
-        const bp = await debuggerManager.setBreakpointByUrl({
-          url: resolvedUrl,
-          lineNumber: options.lineNumber - 1,
-          columnNumber:
-            options.columnNumber !== undefined ? options.columnNumber - 1 : 0,
-          condition: `((() => { console.log(${options.expression}); return false; })())`,
-        });
-        this.#records.set(key, {
-          url: resolvedUrl,
-          lineNumber: options.lineNumber,
-          ...(options.columnNumber !== undefined
-            ? {columnNumber: options.columnNumber}
-            : {}),
-          expression: options.expression,
-          breakpointId: bp.breakpointId,
-          bound: Boolean(bp.location || bp.breakpointId),
-        });
-      } catch {
-        failedKeys.push(key);
-      }
-    }
-    const logpoints = [...this.#records.values()];
-    if (failedKeys.length > 0)
+    this.#desired = desired;
+    this.#sourceMaps = sourceMaps;
+    if (desired.length && !this.#unwatch) this.#watch(manager);
+    await this.#enqueue(manager);
+    const points = this.getLogpoints();
+    if (!desired.length) this.clear();
+    const errors = points
+      .filter(point => point.error)
+      .map(point => point.url + ': ' + point.error);
+    if (errors.length) {
+      this.#desired = this.#records
+        .filter(point => point.entries.length)
+        .map(point => point.options);
+      if (!this.#desired.length) this.clear();
       throw new LogpointError(
-        `Failed to bind logpoint(s) at ${failedKeys.join(', ')}.`,
-        logpoints,
+        'Failed to bind logpoint(s): ' + errors.join('; '),
+        points,
       );
-    return logpoints;
+    }
+    return points;
+  }
+
+  #watch(manager: DebuggerManager): void {
+    const client = manager.getClient?.();
+    if (!client) return;
+    const onParsed = ({
+      url,
+      sourceMapURL,
+    }: {
+      url: string;
+      sourceMapURL?: string;
+    }) => {
+      if (!url || this.#refreshQueued) return;
+      if (
+        !sourceMapURL &&
+        !Object.hasOwn(this.#sourceMaps, url) &&
+        !this.#desired.some(item => url.endsWith(item.url))
+      )
+        return;
+      this.#refreshQueued = true;
+      // Coalesce parsing bursts, including scripts parsed while reading a large map.
+      setImmediate(() => {
+        if (this.#debugger !== manager) return;
+        this.#queue = this.#queue
+          .then(async () => {
+            this.#refreshQueued = false;
+            if (this.#desired.length) await this.#reconcile(manager);
+          })
+          .catch(() => undefined);
+      });
+    };
+    client.on('Debugger.scriptParsed', onParsed);
+    this.#unwatch = () => client.off('Debugger.scriptParsed', onParsed);
+  }
+
+  #enqueue(manager: DebuggerManager): Promise<void> {
+    const result = this.#queue.then(() => this.#reconcile(manager));
+    this.#queue = result.catch(() => undefined);
+    return result;
+  }
+
+  #scripts(manager: DebuggerManager) {
+    return manager
+      .getScripts()
+      .filter(
+        script =>
+          script.executionContextId === undefined ||
+          manager.getExecutionContextById(script.executionContextId),
+      );
+  }
+
+  async #reconcile(manager: DebuggerManager): Promise<void> {
+    if (manager !== this.#debugger) return;
+    const plans = await resolveLogpointTargets(
+      this.page,
+      this.#scripts(manager),
+      this.#desired,
+      this.#sourceMaps,
+    );
+    if (manager !== this.#debugger) return;
+    const points = new Map<string, ActivePoint>();
+    for (const plan of plans) {
+      const {url, lineNumber, columnNumber} = plan.options;
+      points.set(JSON.stringify([url, lineNumber, columnNumber]), {
+        ...plan,
+        entries: [],
+      });
+    }
+    const targets = new Map<
+      string,
+      {
+        point: ActivePoint;
+        target: LogpointTarget;
+        condition: string;
+      }
+    >();
+    for (const point of points.values()) {
+      const condition = `((() => { console.log(${point.options.expression}); return false; })())`;
+      for (const target of point.targets) {
+        const key = JSON.stringify(target);
+        const previous = targets.get(key);
+        if (previous && previous.point !== point)
+          previous.point.error =
+            'Another logpoint targets the same generated location';
+        targets.set(key, {point, target, condition});
+      }
+    }
+    for (const [key, bp] of this.#installed) {
+      if (!manager.getBreakpoint || manager.getBreakpoint(bp.breakpointId)) {
+        if (targets.has(key) && targets.get(key).condition === bp.condition)
+          continue;
+        try {
+          await manager.removeBreakpoint(bp.breakpointId);
+        } catch (error) {
+          throw new LogpointError(
+            'Could not remove logpoint: ' + error.message,
+            this.getLogpoints(),
+          );
+        }
+      }
+      this.#installed.delete(key);
+    }
+    for (const [key, {point, target, condition}] of targets) {
+      if (manager !== this.#debugger) return;
+      try {
+        let bp = this.#installed.get(key);
+        if (!bp) {
+          const {scriptId, url, lineNumber, columnNumber} = target;
+          const location = {lineNumber, columnNumber, condition};
+          bp = scriptId
+            ? await manager.setBreakpoint({scriptId, ...location})
+            : await manager.setBreakpointByUrl({url, ...location});
+          if (manager !== this.#debugger) return;
+          this.#installed.set(key, bp);
+        }
+        point.entries.push(bp);
+      } catch (error) {
+        point.error = error.message;
+      }
+    }
+    this.#records = [...points.values()];
   }
 
   getLogpoints(): Logpoint[] {
-    return [...this.#records.values()];
+    if (!this.#debugger) return [];
+    const scripts = new Map(
+      this.#scripts(this.#debugger).map(script => [
+        script.scriptId,
+        script.url,
+      ]),
+    );
+    return this.#records.map(({options, error, entries, sourceMapped}) => {
+      const generatedLocations: Logpoint['generatedLocations'] = [];
+      for (const entry of entries) {
+        for (const location of entry.resolvedLocations ?? []) {
+          const url = scripts.get(location.scriptId);
+          if (url !== undefined)
+            generatedLocations.push({
+              url,
+              scriptId: location.scriptId,
+              lineNumber: location.lineNumber + 1,
+              columnNumber: (location.columnNumber ?? 0) + 1,
+            });
+        }
+      }
+      const bound = generatedLocations.length > 0;
+      return {
+        ...options,
+        breakpointId: entries[0]?.breakpointId ?? '',
+        bound,
+        sourceMapped: !!sourceMapped,
+        status: error ? 'failed' : bound ? 'bound' : 'pending',
+        generatedLocations,
+        ...(error ? {error} : {}),
+      };
+    });
   }
+
   clear(): void {
-    this.#records.clear();
+    this.#unwatch?.();
+    this.#unwatch = undefined;
+    this.#debugger = undefined;
+    this.#refreshQueued = false;
+    this.#records = [];
+    this.#installed.clear();
+    this.#desired = [];
+    this.#sourceMaps = {};
   }
 }
 
@@ -157,7 +298,7 @@ export function formatLogpoints(logpoints: Logpoint[]): string {
   return logpoints
     .map(
       lp =>
-        `${lp.url}:${lp.lineNumber}${lp.columnNumber !== undefined ? `:${lp.columnNumber}` : ''} [${lp.bound ? 'bound' : 'pending'}] ${lp.expression}`,
+        `${lp.url}:${lp.lineNumber}${lp.columnNumber !== undefined ? `:${lp.columnNumber}` : ''} [${lp.status}] ${lp.expression}`,
     )
     .join('\n');
 }

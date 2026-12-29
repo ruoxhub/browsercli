@@ -11,7 +11,6 @@ import {validateToolInput} from '../../../src/tools/tool-arg-validator.js';
 import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
 import {extractArgSpecsFromSchema} from '../../../src/tools/zod-introspect.js';
 
-
 function validateTool(
   toolName: string,
   rawArgs: Record<string, unknown>,
@@ -106,7 +105,11 @@ describe('validateToolInput numeric range enforcement (resize_page)', () => {
 describe('validateToolInput single-pass field ZodEffects', () => {
   it('runs field ZodEffects in the same pass as spec/range validation', () => {
     const schema = {
-      width: zod.number().int().min(1).transform(v => v * 2),
+      width: zod
+        .number()
+        .int()
+        .min(1)
+        .transform(v => v * 2),
     };
     const argSpecs = extractArgSpecsFromSchema(schema);
     const ok = validateToolInput(

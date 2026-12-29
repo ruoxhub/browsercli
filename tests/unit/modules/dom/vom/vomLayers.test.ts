@@ -9,7 +9,7 @@ import {
 } from '../../../../../src/modules/dom/vom.js';
 
 test('detectBlockingLayer identifies modal blocking background', () => {
-  const vp = { width: 1000, height: 800 };
+  const vp = {width: 1000, height: 800};
   const nodes: VomNode[] = [
     {
       id: 1,
@@ -20,7 +20,7 @@ test('detectBlockingLayer identifies modal blocking background', () => {
       paintOrder: 1,
       position: 'static',
       pointerEvents: 'auto',
-      rect: { x: 0, y: 0, w: 1000, h: 800 },
+      rect: {x: 0, y: 0, w: 1000, h: 800},
       clickable: false,
     },
     {
@@ -32,7 +32,7 @@ test('detectBlockingLayer identifies modal blocking background', () => {
       paintOrder: 2,
       position: 'static',
       pointerEvents: 'auto',
-      rect: { x: 50, y: 50, w: 100, h: 40 },
+      rect: {x: 50, y: 50, w: 100, h: 40},
       clickable: true,
       referenceable: true,
     },
@@ -46,7 +46,7 @@ test('detectBlockingLayer identifies modal blocking background', () => {
       paintOrder: 10,
       position: 'fixed',
       pointerEvents: 'auto',
-      rect: { x: 0, y: 0, w: 1000, h: 800 },
+      rect: {x: 0, y: 0, w: 1000, h: 800},
       clickable: false,
     },
     {
@@ -58,7 +58,7 @@ test('detectBlockingLayer identifies modal blocking background', () => {
       paintOrder: 11,
       position: 'static',
       pointerEvents: 'auto',
-      rect: { x: 200, y: 200, w: 120, h: 40 },
+      rect: {x: 200, y: 200, w: 120, h: 40},
       clickable: true,
       referenceable: true,
     },

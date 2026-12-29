@@ -292,6 +292,7 @@ describe('daemonServer', () => {
       store.cancel(jobId, {code: 'JOB_CANCELLED', message: 'second'});
       store.complete(jobId, 'late');
       store.fail(jobId, {code: 'RUNTIME', message: 'late'});
+      store.markTimedOut(jobId, {code: 'TIMEOUT', message: 'late'});
       store.markRunning(jobId);
       assert.deepEqual(store.get(jobId), first);
     }
@@ -379,6 +380,24 @@ describe('daemonServer', () => {
       const response = await client.responseFor(invokeId);
       assert.deepEqual(response['result'], {success: true});
       assert.equal(fixture.jobStore.list()[0].status, 'done');
+    });
+  });
+
+  it('records execution timeout as the first terminal state even after late completion', async () => {
+    await withFixture(async (fixture, client) => {
+      const id = await client.request('tool.invoke', {tool: 'alpha'});
+      const gate = await fixture.adapter.pending;
+      gate.reject(createToolError(ErrorCodes.TIMEOUT, 'execution timeout'));
+      assert.deepEqual((await client.responseFor(id))['error'], {
+        code: 'TIMEOUT',
+        message: 'execution timeout',
+      });
+      const [job] = fixture.jobStore.list();
+      const finishedAt = job.finishedAt;
+      fixture.jobStore.complete(job.jobId, {success: true});
+      assert.equal(job.status, 'timed_out');
+      assert.equal(job.finishedAt, finishedAt);
+      assert.equal(job.error.code, ErrorCodes.TIMEOUT);
     });
   });
 

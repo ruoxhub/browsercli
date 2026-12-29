@@ -23,7 +23,7 @@ import {validateOutputPath} from '../utils/fsSafe.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {definePageTool} from './ToolDefinition.js';
+import {definePageTool, SERVICE_WORKER_ID_FIELD} from './ToolDefinition.js';
 
 // ─── analyzeMessages.ts ──────────────────────────────────
 
@@ -195,13 +195,25 @@ export const getWebSocketMessages = definePageTool({
 // ─── getNetworkRequest.ts ────────────────────────────────
 
 export const getNetworkRequest = definePageTool({
+  serviceWorkerHandler: (history, params, response) => {
+    const data = history.request(params.serviceWorkerId, params);
+    response.emit({
+      kind: 'network',
+      tooltype: 'get_network_request',
+      success: true,
+      message: data.url,
+      data,
+    });
+  },
   name: 'get_network_request',
-  description: '按 reqid 获取网络请求详情（含响应体）；必须提供 reqid。',
+  description:
+    '按 reqid 获取网络请求详情。页面请求支持响应体，requestFilePath 按原始字节导出请求体，确认空体时写入空文件，数据缺失时保留已有文件。Service Worker 历史提供请求元数据及可用调用栈。',
   annotations: {
     category: ToolCategory.NETWORK,
     readOnlyHint: true,
   },
   schema: {
+    serviceWorkerId: SERVICE_WORKER_ID_FIELD,
     reqid: zod.number().optional().describe('网络请求的 reqid（必填）。'),
     maxBodyLength: zod
       .number()
@@ -220,7 +232,9 @@ export const getNetworkRequest = definePageTool({
     requestFilePath: zod
       .string()
       .optional()
-      .describe('将请求体（postData）保存到指定文件路径。'),
+      .describe(
+        '保存请求体原始字节，确认无请求体时写入空文件。原始字节不可用或 multipart 长度无法核实时返回失败。',
+      ),
     responseFilePath: zod
       .string()
       .optional()
@@ -293,6 +307,16 @@ export const listWebSocketConnections = definePageTool({
 // ─── listNetworkRequests.ts ──────────────────────────────
 
 export const listNetworkRequests = definePageTool({
+  serviceWorkerHandler: (history, params, response) => {
+    const data = history.requests(params.serviceWorkerId, params);
+    response.emit({
+      kind: 'network',
+      tooltype: 'list_network_requests',
+      success: true,
+      message: 'Service Worker 请求数 ' + data.total,
+      data,
+    });
+  },
   name: 'list_network_requests',
   description:
     '列出当前选中页面自上次导航以来的请求。默认隐藏浏览器扩展请求；支持按资源类型、请求头关键字、分页过滤，以及等待匹配的请求。',
@@ -301,6 +325,7 @@ export const listNetworkRequests = definePageTool({
     readOnlyHint: true,
   },
   schema: {
+    serviceWorkerId: SERVICE_WORKER_ID_FIELD,
     pageSize: zod
       .number()
       .int()
@@ -316,7 +341,9 @@ export const listNetworkRequests = definePageTool({
     resourceTypes: zod
       .array(zod.enum(FILTERABLE_RESOURCE_TYPES))
       .optional()
-      .describe('仅返回指定资源类型的请求。省略或为空时返回全部请求。'),
+      .describe(
+        '仅返回指定资源类型（包括 preflight 预检、prefetch 预取）的请求。省略或为空时返回全部请求。',
+      ),
     includePreservedRequests: zod
       .boolean()
       .default(false)
@@ -395,7 +422,7 @@ export const mockFilterSchema = {
     .enum(FILTERABLE_RESOURCE_TYPES)
     .optional()
     .describe(
-      'Restrict requests and stored mock filters to this resource type.',
+      'Restrict requests and stored mock filters to this resource type, including preflight and prefetch.',
     ),
 };
 

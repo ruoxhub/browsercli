@@ -33,6 +33,40 @@ jobs:
           RUN_BROWSER_TESTS: 'true'
           CHROME_PATH: /usr/bin/google-chrome
 
+  browser-extended:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CHROME_VERSION: '147.0.7727.15'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --replace-registry-host=always
+      - run: npm run check:browser-suites
+      - run: npm run build
+      - name: Install media and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg xvfb xauth
+      - uses: actions/cache@v5
+        id: chrome
+        with:
+          path: ~/.cache/browsercli/chrome-for-testing/${{ env.CHROME_VERSION }}
+          key: chrome-for-testing-linux64-${{ env.CHROME_VERSION }}
+      # Extension loading requires Chrome for Testing or Chromium.
+      - name: Install Chrome for Testing
+        if: steps.chrome.outputs.cache-hit != 'true'
+        run: |
+          curl -fLsS --retry 3 "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/linux64/chrome-linux64.zip" -o "$RUNNER_TEMP/chrome.zip"
+          mkdir -p "$HOME/.cache/browsercli/chrome-for-testing/$CHROME_VERSION"
+          unzip -q "$RUNNER_TEMP/chrome.zip" -d "$HOME/.cache/browsercli/chrome-for-testing/$CHROME_VERSION"
+      - run: echo "CHROME_PATH=$HOME/.cache/browsercli/chrome-for-testing/$CHROME_VERSION/chrome-linux64/chrome" >> "$GITHUB_ENV"
+      - run: npm run browser:doctor
+      - run: xvfb-run -a npm run test:browser:extended
+
   windows-install:
     runs-on: windows-latest
     steps:

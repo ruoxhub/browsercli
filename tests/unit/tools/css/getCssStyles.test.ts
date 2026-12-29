@@ -70,11 +70,14 @@ function makePage(
     mainFrame: () => ({
       locator: (_selector: string) => ({
         first: () => ({
-          evaluate:
-            evaluateImpl ??
-            (async (fn: string) => {
-              throw new Error(`unexpected locator evaluate: ${fn}`);
-            }),
+          elementHandle: async () => ({
+            dispose: async () => undefined,
+            evaluate:
+              evaluateImpl ??
+              (async (fn: string) => {
+                throw new Error(`unexpected locator evaluate: ${fn}`);
+              }),
+          }),
         }),
       }),
     }),
@@ -115,9 +118,9 @@ describe('get_css_styles', () => {
 
   it('marks the located element, fetches matched styles, returns structured + text output', async () => {
     const cdp = makeCdpClient({nodeId: 7, matched: sampleMatched});
-    const evaluateCalls: Array<{fn: string; attr: unknown}> = [];
-    const page = makePage(cdp, async (fn: string, attr?: unknown) => {
-      evaluateCalls.push({fn, attr});
+    const page = makePage(cdp, async (_fn, argument) => {
+      if (Array.isArray(argument) && argument.includes('color'))
+        return {color: 'rgb(255, 0, 0)'};
       return undefined;
     });
     const output = captureResponse();
@@ -128,8 +131,6 @@ describe('get_css_styles', () => {
       {} as never,
     );
 
-    // locator evaluate ran (probe attribute bridge)
-    assert.equal(evaluateCalls.length, 2); // set attr + remove attr
     // CDP calls in order
     assert.deepEqual(
       cdp.calls.map(c => c.method).filter(m => m !== 'Runtime.evaluate'),
@@ -153,7 +154,9 @@ describe('get_css_styles', () => {
     const data = output.content?.data as {
       elementSelector: string;
       totalRules: number;
+      computedStyles: Record<string, string>;
     };
+    assert.equal(data.computedStyles.color, 'rgb(255, 0, 0)');
     assert.equal(data.elementSelector, '.btn');
     assert.equal(data.totalRules, 1);
     // text output rendered

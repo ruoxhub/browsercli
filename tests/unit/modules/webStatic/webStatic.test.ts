@@ -28,6 +28,7 @@ import {
 import {
   decodeMappings,
   lookupOriginalPosition,
+  lookupGeneratedPositions,
   parseSourceMap,
 } from '../../../../src/modules/webStatic/sourceMap.js';
 
@@ -118,6 +119,28 @@ describe('webStatic source map', () => {
     assert.strictEqual(hit?.originalColumn, 4);
     assert.strictEqual(lookupOriginalPosition(mappings, 1, -1), undefined);
     assert.strictEqual(lookupOriginalPosition(mappings, 9, 0), undefined);
+  });
+
+  it('finds all matching generated locations and rejects corrupt positions', () => {
+    const positions = [
+      {sourceIndex: 0, originalLine: 2, originalColumn: 4},
+      {sourceIndex: 0, originalLine: 2, originalColumn: 5},
+      {sourceIndex: 1, originalLine: 2, originalColumn: 4},
+    ];
+    const duplicate = {...map, mappings: map.mappings + ';ADAA'};
+    assert.deepEqual(lookupGeneratedPositions(duplicate, positions), [
+      [
+        {generatedLine: 1, generatedColumn: 10},
+        {generatedLine: 3, generatedColumn: 0},
+      ],
+      [],
+      [{generatedLine: 2, generatedColumn: 0}],
+    ]);
+    for (const mappings of ['AAAA;!', 'AC', 'ADAA', 'AAAAAA', 'ggggggggA']) {
+      assert.throws(() =>
+        lookupGeneratedPositions({...map, mappings}, positions),
+      );
+    }
   });
 
   it('rejects invalid source maps', () => {

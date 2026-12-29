@@ -89,7 +89,7 @@ describe('navigation tools alignment', () => {
       {
         newPage: async (options?: unknown) => {
           receivedOptions = options;
-          return page;
+          return {page};
         },
         selectPage: () => {
           selected = true;

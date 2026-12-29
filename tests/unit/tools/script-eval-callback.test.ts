@@ -31,7 +31,10 @@ async function evaluateScript(page: any, params: any): Promise<any> {
     },
   } as any;
   await evaluateScriptTool.handler(
-    {page, params} as any,
+    {
+      page: {...page, waitForEventsAfterAction: async action => action()},
+      params,
+    } as any,
     response,
     {} as never,
   );
@@ -466,7 +469,9 @@ describe('evaluate_script callback path', () => {
           {function: 'document.title', timeoutMs: 10},
         ),
       (error: unknown) =>
-        error instanceof ToolError && /timed out/i.test(error.message),
+        error instanceof ToolError &&
+        error.code === 'TIMEOUT' &&
+        /timed out/i.test(error.message),
     );
 
     assert.ok(Date.now() - startedAt < 1_000);

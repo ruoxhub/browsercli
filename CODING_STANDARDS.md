@@ -13,6 +13,9 @@ Consult this file during code review and module design. Deterministic syntactic,
 
 - **Test at the module interface**: Assert observable outcomes through the module's public interface so tests survive internal refactors. When deepening shallow modules into a deep one, replace the deleted shallow unit tests with interface-level behavior tests rather than layering redundant mocks.
 - **Prefer real seams over global state**: Inject dependencies (`SessionConfig`, `SessionContext`, `BrowserPage`, narrow CDP/frame adapters) instead of mutating process-wide singletons in tests.
+- **Review shared browser state**: Run dependent steps in one test. Use `withTemporaryPage` in serial suites for page-scoped dialogs and debugger state. Check that failures still restore the selected page and release owned resources. Give session-wide settings an isolated session or restore them in `finally`.
+- **Exercise asynchronous event order**: For correlated streams, cover both arrival orders and overlapping requests with the same key. After disposal or reconnection, verify late events cannot change previously returned data or the new session.
+- **Identify pre-existing formatting issues**: Run `npm run check-format -- --diagnose-baseline` to check modified files at the merge base of `HEAD` and `VERIFY_BASE` (default `origin/main`) against current Prettier rules. Keep broad formatting fixes in a separate commit. Normal format and lint checks still apply.
 - **Keep private data out of Git**: Verify diffs contain no real cookies, storage dumps, production target hosts/URLs, or contents from `artifacts/tasks/`.
 
 ## Commits & PRs

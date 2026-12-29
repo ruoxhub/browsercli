@@ -91,6 +91,32 @@ describe('take_screenshot', () => {
     assert.equal(restored, true);
   });
 
+  it('resets the transparent background after a failed WebP capture', async () => {
+    let transparent = false;
+    const session = {
+      async send(method: string, options?: {color?: unknown}) {
+        if (method === 'Emulation.setDefaultBackgroundColorOverride')
+          transparent = Boolean(options?.color);
+        if (method === 'Page.captureScreenshot')
+          throw new Error('Capture interrupted');
+      },
+      detach: async () => undefined,
+    };
+    const rawPage = {context: () => ({newCDPSession: async () => session})};
+    await assert.rejects(
+      takeScreenshot.handler(
+        {
+          page: {rawPage},
+          params: {format: 'webp', omitBackground: true},
+        } as never,
+        captureResponse().response as never,
+        {} as never,
+      ),
+      /Capture interrupted/,
+    );
+    assert.equal(transparent, false);
+  });
+
   it('returns a structured timeout when rendering stays blocked', async () => {
     const page = {
       screenshot: async () => await new Promise<never>(() => undefined),

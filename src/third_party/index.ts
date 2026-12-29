@@ -42,6 +42,7 @@ export type ResourceType =
   | 'signed-exchange'
   | 'ping'
   | 'csp-violation-report'
+  | 'prefetch'
   | 'preflight'
   | 'other';
 

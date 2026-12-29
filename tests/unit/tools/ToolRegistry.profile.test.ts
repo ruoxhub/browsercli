@@ -53,10 +53,7 @@ describe('listRegisteredTools profile filtering', () => {
       },
     ];
 
-    assert.deepStrictEqual(
-      listRegisteredTools(manifests, 'workflow'),
-      [],
-    );
+    assert.deepStrictEqual(listRegisteredTools(manifests, 'workflow'), []);
   });
 
   it('defaults unspecified domains to workflow', () => {

@@ -286,12 +286,18 @@ describe('daemon socket end-to-end', () => {
     assert.ok(session);
     const client = await DaemonConnection.connect(session.socketPath);
     try {
-      const hello = await client.request<{pid: number}>(
-        'hello',
-        undefined,
-        2000,
-      );
-      assert.equal(hello.pid, session.pid);
+      for (const method of ['hello', 'status']) {
+        const status = await client.request<{pid: number; args: string[]}>(
+          method,
+          undefined,
+          2000,
+        );
+        assert.equal(status.pid, session.pid);
+        assert.ok(
+          !status.args.join(' ').includes(config),
+          'startup configuration path leaked',
+        );
+      }
     } finally {
       client.close();
       response.end('{}');

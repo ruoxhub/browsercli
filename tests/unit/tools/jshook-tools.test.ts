@@ -7,10 +7,7 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {zod} from '../../../src/third_party/index.js';
-import {
-  collectCode,
-  collectionDiff,
-} from '../../../src/tools/collector.js';
+import {collectCode, collectionDiff} from '../../../src/tools/collector.js';
 import {queryDom} from '../../../src/tools/dom.js';
 import {
   createHook,

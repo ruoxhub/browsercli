@@ -34,7 +34,6 @@ describe('Property: listRegisteredTools profile filtering', () => {
           {maxLength: 5},
         ),
         manifests => {
-
           const workflowTools = listRegisteredTools(manifests, 'workflow');
           const fullTools = listRegisteredTools(manifests, 'full');
 
