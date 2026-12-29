@@ -207,6 +207,7 @@ export interface PageRequest<
   RequirePage extends boolean = true,
 > {
   params: zod.objectOutputType<Schema, zod.ZodTypeAny> & {pageId?: string};
+  signal?: AbortSignal;
   page: RequirePage extends true ? ContextPage : ContextPage | undefined;
 }
 

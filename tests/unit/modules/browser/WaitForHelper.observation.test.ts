@@ -47,6 +47,31 @@ function request(
 }
 
 describe('WaitForHelper action-window observation', () => {
+  it('propagates cancellation to the action and releases page listeners before late completion', async () => {
+    const emitter = new EventEmitter();
+    const controller = new AbortController();
+    const reason = new Error('client disconnected');
+    const helper = new WaitForHelper(emitter as never);
+    let actionSignal: AbortSignal;
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    const wait = helper.waitForEventsAfterAction(
+      signal => {
+        actionSignal = signal;
+        controller.abort(reason);
+        return pending;
+      },
+      {signal: controller.signal, timeout: 1000},
+    );
+    await assert.rejects(wait, error => error === reason);
+    assert.ok(actionSignal.aborted);
+    assert.equal(actionSignal.reason, reason);
+    assert.deepEqual(emitter.eventNames(), []);
+    finish();
+  });
+
   it('does not call the probe when observe is not requested', async () => {
     let marked = 0;
     let collected = 0;

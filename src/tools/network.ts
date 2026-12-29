@@ -196,7 +196,8 @@ export const getWebSocketMessages = definePageTool({
 
 export const getNetworkRequest = definePageTool({
   name: 'get_network_request',
-  description: '按 reqid 获取网络请求详情（含响应体）；必须提供 reqid。',
+  description:
+    '按 reqid 获取网络请求详情（含响应体）。requestFilePath 按原始字节导出请求体，确认空体时写入空文件，数据缺失时保留已有文件。',
   annotations: {
     category: ToolCategory.NETWORK,
     readOnlyHint: true,
@@ -220,7 +221,9 @@ export const getNetworkRequest = definePageTool({
     requestFilePath: zod
       .string()
       .optional()
-      .describe('将请求体（postData）保存到指定文件路径。'),
+      .describe(
+        '保存请求体原始字节，确认无请求体时写入空文件。原始字节不可用或 multipart 长度无法核实时返回失败。',
+      ),
     responseFilePath: zod
       .string()
       .optional()

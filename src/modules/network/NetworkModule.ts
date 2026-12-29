@@ -50,6 +50,30 @@ const DEFAULT_WAIT_TIMEOUT_MS = 5000;
 const WAIT_POLL_INTERVAL_MS = 50;
 const DEFAULT_GET_BODY_LENGTH = 300;
 
+/** Patchright 按 UTF-8 解码 postData()，且上传文件的字节可能从 postDataBuffer() 中缺失。 */
+function requestBodyBytes(request: HTTPRequest, emptyBody?: boolean): Buffer {
+  const bytes = request.postDataBuffer();
+  const headers = request.headers();
+  const length = headers['content-length'];
+  if (length !== undefined && Number(length) !== (bytes?.length ?? 0)) {
+    throw new Error('请求体原始字节不完整，无法保存');
+  }
+  if (
+    length === undefined &&
+    /^multipart\//i.test(headers['content-type'] ?? '')
+  ) {
+    throw new Error('无法核实 multipart 请求体长度，无法保存');
+  }
+  if (bytes !== null) return bytes;
+  if (
+    !request.postData() &&
+    (emptyBody || length === '0' || ['GET', 'HEAD'].includes(request.method()))
+  ) {
+    return Buffer.alloc(0);
+  }
+  throw new Error('请求体原始字节不可用，无法保存');
+}
+
 /**
  * 签名相关请求头匹配模式。
  *
@@ -463,9 +487,12 @@ export class NetworkModule {
 
       let requestSavedPath: string | undefined;
       if (params.requestFilePath) {
-        const postData = networkRequest.postData() ?? '';
+        const bytes = requestBodyBytes(
+          networkRequest,
+          page.hasEmptyRequestBody?.(reqid, networkRequest),
+        );
         await mkdir(dirname(params.requestFilePath), {recursive: true});
-        await writeFile(params.requestFilePath, postData, 'utf-8');
+        await writeFile(params.requestFilePath, bytes);
         requestSavedPath = params.requestFilePath;
       }
 

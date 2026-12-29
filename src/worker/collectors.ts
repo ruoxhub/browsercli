@@ -83,6 +83,7 @@ export interface TrackedRequest {
   stableId: number;
   request: Request;
   initiator?: RequestInitiator;
+  emptyBody?: boolean;
 }
 
 export interface TrackedConsoleMessage {
@@ -108,20 +109,7 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
     Page,
     (event: any) => void
   >();
-  private readonly _initiatorQueues = new WeakMap<
-    Page,
-    Map<string, RequestInitiator[]>
-  >();
   private readonly _lastNavigationRequests = new WeakMap<Page, Request>();
-
-  private _getUrlPath(urlStr: string): string {
-    try {
-      const url = new URL(urlStr);
-      return url.pathname;
-    } catch {
-      return urlStr;
-    }
-  }
 
   protected override splitOnNavigation(page: Page): void {
     const navigations = this.storage.get(page);
@@ -151,18 +139,21 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
 
   protected attachListeners(page: Page, navigations: TrackedRequest[][]): void {
     const idGenerator = this.idGenerators.get(page)!;
-    const initiatorQueueMap = new Map<string, RequestInitiator[]>();
-    this._initiatorQueues.set(page, initiatorQueueMap);
+    const pending = new Map<
+      string,
+      Array<Pick<TrackedRequest, 'initiator' | 'emptyBody'>>
+    >();
 
     const onRequest = (req: Request): void => {
-      const key = `${req.method()}:${this._getUrlPath(req.url())}`;
-      const queue = initiatorQueueMap.get(key);
-      const initiator = queue && queue.length > 0 ? queue.shift() : undefined;
+      const key = `${req.method()}:${req.url()}`;
+      const queue = pending.get(key);
+      const metadata = queue?.shift();
+      if (!queue?.length) pending.delete(key);
 
       const tracked: TrackedRequest = {
         stableId: idGenerator(),
         request: req,
-        initiator,
+        ...metadata,
       };
       (req as any).initiator = () => tracked.initiator;
 
@@ -185,15 +176,29 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
             if (initiator.stack) {
               delete initiator.stack.parent;
             }
-            const key = `${event.request.method}:${this._getUrlPath(
-              event.request.url,
-            )}`;
-            let queue = initiatorQueueMap.get(key);
+            const {method, url, hasPostData, postDataEntries, postData} =
+              event.request;
+            const key = `${method}:${url}`;
+            let queue = pending.get(key);
             if (!queue) {
               queue = [];
-              initiatorQueueMap.set(key, queue);
+              pending.set(key, queue);
             }
-            queue.push(initiator);
+            // Patchright 对零字节 POST 与缺失的请求体均返回 null。并发同 URL
+            // 的 CDP 事件不能按顺序证明空体，遇到歧义时禁止覆盖用户文件。
+            const emptyBody =
+              !postData &&
+              (postDataEntries?.length
+                ? postDataEntries.every(
+                    (entry: {bytes?: string}) => entry.bytes === '',
+                  )
+                : !hasPostData);
+            if (queue.length && (!emptyBody || !queue[0].emptyBody)) {
+              for (const entry of queue) entry.emptyBody = false;
+              queue.push({initiator, emptyBody: false});
+            } else {
+              queue.push({initiator, emptyBody});
+            }
             // 防止无匹配请求消费时队列无界增长：
             // 队列满时丢弃最旧的 initiator，极端情况下后续匹配可能取到较新的 initiator（错配）。
             if (queue.length > MAX_QUEUE_PER_KEY) {
@@ -236,7 +241,6 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       }
       this._cdpSessions.delete(page);
     }
-    this._initiatorQueues.delete(page);
     this._lastNavigationRequests.delete(page);
   }
 }
@@ -282,6 +286,7 @@ export class ConsoleMessageCollector extends PageCollector<TrackedConsoleMessage
           .join(' ');
         const entry: ConsoleMessageEntry = {
           type: () => event.type,
+          location: () => event.stackTrace?.callFrames?.[0],
           text: () => text,
           args: () =>
             (event.args ?? []).map((a: any) => ({

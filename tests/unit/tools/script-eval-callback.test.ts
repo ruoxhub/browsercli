@@ -31,7 +31,10 @@ async function evaluateScript(page: any, params: any): Promise<any> {
     },
   } as any;
   await evaluateScriptTool.handler(
-    {page, params} as any,
+    {
+      page: {...page, waitForEventsAfterAction: async action => action()},
+      params,
+    } as any,
     response,
     {} as never,
   );
