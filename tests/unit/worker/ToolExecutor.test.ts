@@ -213,7 +213,7 @@ describe('ToolExecutor prerequisites, recovery & result recording', () => {
       session.setSelectedPage(page);
 
       const recorder = new ToolResultRecorder(
-        () => ({enabled: true, outputDir}),
+        () => ({enabled: true, outputDir, outputMaxSize: 104_857_600}),
         () => new Date('2026-05-21T00:00:00.000Z'),
       );
 

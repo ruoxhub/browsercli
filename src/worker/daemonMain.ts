@@ -91,6 +91,10 @@ export function seedConfig(
   return SessionConfig.fromDaemonPlan(plan, options);
 }
 
+export interface StartDaemonConfigWatcherOptions {
+  onReload?: (config: SessionConfig) => void;
+}
+
 /**
  * 若启用 `--watch-config` 且存在已定位的配置文件，启动热重载监听：
  * - 仅应用 `reloadable: true` 的配置变更，保留 CLI 与 env 高优先级覆盖；
@@ -99,6 +103,7 @@ export function seedConfig(
  */
 export function startDaemonConfigWatcher(
   sessionConfig: SessionConfig | undefined,
+  options?: StartDaemonConfigWatcherOptions,
 ): ConfigWatcher | undefined {
   if (!sessionConfig?.resolved.watchConfig || !sessionConfig.configPath) {
     return undefined;
@@ -120,6 +125,7 @@ export function startDaemonConfigWatcher(
     }
     const restartRequired = sessionConfig.getRestartRequiredChanges(candidate);
     sessionConfig.commit(merged);
+    options?.onReload?.(sessionConfig);
     if (restartRequired.length > 0) {
       console.warn(
         `[Daemon] 配置项 ${restartRequired.map(name => `--${String(name)}`).join(', ')} 的变更需要重启 daemon 后生效`,

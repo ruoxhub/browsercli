@@ -151,4 +151,55 @@ describe('startOptions', () => {
     assert.throws(() => parser(['--viewport=bad']), /宽x高/);
     assert.throws(() => parser(['--ws-headers={"A":1}']), /字符串键值对象/);
   });
+
+  it('projects --output-max-size and --idle-timeout-ms without yargs default, preserves 0, and rejects invalid values', () => {
+    assert.equal('default' in START_YARGS_OPTIONS.outputMaxSize, false);
+    assert.equal('default' in START_YARGS_OPTIONS.idleTimeoutMs, false);
+    assert.equal(
+      START_YARGS_OPTIONS.outputMaxSize.defaultDescription,
+      '104857600',
+    );
+    assert.equal(
+      START_YARGS_OPTIONS.idleTimeoutMs.defaultDescription,
+      '3600000',
+    );
+
+    const parser = (args: string[]) =>
+      yargs(args)
+        .options(START_YARGS_OPTIONS)
+        .strict()
+        .fail(false)
+        .exitProcess(false)
+        .parseSync();
+
+    // Omitted flags stay undefined so serializeStartFlags does not backfill defaults
+    const empty = parser([]);
+    assert.equal(empty.outputMaxSize, undefined);
+    assert.equal(empty.idleTimeoutMs, undefined);
+    assert.deepEqual(serializeStartFlags(empty), []);
+
+    // Explicit 0 survives yargs parse and serializeStartFlags
+    const disabled = parser(['--output-max-size', '0', '--idle-timeout-ms=0']);
+    assert.equal(disabled.outputMaxSize, 0);
+    assert.equal(disabled.idleTimeoutMs, 0);
+    const serialized = serializeStartFlags(disabled);
+    assert.ok(serialized.includes('--output-max-size=0'));
+    assert.ok(serialized.includes('--idle-timeout-ms=0'));
+
+    // Invalid values fail fast at parse time
+    for (const badArgs of [
+      ['--output-max-size=-1'],
+      ['--output-max-size=1.5'],
+      ['--output-max-size=abc'],
+      ['--idle-timeout-ms=-100'],
+      ['--idle-timeout-ms=2.5'],
+      ['--idle-timeout-ms=abc'],
+    ]) {
+      assert.throws(
+        () => parser(badArgs),
+        /Expected a non-negative integer/,
+        `expected yargs to reject ${badArgs.join(' ')}`,
+      );
+    }
+  });
 });

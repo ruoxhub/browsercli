@@ -192,6 +192,98 @@ describe('seedConfig priority & hot-reload', () => {
       rmSync(tmpDir, {recursive: true, force: true});
     }
   });
+
+  it('invokes onReload callback on valid outputMaxSize/idleTimeoutMs transitions (0 <-> >0) and skips invalid reloads', async () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'bcli-daemon-reload-'));
+    const configPath = path.join(tmpDir, 'reload.config.json');
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        outputMaxSize: 50_000,
+        idleTimeoutMs: 10_000,
+      }),
+      'utf-8',
+    );
+
+    const plan = buildDaemonArgPlan([
+      '--daemon',
+      `--config=${configPath}`,
+      '--watch-config',
+    ]);
+    const sessionConfig = seedConfig(plan, {env: {}});
+    const reloadedSnapshots: Array<{
+      outputMaxSize: number | undefined;
+      idleTimeoutMs: number | undefined;
+    }> = [];
+
+    const watcher = startDaemonConfigWatcher(sessionConfig, {
+      onReload: cfg => {
+        reloadedSnapshots.push({
+          outputMaxSize: cfg.resolved.outputMaxSize,
+          idleTimeoutMs: cfg.resolved.idleTimeoutMs,
+        });
+      },
+    });
+    assert.ok(watcher);
+    try {
+      // Transition >0 -> 0
+      writeFileSync(
+        configPath,
+        JSON.stringify({outputMaxSize: 0, idleTimeoutMs: 0}),
+        'utf-8',
+      );
+      const deadline1 = Date.now() + 4000;
+      while (reloadedSnapshots.length < 1) {
+        if (Date.now() >= deadline1) {
+          throw new Error('Timed out waiting for >0 -> 0 reload callback');
+        }
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      assert.deepEqual(reloadedSnapshots[0], {
+        outputMaxSize: 0,
+        idleTimeoutMs: 0,
+      });
+      assert.equal(
+        sessionConfig.toToolResultRecordingConfig().outputMaxSize,
+        0,
+      );
+
+      // Invalid reload should be rejected and must not fire onReload
+      writeFileSync(
+        configPath,
+        JSON.stringify({outputMaxSize: -1, idleTimeoutMs: -5}),
+        'utf-8',
+      );
+      await new Promise(resolve => setTimeout(resolve, 300));
+      assert.equal(reloadedSnapshots.length, 1);
+      assert.equal(sessionConfig.resolved.idleTimeoutMs, 0);
+
+      // Transition 0 -> >0
+      writeFileSync(
+        configPath,
+        JSON.stringify({outputMaxSize: 8192, idleTimeoutMs: 45_000}),
+        'utf-8',
+      );
+      const deadline2 = Date.now() + 4000;
+      while (reloadedSnapshots.length < 2) {
+        if (Date.now() >= deadline2) {
+          throw new Error('Timed out waiting for 0 -> >0 reload callback');
+        }
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      assert.deepEqual(reloadedSnapshots[1], {
+        outputMaxSize: 8192,
+        idleTimeoutMs: 45_000,
+      });
+      assert.equal(
+        sessionConfig.toToolResultRecordingConfig().outputMaxSize,
+        8192,
+      );
+    } finally {
+      watcher.dispose();
+      rmSync(tmpDir, {recursive: true, force: true});
+    }
+  });
 });
 
 describe('subscribeToolInvokeEvents', () => {
