@@ -139,7 +139,10 @@ export interface ContextPage {
   mockNetwork(input: NetworkMockInput): Promise<NetworkOverride>;
   listNetworkMocks(filter?: NetworkMockFilter): NetworkOverride[];
   removeNetworkMocks(filter: NetworkMockFilter): Promise<number>;
-  setLogpoints(desired: LogpointOptions[]): Promise<Logpoint[]>;
+  setLogpoints(
+    desired: LogpointOptions[],
+    sourceMaps?: Record<string, string>,
+  ): Promise<Logpoint[]>;
   getLogpoints(): Logpoint[];
   getHookStore(): HookStore<HookDataRecord>;
   captureSnapshot(

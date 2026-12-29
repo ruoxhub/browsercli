@@ -256,6 +256,9 @@ browsercli remove_hook enc                                              # 同时
 ```bash
 browsercli trace_function sign --urlFilter app --logStack       # 日志点追踪函数入参/返回值，不暂停
 browsercli set_logpoints "app.js:42 'total:', cart.total"       # 设置完整日志点集合（传空数组清除）
+browsercli set_logpoints "src/cart.ts:42:7 'total:', total"     # 原始源码行列均从 1 开始，表达式用生成代码变量名
+browsercli set_logpoints "src/cart.ts:42 total" --sourceMaps '{"https://example.test/dist/cart.js":"/tmp/cart.js.map"}'
+browsercli set_logpoints --data '{"logpoints":[]}'
 browsercli set_breakpoint 120 --scriptId 42 --columnNumber 3051 # 1-based 行 + 0-based 列
 browsercli set_breakpoint 120 --url app.js --condition "args.length > 2"
 browsercli set_breakpoint_on_text "function encrypt" --urlFilter app
@@ -272,6 +275,8 @@ browsercli pause
 browsercli resume
 browsercli debugger_disable                                     # 恢复页面并清理全部断点与监听
 ```
+
+日志点按脚本 URL、源码路径或唯一的路径后缀匹配。自动读取脚本声明的内嵌或同源映射，`sourceMaps` 以完整脚本 URL 指定本地绝对路径。查找原始行内大于等于指定列的首个映射列，重名时按错误提示补全路径。`status` 为 `pending` 时等待脚本加载，`bound` 时查看 `generatedLocations` 和 `list_console_messages`，`failed` 时检查原因。刷新后异步重新绑定，页面加载期间的代码可能早于绑定执行。
 
 ## 脚本执行、控制台与存储
 
