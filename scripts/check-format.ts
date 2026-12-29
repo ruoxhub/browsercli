@@ -38,6 +38,39 @@ function canLint(): boolean {
   }
 }
 
+async function diagnoseBaseline(base: string) {
+  const prettier = await import('prettier');
+  const revision = execFileSync('git', ['merge-base', 'HEAD', base], {
+    encoding: 'utf8',
+  }).trim();
+  const modified = execFileSync(
+    'git',
+    ['diff', '--name-only', '-z', '--diff-filter=M', revision, '--'],
+    {encoding: 'utf8'},
+  );
+  for (const file of modified.split('\0').filter(Boolean)) {
+    try {
+      const info = await prettier.getFileInfo(file, {
+        ignorePath: ['.gitignore', '.prettierignore'],
+      });
+      if (info.ignored || !info.inferredParser) continue;
+      const original = execFileSync('git', ['show', revision + ':' + file], {
+        encoding: 'utf8',
+        // ponytail: 单个基线文件限 16 MiB，更大的源码应改用流式读取。
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      const config = await prettier.resolveConfig(file, {editorconfig: true});
+      if (!(await prettier.check(original, {...config, filepath: file}))) {
+        console.warn(
+          `[format baseline] ${base} merge base already fails current Prettier rules: ${file}`,
+        );
+      }
+    } catch (error) {
+      console.warn('[format baseline] Cannot check ' + file, error);
+    }
+  }
+}
+
 const base =
   process.env.VERIFY_BASE ||
   (spawnSync('git', ['rev-parse', '--verify', '--quiet', 'origin/main'])
@@ -66,6 +99,8 @@ const files = (changed + added)
   .split('\0')
   .filter(file => file && !/^(src|scripts)\//.test(file))
   .map(file => './' + file);
+
+if (process.argv.includes('--diagnose-baseline')) await diagnoseBaseline(base);
 
 runTool('prettier', [
   '--check',

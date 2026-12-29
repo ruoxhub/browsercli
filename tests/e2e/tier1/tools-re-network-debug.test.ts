@@ -11,6 +11,7 @@ import {after, before, describe, it} from 'node:test';
 
 import {
   startIsolatedBrowserSession,
+  withTemporaryPage,
   type BrowserSessionHandle,
 } from '../helpers/browserFixture.js';
 import {runCli, runCliJson} from '../helpers/cliRunner.js';
@@ -222,22 +223,18 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
     assert.deepEqual(getEvalValue(bypassEvalRes), {ev: 42, fn: 99, ctor: 77});
 
     // Timeout enforcement on evaluate_script in an isolated page
-    const timeoutPage = await runCliJson(
-      ['new_page', '--url', `${server.baseUrl}/`],
-      envCtx,
-    );
-    const tmpPageId = (getStructured(timeoutPage).data as {pageId: string})
-      .pageId;
-
-    const timeoutRes = await runCli(
-      ['evaluate_script', '() => new Promise(() => {})', '--timeoutMs', '300'],
-      envCtx,
-    );
-    assert.notEqual(timeoutRes.status, 0);
-
-    if (tmpPageId) {
-      await runCliJson(['close_page', tmpPageId], envCtx);
-    }
+    await withTemporaryPage(session, server.baseUrl, async () => {
+      const timeoutRes = await runCli(
+        [
+          'evaluate_script',
+          '() => new Promise(() => {})',
+          '--timeoutMs',
+          '300',
+        ],
+        envCtx,
+      );
+      assert.notEqual(timeoutRes.status, 0);
+    });
   });
 
   it('F10: covers all 4 collector tools (collect_code, collection_diff, list_targets, dump_target_scripts)', async () => {
@@ -544,13 +541,8 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
 
   it('F13: covers all 23 debugger tools', async () => {
     const envCtx = session.envCtx;
-    const dbgPage = await runCliJson(
-      ['new_page', '--url', `${server.baseUrl}/debug-target`],
-      envCtx,
-    );
-    const dbgPageId = (getStructured(dbgPage).data as {pageId: string}).pageId;
-
-    try {
+    const debugUrl = `${server.baseUrl}/debug-target`;
+    await withTemporaryPage(session, debugUrl, async () => {
       // 1. list_scripts
       const scriptsRes = await runCliJson(['list_scripts'], envCtx);
       const scripts = (
@@ -933,11 +925,7 @@ describe('Tier 1: Anti-Debug, Collector, Script, Hook (12 types), Network/WS, De
       // 23. debugger_disable
       const disableRes = await runCliJson(['debugger_disable'], envCtx);
       assert.equal(getStructured(disableRes).success, true);
-    } finally {
-      if (dbgPageId) {
-        await runCli(['close_page', dbgPageId], envCtx);
-      }
-    }
+    });
   });
 
   it('F29: covers all 3 wasm tools (collect_wasm, wasm_dump, wasm_vmp_trace)', async () => {
