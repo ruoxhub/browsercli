@@ -101,10 +101,10 @@ test('server 不回包时 request 以超时错误 reject', async () => {
     /* 故意不回包 */
   });
   const conn = await DaemonConnection.connect(fake.socketPath, 3000);
-  await assert.rejects(
-    () => conn.request('hello', undefined, 200),
-    (err: unknown) => err instanceof Error && /超时|timeout/i.test(err.message),
-  );
+  await assert.rejects(() => conn.request('hello', undefined, 200), {
+    code: 'IPC_TIMEOUT',
+    message: /超时|timeout/i,
+  });
   conn.close();
   await fake.close();
 });

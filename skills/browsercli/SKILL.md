@@ -11,9 +11,11 @@ description: 当需要通过 browsercli CLI 控制浏览器自动化、抓取与
 
 ```bash
 browsercli [-s <session>] <tool> [positionals] [--flags]
+browsercli [-s <session>] call <tool> [positionals] [--flags]
 ```
 
 - 必填参数按位置传入，可选参数用 `--flag`；不确定时先跑 `browsercli <tool> --help`（命令列表：`browsercli --help`）。
+- 工具退出码为 1 时，用 `--json` 从 stderr 读取 `error.code`。通信超时 `IPC_TIMEOUT` 和调用取消后，浏览器操作可能继续，重试前先检查实际状态。
 - 工具名支持下划线与连字符两种写法（`list_pages` ≡ `list-pages`），部分工具有 chrome-devtools 风格别名（如 `debugger_set_breakpoint` → `set_breakpoint`）。
 - 多标签页：所有页面级工具都接受 `--pageId <id>`（来自 `list_pages`），可在**不切换全局选中页**的情况下定位指定标签页；省略时作用于当前选中页。
 - 输出格式默认 `toon`（紧凑）；`--output-format md` 为紧凑 Markdown，`--json` 为原始结构（脚本/`jq` 解析时使用）。也可用环境变量 `BROWSERCLI_OUTPUT_FORMAT` 设默认值。

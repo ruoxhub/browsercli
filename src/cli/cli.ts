@@ -55,7 +55,7 @@ import {
   serializeStartFlags,
   START_YARGS_OPTIONS,
 } from './startOptions.js';
-import {CliError, invokeTool} from './toolInvoke.js';
+import {CliError, invokeTool, resolveOutputFormat} from './toolInvoke.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
 import type {BrowserConnectOptions, BrowserConnectionStatus} from './types.js';
 
@@ -211,9 +211,35 @@ export async function runCli(
       ? () => deps.connect!(session, spawnFlags)
       : () => defaultConnect(session, spawnFlags, daemonDir);
 
-  const reportError = (err: unknown): void => {
+  const jsonRequested = (argv?: Record<string, unknown>): boolean => {
+    if (!argv) {
+      return (
+        cliArgs.includes('--json') ||
+        cliArgs.some(
+          (arg, i) =>
+            /^--output(?:-f|F)ormat(=json)?$/.test(arg) &&
+            (arg.endsWith('=json') || cliArgs[i + 1] === 'json'),
+        )
+      );
+    }
+    try {
+      return (
+        resolveOutputFormat(extractControlFlags(argv), config.outputFormat) ===
+        'json'
+      );
+    } catch {
+      return argv.json === true;
+    }
+  };
+  const reportError = (err: unknown, argv?: Record<string, unknown>): void => {
     exitCode = 1;
-    if (err instanceof CliError) {
+    if (jsonRequested(argv)) {
+      const code =
+        err instanceof Error && 'code' in err ? err.code : 'CLI_ERROR';
+      const message = err instanceof Error ? err.message : String(err);
+      const suggestions = err instanceof CliError ? err.suggestions : undefined;
+      stderr(JSON.stringify({error: {code, message, suggestions}}));
+    } else if (err instanceof CliError) {
       stderr(`Error [${err.code}]: ${err.message}`);
       if (err.suggestions?.length) {
         for (const s of err.suggestions) stderr(`  Hint: ${s}`);
@@ -252,9 +278,7 @@ export async function runCli(
       if (err) {
         reportError(err);
       } else if (msg) {
-        exitCode = 1;
-        stderr(`Error: ${msg}`);
-        exit(1);
+        reportError(new CliError(msg, 'VALIDATION_ERROR'));
       }
     });
 
@@ -310,7 +334,7 @@ export async function runCli(
           }
         }
       } catch (err) {
-        reportError(err);
+        reportError(err, argv);
       }
     },
   );
@@ -372,7 +396,7 @@ export async function runCli(
             : `已停止会话 ${session}`,
         );
       } catch (err) {
-        reportError(err);
+        reportError(err, argv);
       }
     },
   );
@@ -456,7 +480,7 @@ export async function runCli(
         }
         for (const w of warnings) console.warn(w);
       } catch (err) {
-        reportError(err);
+        reportError(err, argv);
       }
     },
   );
@@ -491,7 +515,7 @@ export async function runCli(
         });
         stdout(JSON.stringify(res, null, 2));
       } catch (err) {
-        reportError(err);
+        reportError(err, argv);
       }
     },
   );
@@ -631,7 +655,7 @@ export async function runCli(
           });
           stdout(res.rendered);
         } catch (err) {
-          reportError(err);
+          reportError(err, argv);
         }
       },
     );
@@ -644,12 +668,14 @@ export async function runCli(
     b => b.strict(false),
     async argv => {
       try {
-        const [toolName, ...positionals] = argv._.map(v => String(restore(v)));
+        const args = argv._.map(v => String(restore(v)));
+        if (args[0] === 'call') args.shift();
+        const [toolName, ...positionals] = args;
         if (!toolName) {
-          exitCode = 1;
-          stderr('Error: 请指定子命令。运行 browsercli --help 查看用法。');
-          exit(1);
-          return;
+          throw new CliError(
+            '请指定工具名。运行 browsercli --help 查看用法。',
+            'VALIDATION_ERROR',
+          );
         }
         const restoredFlags: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(argv)) {
@@ -665,7 +691,7 @@ export async function runCli(
         });
         stdout(res.rendered);
       } catch (err) {
-        reportError(err);
+        reportError(err, argv);
       }
     },
   );

@@ -48,6 +48,35 @@ function createCapture() {
 }
 
 describe('yargs CLI entry (chrome-devtools style)', () => {
+  it('routes call through the same tool schema and emits JSON failures on stderr', async () => {
+    for (const prefix of [[], ['call']]) {
+      const cap = createCapture();
+      const requests: unknown[] = [];
+      const code = await runCli(
+        ['-s', 'work', ...prefix, 'evaluate-script', '() => 1', '--json'],
+        {
+          ...cap.deps,
+          connect: async () => ({
+            async request<T>(method: string, params?: Record<string, unknown>) {
+              requests.push({method, params});
+              return {isError: true} as T;
+            },
+            onEvent: () => () => undefined,
+            close: () => undefined,
+          }),
+        },
+      );
+      assert.deepEqual(requests, [
+        {
+          method: 'tool.invoke',
+          params: {tool: 'evaluate_script', params: {function: '() => 1'}},
+        },
+      ]);
+      assert.equal(code, 1);
+      assert.equal(JSON.parse(cap.err.join('')).error.code, 'TOOL_FAILURE');
+    }
+  });
+
   it('preprocessArgv shields `--` / lone `-`', () => {
     const shielded = preprocessArgv([
       'evaluate_script',

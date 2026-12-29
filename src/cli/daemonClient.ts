@@ -94,7 +94,12 @@ export class DaemonConnection {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         socket.destroy();
-        reject(new Error(`连接 daemon 超时 (${timeoutMs}ms): ${socketPath}`));
+        reject(
+          Object.assign(
+            new Error(`连接 daemon 超时 (${timeoutMs}ms): ${socketPath}`),
+            {code: 'IPC_TIMEOUT'},
+          ),
+        );
       }, timeoutMs);
       socket.once('connect', () => {
         clearTimeout(timer);
@@ -119,7 +124,11 @@ export class DaemonConnection {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`请求 ${method} 超时 (${timeoutMs}ms)`));
+        reject(
+          Object.assign(new Error(`请求 ${method} 超时 (${timeoutMs}ms)`), {
+            code: 'IPC_TIMEOUT',
+          }),
+        );
       }, timeoutMs);
       this.pending.set(id, {
         resolve: resolve as (v: unknown) => void,
@@ -159,8 +168,11 @@ export class DaemonConnection {
       if (record.error) {
         const err = record.error as {code?: string; message?: string};
         entry.reject(
-          new Error(
-            `[${err.code ?? 'UNKNOWN'}] ${err.message ?? 'daemon 错误'}`,
+          Object.assign(
+            new Error(
+              `[${err.code ?? 'UNKNOWN'}] ${err.message ?? 'daemon 错误'}`,
+            ),
+            {code: err.code ?? 'UNKNOWN'},
           ),
         );
       } else {
@@ -304,7 +316,11 @@ export async function spawnDaemon(
       stdoutReady = true;
     }
   });
-  child.once('close', () => {
+  child.once('error', error => {
+    outLog += error.message;
+    exited = true;
+  });
+  child.once('exit', () => {
     exited = true;
   });
 
@@ -312,20 +328,18 @@ export async function spawnDaemon(
   let cfg: SessionRegistryEntry | undefined;
   try {
     while (Date.now() < deadline) {
-      if (exited && !stdoutReady) {
-        break;
-      }
       const loaded = await loadSession(daemonDir, opts.session);
       if (loaded) {
         if (
-          stdoutReady ||
-          (isPidAlive(loaded.pid) &&
+          (stdoutReady && !exited) ||
+          ((stdoutReady || isPidAlive(loaded.pid)) &&
             (await probeSocket(loaded.socketPath, 300)))
         ) {
           cfg = loaded;
           break;
         }
       }
+      if (exited) break;
       await new Promise(r => setTimeout(r, 100));
     }
   } finally {
@@ -335,12 +349,15 @@ export async function spawnDaemon(
   }
 
   if (!cfg) {
-    if (child.pid) killPidForce(child.pid);
+    if (!exited && child.pid) killPidForce(child.pid);
     const errText = fs.existsSync(errLog)
       ? fs.readFileSync(errLog, 'utf-8')
       : '';
-    throw new Error(
-      `daemon 启动失败 (pid=${child.pid}):${outLog ? `\n${outLog}` : ''}${errText ? `\n${errText}` : ''}`,
+    throw Object.assign(
+      new Error(
+        `daemon 启动失败 (pid=${child.pid}):${outLog ? `\n${outLog}` : ''}${errText ? `\n${errText}` : ''}`,
+      ),
+      {code: 'DAEMON_START_FAILED'},
     );
   }
   if (cfg.protocol !== PROTOCOL_VERSION) {

@@ -225,7 +225,18 @@ export async function startDaemonServer(
           socketPath,
           startDate: new Date(deps.startedAt).toISOString(),
           uptimeMs: Date.now() - deps.startedAt,
-          args: process.argv.slice(2),
+          // Only report known switches. Even a browser argument's name can contain user data.
+          args: process.argv
+            .slice(2)
+            .filter(arg =>
+              [
+                '--daemon',
+                '--browsercli-daemon',
+                '--headless',
+                '--isolated',
+                '--no-console',
+              ].includes(arg),
+            ),
         } satisfies DaemonStatusResult;
       case 'tools.list':
         return {tools: deps.listToolsMeta()};
