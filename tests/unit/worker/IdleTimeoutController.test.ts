@@ -176,4 +176,29 @@ describe('IdleTimeoutController', () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(idleCalls, 0);
   });
+
+  it('treats throwing isBusy probe as busy and reschedules without crashing', t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    let idleCalls = 0;
+    let shouldThrow = true;
+    const ctrl = new IdleTimeoutController({
+      timeoutMs: 500,
+      isBusy: () => {
+        if (shouldThrow) throw new Error('probe failed');
+        return false;
+      },
+      onIdle: () => {
+        idleCalls++;
+      },
+    });
+
+    ctrl.start();
+    t.mock.timers.tick(500);
+    assert.equal(idleCalls, 0);
+
+    shouldThrow = false;
+    t.mock.timers.tick(500);
+    assert.equal(idleCalls, 1);
+    ctrl.dispose();
+  });
 });

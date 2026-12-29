@@ -121,7 +121,9 @@ export function enforceDirectoryQuota(
     if (a.mtimeMs !== b.mtimeMs) {
       return a.mtimeMs - b.mtimeMs;
     }
-    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+    if (a.name < b.name) return -1;
+    if (a.name > b.name) return 1;
+    return 0;
   });
 
   for (const candidate of candidates) {

@@ -40,10 +40,11 @@ export class SocketWatchdog {
 
   constructor(options: SocketWatchdogOptions) {
     this.socketPath = options.socketPath;
-    this.intervalMs = Math.max(
-      1,
-      Math.trunc(options.intervalMs ?? DEFAULT_SOCKET_WATCHDOG_INTERVAL_MS),
-    );
+    const rawInterval = options.intervalMs;
+    this.intervalMs =
+      rawInterval !== undefined && Number.isFinite(rawInterval)
+        ? Math.max(1, Math.trunc(rawInterval))
+        : DEFAULT_SOCKET_WATCHDOG_INTERVAL_MS;
     this.platform = options.platform ?? process.platform;
     this.onSocketGone = options.onSocketGone;
   }

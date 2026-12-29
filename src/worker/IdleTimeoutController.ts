@@ -74,7 +74,7 @@ export class IdleTimeoutController {
         this.schedule(nextRemaining);
         return;
       }
-      if (this.isBusy()) {
+      if (this.checkBusy()) {
         this.schedule(this.timeoutMs);
         return;
       }
@@ -83,6 +83,15 @@ export class IdleTimeoutController {
     }, delay);
     handle.unref?.();
     this.timer = handle;
+  }
+
+  private checkBusy(): boolean {
+    try {
+      return this.isBusy();
+    } catch {
+      // 保守策略：探针异常时视为忙碌并顺延周期，避免定时器回调未捕获异常导致进程崩溃
+      return true;
+    }
   }
 
   private clearTimer(): void {

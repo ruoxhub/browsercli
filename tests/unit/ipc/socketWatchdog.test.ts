@@ -204,4 +204,34 @@ describe('SocketWatchdog', () => {
       assert.equal(goneCount, 1);
     },
   );
+
+  it(
+    'falls back to default interval when intervalMs is NaN or Infinity',
+    {skip: process.platform === 'win32'},
+    async t => {
+      const socketPath = path.join(
+        os.tmpdir(),
+        `bcli-wd-nan-${process.pid}-${Date.now()}.sock`,
+      );
+      const server = await listenUnixSocket(socketPath);
+      t.after(async () => {
+        await closeServer(server);
+        fs.rmSync(socketPath, {force: true});
+      });
+
+      let goneCount = 0;
+      const watchdog = new SocketWatchdog({
+        socketPath,
+        intervalMs: Number.NaN,
+        onSocketGone: () => {
+          goneCount++;
+        },
+      });
+      t.after(() => watchdog.dispose());
+
+      await watchdog.start();
+      await new Promise(resolve => setTimeout(resolve, 40));
+      assert.equal(goneCount, 0);
+    },
+  );
 });

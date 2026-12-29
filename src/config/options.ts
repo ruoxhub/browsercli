@@ -281,8 +281,8 @@ export function validateUrlPatterns(
   }
 }
 
-const nonNegativeIntParser =
-  (name: string) =>
+const intParser =
+  (name: string, min: number, max?: number) =>
   (raw: unknown): number | undefined => {
     if (raw === undefined) return undefined;
     let v: number;
@@ -293,25 +293,18 @@ const nonNegativeIntParser =
     } else {
       v = Number.NaN;
     }
-    if (!Number.isInteger(v) || v < 0) {
-      throw new SessionConfigError(
-        'VALIDATION',
-        `Invalid ${name} ${String(raw)}. Expected a non-negative integer.`,
-      );
-    }
-    return v;
-  };
-
-const intParser =
-  (name: string, min: number, max?: number) =>
-  (raw: unknown): number | undefined => {
-    if (raw === undefined) return undefined;
-    const v =
-      typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : Number(raw);
     if (!Number.isInteger(v) || v < min || (max !== undefined && v > max)) {
+      let expected: string;
+      if (max !== undefined) {
+        expected = `an integer between ${min} and ${max}`;
+      } else if (min === 0) {
+        expected = 'a non-negative integer';
+      } else {
+        expected = 'a positive integer';
+      }
       throw new SessionConfigError(
         'VALIDATION',
-        `Invalid ${name} ${String(raw)}. Expected ${max !== undefined ? `an integer between ${min} and ${max}` : 'a positive integer'}.`,
+        `Invalid ${name} ${String(raw)}. Expected ${expected}.`,
       );
     }
     return v;
@@ -675,7 +668,7 @@ export const SESSION_OPTION_SPECS = {
     describe: '受控产物目录最大总字节数（0 表示禁用 LRU 清理）',
     reloadable: true,
     envKey: 'BROWSERCLI_OUTPUT_MAX_SIZE',
-    parse: nonNegativeIntParser('outputMaxSize'),
+    parse: intParser('outputMaxSize', 0),
   },
   idleTimeoutMs: {
     type: 'number',
@@ -683,7 +676,7 @@ export const SESSION_OPTION_SPECS = {
     describe: 'Daemon 空闲自动退出超时毫秒数（0 表示禁用）',
     reloadable: true,
     envKey: 'BROWSERCLI_IDLE_TIMEOUT_MS',
-    parse: nonNegativeIntParser('idleTimeoutMs'),
+    parse: intParser('idleTimeoutMs', 0),
   },
   redactNetworkHeaders: boolOpt('脱敏敏感网络请求头', false, {
     reloadable: true,
