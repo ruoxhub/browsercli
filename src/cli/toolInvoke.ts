@@ -17,6 +17,10 @@ import type {
   ToolArgSpecMap,
   ToolMeta,
 } from '../types/tool-manifest.js';
+import {
+  sanitizeTerminalText,
+  stringifySafeJson,
+} from '../utils/terminalSanitizer.js';
 
 import {applyPositionalArgs} from './cliCommands.js';
 import type {DaemonLike} from './daemonClient.js';
@@ -84,6 +88,8 @@ export interface InvokeToolInput {
   controlFlags?: ToolControlFlags;
   defaultOutputFormat?: string;
   connect: () => Promise<DaemonLike>;
+  onStream?: (line: string) => void;
+  onWarn?: (line: string) => void;
 }
 
 export interface InvokeToolOutput {
@@ -399,6 +405,8 @@ export async function invokeTool(
     controlFlags = {},
     defaultOutputFormat,
     connect,
+    onStream,
+    onWarn,
   } = input;
   if (!toolName) {
     throw new CliError('缺少工具名称', 'VALIDATION_ERROR', [
@@ -463,14 +471,16 @@ export async function invokeTool(
     }
 
     if (controlFlags.watch) {
+      const emitStream = onStream ?? (line => console.log(line));
+      const emitWarn = onWarn ?? (line => console.warn(line));
       try {
         await client.request('subscribe', {channels: WATCH_CHANNELS});
-        client.onEvent(ev => console.log('[stream]', JSON.stringify(ev)));
-      } catch (err) {
-        console.warn(
-          '[watch] 事件流不可用:',
-          err instanceof Error ? err.message : err,
+        client.onEvent(ev =>
+          emitStream(sanitizeTerminalText(`[stream] ${stringifySafeJson(ev)}`)),
         );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emitWarn(sanitizeTerminalText(`[watch] 事件流不可用: ${msg}`));
       }
     }
 
