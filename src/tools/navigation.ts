@@ -117,7 +117,7 @@ export const listPages = defineBrowserTool({
   name: 'list_pages',
   concurrency: 'none',
   description:
-    '列出浏览器中所有已打开的页面及其稳定 pageId、URL 与标题。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。',
+    '列出页面及其稳定 pageId、URL 与标题，另列 Service Worker 的 serviceWorkerId、作用域和运行实例。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。',
   annotations: {
     title: '列出页面',
     category: ToolCategory.NAVIGATION,
@@ -128,6 +128,7 @@ export const listPages = defineBrowserTool({
     let data;
     try {
       const pages = context.getPages();
+      const serviceWorkers = (await context.listServiceWorkers?.()) ?? [];
       let selectedPage: ReturnType<typeof context.getSelectedPage> | null =
         null;
       try {
@@ -178,6 +179,7 @@ export const listPages = defineBrowserTool({
           tooltype: 'list_pages',
           data: {
             pageInfos: [],
+            serviceWorkers,
             selectedPageId,
             browserConnected: isConnected,
           },
@@ -187,6 +189,7 @@ export const listPages = defineBrowserTool({
 
       data = {
         pageInfos,
+        serviceWorkers,
         selectedPageId,
         browserConnected:
           typeof context.isBrowserConnected === 'function'

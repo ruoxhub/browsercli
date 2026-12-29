@@ -134,7 +134,7 @@
 
 ### `list_pages` — 列出页面
 
-**Description:** 列出浏览器中所有已打开的页面及其稳定 pageId、URL 与标题。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。
+**Description:** 列出页面及其稳定 pageId、URL 与标题，另列 Service Worker 的 serviceWorkerId、作用域和运行实例。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。
 
 ### `navigate_page` — 导航页面
 
@@ -207,10 +207,11 @@
 
 ### `get_network_request` — get_network_request
 
-**Description:** 按 reqid 获取网络请求详情（含响应体）。requestFilePath 按原始字节导出请求体，确认空体时写入空文件，数据缺失时保留已有文件。
+**Description:** 按 reqid 获取网络请求详情。页面请求支持响应体，requestFilePath 按原始字节导出请求体，确认空体时写入空文件，数据缺失时保留已有文件。Service Worker 历史提供请求元数据及可用调用栈。
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `reqid`
 - `maxBodyLength`
 - `fullBody`
@@ -251,6 +252,7 @@
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `pageSize`
 - `pageIdx`
 - `resourceTypes`
@@ -367,6 +369,7 @@
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `msgid`
 - `pageId`
 
@@ -407,6 +410,7 @@
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `pageSize`
 - `pageIdx`
 - `types`
@@ -881,7 +885,7 @@
 
 ### `list_targets` — list_targets
 
-**Description:** 列出 Chromium 当前可见的 Target 及其脚本快照能力。
+**Description:** 列出 Chromium 当前可见的 Target 及其脚本快照能力，关联已采集的 serviceWorkerId。
 
 ### `monitor_events` — 监控事件
 
