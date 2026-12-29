@@ -1,0 +1,91 @@
+/**
+ * @license
+ * Copyright 2026 Browser-CLI
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+export interface IdleTimeoutControllerOptions {
+  timeoutMs: number;
+  isBusy: () => boolean;
+  onIdle: () => void | Promise<void>;
+}
+
+/**
+ * DaemonSession 空闲超时控制器：
+ * - `timeoutMs === 0` 时禁用；
+ * - IPC 请求到达调用 `touch()` 重置计时；
+ * - 配置热重载调用 `updateTimeout()` 立即生效（含 `0 <-> >0`）；
+ * - 到期时若 `isBusy()` 为真则顺延一个完整周期，否则仅触发一次 `onIdle()`。
+ */
+export class IdleTimeoutController {
+  private timeoutMs: number;
+  private readonly isBusy: () => boolean;
+  private readonly onIdle: () => void | Promise<void>;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private started = false;
+  private triggered = false;
+  private disposed = false;
+
+  constructor(options: IdleTimeoutControllerOptions) {
+    this.timeoutMs = normalizeTimeoutMs(options.timeoutMs);
+    this.isBusy = options.isBusy;
+    this.onIdle = options.onIdle;
+  }
+
+  start(): void {
+    if (this.disposed || this.triggered) return;
+    this.started = true;
+    this.schedule();
+  }
+
+  touch(): void {
+    if (!this.started || this.disposed || this.triggered) return;
+    this.schedule();
+  }
+
+  updateTimeout(nextTimeoutMs: number): void {
+    if (this.disposed || this.triggered) return;
+    this.timeoutMs = normalizeTimeoutMs(nextTimeoutMs);
+    if (!this.started) return;
+    if (this.timeoutMs === 0) {
+      this.clearTimer();
+      return;
+    }
+    this.schedule();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.clearTimer();
+  }
+
+  private schedule(): void {
+    this.clearTimer();
+    if (this.timeoutMs <= 0 || this.disposed || this.triggered) return;
+    const handle = setTimeout(() => {
+      this.timer = undefined;
+      if (this.disposed || this.triggered) return;
+      if (this.isBusy()) {
+        this.schedule();
+        return;
+      }
+      this.triggered = true;
+      void Promise.resolve(this.onIdle()).catch(() => undefined);
+    }, this.timeoutMs);
+    handle.unref?.();
+    this.timer = handle;
+  }
+
+  private clearTimer(): void {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+  }
+}
+
+function normalizeTimeoutMs(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.trunc(value);
+}

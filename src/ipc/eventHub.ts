@@ -254,6 +254,15 @@ export class WsHub {
     return n;
   }
 
+  hasActiveSubscribers(): boolean {
+    for (const [ws, subs] of this.subscriptions) {
+      if (ws.readyState === 1 && subs.size > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   clearState(channel?: StateChannel): void {
     if (channel) this.lastState.delete(channel);
     else this.lastState.clear();

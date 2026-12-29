@@ -92,6 +92,15 @@ export class JobStore {
     return [...this.jobs.values()];
   }
 
+  hasActiveJobs(): boolean {
+    for (const job of this.jobs.values()) {
+      if (job.status === 'pending' || job.status === 'running') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   markRunning(jobId: string): void {
     const job = this.get(jobId);
     if (job.status === 'pending') job.status = 'running';

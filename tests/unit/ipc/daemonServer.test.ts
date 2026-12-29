@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
+import fs from 'node:fs';
 import net from 'node:net';
 import {describe, it, mock} from 'node:test';
 import {setImmediate} from 'node:timers/promises';
@@ -547,4 +548,60 @@ describe('daemonServer', () => {
       }
     });
   });
+
+  it('invokes onActivity callback on each incoming IPC request', async () => {
+    let activityCount = 0;
+    const adapter = createStubExecutor();
+    const jobStore = new JobStore();
+    const connectConfigs: BrowserManagerConfig[] = [];
+    const deps: DaemonDeps = {
+      sessionName: 'activity-test',
+      version: '9.9.9',
+      startedAt: Date.now(),
+      contextProvider: createTestSessionContext(connectConfigs),
+      toolExecutor: adapter,
+      jobStore,
+      wsHub: new WsHub(),
+      listToolsMeta: () => [stubMeta('alpha')],
+      getToolMeta: () => undefined,
+      onStop: async () => undefined,
+      onActivity: () => {
+        activityCount++;
+      },
+    };
+    const handle = await startDaemonServer(
+      deps,
+      makePipePath(cryptoRandom(), 'activity-test'),
+    );
+    const client = await TestClient.connect(handle.socketPath);
+    try {
+      const id1 = await client.request('hello');
+      await client.responseFor(id1);
+      const id2 = await client.request('tools.list');
+      await client.responseFor(id2);
+      assert.equal(activityCount, 2);
+    } finally {
+      client.close();
+      await handle.close();
+    }
+  });
+
+  it(
+    'close({unlinkSocket: false}) keeps the Unix socket file intact on POSIX',
+    {skip: process.platform === 'win32'},
+    async () => {
+      const fixture = await startFixture();
+      const socketPath = fixture.handle.socketPath;
+      assert.ok(fs.existsSync(socketPath));
+      try {
+        await fixture.handle.close({unlinkSocket: false});
+        assert.ok(
+          fs.existsSync(socketPath),
+          'socket file must remain when unlinkSocket is false',
+        );
+      } finally {
+        fs.rmSync(socketPath, {force: true});
+      }
+    },
+  );
 });
