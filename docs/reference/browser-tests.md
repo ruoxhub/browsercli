@@ -28,4 +28,6 @@ npm run compare:test-results -- baseline.json candidate.json
 
 矩阵按传入路径依次运行 `extended`。任一版本失败会继续其余版本，最终返回非零。`extended`、`full` 和 `matrix` 复用构建产物，启用浏览器测试并启动本地隔离会话。任一文件没有执行用例或全部跳过时命令失败。每次执行会打印 `artifacts/tasks/browser-tests/<run>/<序号>.json`，记录 Git HEAD、环境、命令、用例状态和失败原因。报告仅留在本地。
 
-在基线和候选提交各自的干净工作树构建，使用相同版本和套件，依次把两份报告的实际路径传给 `compare:test-results`。对照按文件与完整用例名匹配，列出持续失败和已修复项。出现新增失败、失败原因变化、新增跳过、缺失用例，或输入报告无效、为空、含重复用例时，命令以 1 退出。
+在基线和候选提交各自的干净工作树中，用相同的构建命令、浏览器版本和套件生成报告。混用 SWC 和 TSC 会改变 Node 断言错误里的代码片段。将两份报告的实际路径依次传给 `compare:test-results`，保存 JSON 时使用 `npm run --silent compare:test-results -- baseline.json candidate.json > comparison.json`。
+
+对照按文件与完整用例名匹配，列出持续失败和已修复项。出现新增失败、失败原因变化、新增跳过、缺失用例、套件不一致，或输入报告无效、为空、含重复用例时，命令以 1 退出。

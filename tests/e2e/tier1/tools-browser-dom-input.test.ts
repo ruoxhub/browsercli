@@ -86,7 +86,10 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     assert.deepEqual(await pages(), initial);
   });
 
-  it('accepts a blank prompt answer and leaves unspecified dialogs open', async () => {
+  it('accepts a blank prompt answer and leaves unspecified dialogs open', () =>
+    withTemporaryPage(session, server.baseUrl, checkPromptAnswers));
+
+  async function checkPromptAnswers() {
     const {envCtx} = session;
     const prompt = '() => window.answer = prompt("reply", "default")';
     const blank = await runCliJson(
@@ -129,16 +132,13 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
         'a late result must not write after dialog interruption',
       );
     }
-  });
+  }
 
-  it('keeps UIDs across same-document and child navigation until the main document reloads', async t => {
+  it('keeps UIDs across same-document and child navigation until the main document reloads', () =>
+    withTemporaryPage(session, server.baseUrl, checkNavigationHistory));
+
+  async function checkNavigationHistory() {
     const {envCtx} = session;
-    // Keep the fixture tab's navigation history intact for back/forward checks.
-    const tab = await runCliJson(['new_page', server.baseUrl], envCtx);
-    const {pageId} = getStructured(tab).data as {pageId: string};
-    t.after(async () => {
-      await runCliJson(['close_page', pageId], envCtx);
-    });
     const snapshot = getStructured(
       await runCliJson(['take_snapshot', '--mode', 'ax'], envCtx),
     );
@@ -231,7 +231,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     assert.equal(await readConsole(), undefined);
     assert.deepEqual(await readConsole(true), message);
     assert.ok(message.stackTrace);
-  });
+  }
 
   it('F14 & F22 & F24: covers diagnostics (1), navigation (5), and page (5) tools', async () => {
     const envCtx = session.envCtx;
