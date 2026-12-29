@@ -21,18 +21,38 @@ import {
 } from '../helpers/fakeBrowserFixtures.js';
 
 describe('NetworkRequestCollector', () => {
-  async function startCollection() {
-    const collector = new NetworkRequestCollector();
-    const cdp = Object.assign(new EventEmitter(), {
+  const url = 'http://localhost/form';
+  const emitRequest = (page: EventEmitter) =>
+    page.emit('request', {method: () => 'POST', url: () => url});
+  const emitMetadata = (cdp: EventEmitter, hasPostData: boolean) =>
+    cdp.emit('Network.requestWillBeSent', {
+      request: {url, method: 'POST', hasPostData},
+      initiator: {type: 'script'},
+    });
+
+  function createCdp() {
+    return Object.assign(new EventEmitter(), {
       send: async () => undefined,
       detach: async () => undefined,
     });
+  }
+
+  async function startCollection() {
+    const collector = new NetworkRequestCollector();
+    let cdp = createCdp();
     const page = createFakeBrowserPage({
       context: () => ({newCDPSession: async () => cdp}),
     });
     collector.attachToPage(page);
     await new Promise(resolve => setImmediate(resolve));
-    return {page, cdp, collector};
+    const reconnect = async () => {
+      collector.dispose();
+      cdp = createCdp();
+      collector.attachToPage(page);
+      await new Promise(resolve => setImmediate(resolve));
+      return cdp;
+    };
+    return {page, cdp, collector, reconnect};
   }
 
   it('does not use late empty-body metadata for a later POST to the same URL', async t => {
@@ -42,7 +62,6 @@ describe('NetworkRequestCollector', () => {
     t.after(() => rm(dir, {recursive: true, force: true}));
     const target = path.join(dir, 'existing.bin');
     await writeFile(target, 'keep');
-    const url = 'http://localhost/form';
     const request = {
       method: () => 'POST',
       url: () => url,
@@ -58,10 +77,7 @@ describe('NetworkRequestCollector', () => {
       initiator: {type: 'script'},
     });
     page.emit('request', {...request});
-    cdp.emit('Network.requestWillBeSent', {
-      request: {url, method: 'POST', hasPostData: true},
-      initiator: {type: 'script'},
-    });
+    emitMetadata(cdp, true);
     assert.equal(collector.getById(page, 1)?.emptyBody, true);
     assert.equal(collector.getById(page, 1)?.initiator?.type, 'script');
     const network = new NetworkModule(
@@ -81,39 +97,50 @@ describe('NetworkRequestCollector', () => {
     assert.match(result.message, /请求体/);
   });
 
-  it('rejects ambiguous empty bodies when both page requests arrive before CDP', async () => {
-    const {page, cdp, collector} = await startCollection();
-    const url = 'http://localhost/form';
-    for (let i = 0; i < 2; i++) {
-      page.emit('request', {method: () => 'POST', url: () => url});
-    }
-    for (const hasPostData of [false, true]) {
-      cdp.emit('Network.requestWillBeSent', {
-        request: {url, method: 'POST', hasPostData},
-        initiator: {type: 'script'},
-      });
-    }
-    assert.ok(collector.getData(page).every(entry => !entry.emptyBody));
-    collector.dispose();
-  });
+  for (const {events, expected} of [
+    {events: ['page', 'empty'], expected: [true]},
+    {events: ['empty', 'page'], expected: [true]},
+    {
+      events: ['page', 'page', 'empty', 'body'],
+      expected: [undefined, undefined],
+    },
+    {events: ['empty', 'body', 'page', 'page'], expected: [false, false]},
+    {events: ['body', 'empty', 'page', 'page'], expected: [false, false]},
+    {events: ['page', 'empty', 'body', 'page'], expected: [true, false]},
+  ] as const) {
+    it('matches same-URL POST bodies for ' + events.join(' → '), async t => {
+      const {page, cdp, collector} = await startCollection();
+      t.after(() => collector.dispose());
+      for (const event of events) {
+        if (event === 'page') emitRequest(page);
+        else emitMetadata(cdp, event === 'body');
+      }
+      assert.deepStrictEqual(
+        collector.getData(page).map(entry => entry.emptyBody),
+        expected,
+      );
+    });
+  }
 
-  it('does not infer an empty body when concurrent requests have the same method and URL', async () => {
-    const {page, cdp, collector} = await startCollection();
-    const url = 'http://localhost/form';
-    for (const hasPostData of [false, true]) {
-      cdp.emit('Network.requestWillBeSent', {
-        request: {url, method: 'POST', hasPostData},
-        initiator: {type: 'script'},
-      });
-    }
-    for (let index = 0; index < 2; index++) {
-      page.emit('request', {method: () => 'POST', url: () => url});
-    }
-    assert.deepEqual(
-      collector.getData(page).map(entry => entry.emptyBody),
-      [false, false],
-    );
+  it('ignores late metadata for a pending POST across disposal and reconnection', async t => {
+    const {page, cdp, collector, reconnect} = await startCollection();
+    t.after(() => collector.dispose());
+    emitRequest(page);
+    const original = collector.getById(page, 1)!;
+    const current = await reconnect();
+    emitRequest(page);
+    emitMetadata(cdp, false);
+    assert.equal(original.emptyBody, undefined);
+    assert.equal(collector.getById(page, 1)?.emptyBody, undefined);
+    emitMetadata(current, true);
+    assert.equal(collector.getById(page, 1)?.emptyBody, false);
+    emitRequest(page);
+    const pending = collector.getById(page, 2)!;
     collector.dispose();
+    emitRequest(page);
+    emitMetadata(current, false);
+    assert.equal(pending.emptyBody, undefined);
+    assert.deepStrictEqual(collector.getData(page), []);
   });
 
   it('prunes async parent stacks from cdp initiator events', async () => {

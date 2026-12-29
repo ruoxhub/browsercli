@@ -292,6 +292,7 @@ describe('daemonServer', () => {
       store.cancel(jobId, {code: 'JOB_CANCELLED', message: 'second'});
       store.complete(jobId, 'late');
       store.fail(jobId, {code: 'RUNTIME', message: 'late'});
+      store.markTimedOut(jobId, {code: 'TIMEOUT', message: 'late'});
       store.markRunning(jobId);
       assert.deepEqual(store.get(jobId), first);
     }

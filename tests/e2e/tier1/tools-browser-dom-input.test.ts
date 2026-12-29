@@ -10,7 +10,9 @@ import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 
 import {
+  pageSnapshot,
   startIsolatedBrowserSession,
+  withTemporaryPage,
   type BrowserSessionHandle,
 } from '../helpers/browserFixture.js';
 import {runCli, runCliJson} from '../helpers/cliRunner.js';
@@ -58,6 +60,30 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
   after(async () => {
     await session.stop();
     await server.close();
+  });
+
+  it('restores the selected page despite pending dialogs on failure and success', async () => {
+    const {envCtx} = session;
+    const pages = () => pageSnapshot(envCtx);
+    const initial = await pages();
+    await withTemporaryPage(session, server.baseUrl, async outerId => {
+      const outer = await pages();
+      assert.equal(outer.selectedPageId, outerId);
+      await assert.rejects(
+        withTemporaryPage(session, server.baseUrl, async innerId => {
+          assert.equal((await pages()).selectedPageId, innerId);
+          await runCliJson(
+            ['evaluate_script', '() => alert("pending")'],
+            envCtx,
+          );
+          throw new Error('test action failed');
+        }),
+        /test action failed/,
+      );
+      assert.deepEqual(await pages(), outer);
+      await runCliJson(['evaluate_script', '() => alert("pending")'], envCtx);
+    });
+    assert.deepEqual(await pages(), initial);
   });
 
   it('accepts a blank prompt answer and leaves unspecified dialogs open', async () => {
@@ -615,13 +641,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       assert.equal(promptValue, 'prompt:e2e-val');
     }
 
-    const dlgPageRes = await runCliJson(
-      ['new_page', '--url', `${server.baseUrl}/dialog`],
-      envCtx,
-    );
-    const dlgPageId = (getStructured(dlgPageRes).data as {pageId: string})
-      .pageId;
-    try {
+    await withTemporaryPage(session, `${server.baseUrl}/dialog`, async () => {
       const inlinePrompt = await runCliJson(
         [
           'evaluate_script',
@@ -637,9 +657,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       } else {
         assert.equal(inlineValue, 'inline-ans');
       }
-    } finally {
-      await runCliJson(['close_page', dlgPageId], envCtx);
-    }
+    });
 
     // console: list_console_messages, get_console_message
     await runCliJson(['navigate_page', `${server.baseUrl}/console`], envCtx);
