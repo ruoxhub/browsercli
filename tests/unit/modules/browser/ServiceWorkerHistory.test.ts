@@ -8,6 +8,20 @@ import {it} from 'node:test';
 
 import {ServiceWorkerHistory} from '../../../../src/modules/browser/ServiceWorkerHistory.js';
 
+it('keeps the newest records when a late version is linked to a registration', () => {
+  const history = new ServiceWorkerHistory(2);
+  const first = {serviceWorkerId: 'first', targetId: 't1', runId: 1};
+  const second = {serviceWorkerId: 'other', targetId: 't2', runId: 2};
+  history.console(second, {type: 'log', message: 'oldest'});
+  history.console(first, {type: 'log', message: 'newer'});
+  history.console(second, {type: 'log', message: 'newest'});
+  history.reassign('other', 'first');
+  assert.deepEqual(
+    history.messages('first', {}).messages.map(row => row.message),
+    ['newer', 'newest'],
+  );
+});
+
 it('bounds each registration across restarts and never recycles expired message IDs', () => {
   const history = new ServiceWorkerHistory(2, 4096);
   const run = {serviceWorkerId: 'a', targetId: 't', runId: 1};

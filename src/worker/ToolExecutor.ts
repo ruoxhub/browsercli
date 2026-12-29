@@ -188,7 +188,14 @@ export class ToolExecutor {
           workerId ? 'none' : tool.concurrency,
           pageKey,
           async () =>
-            await this.runTool(tool, params!, toolName, targetPage, signal),
+            await this.runTool(
+              tool,
+              params!,
+              toolName,
+              targetPage,
+              signal,
+              workerId,
+            ),
           signal,
         );
 
@@ -329,22 +336,17 @@ export class ToolExecutor {
     toolName: string,
     targetPage?: BrowserPage,
     signal?: AbortSignal,
+    workerId?: string,
   ): Promise<unknown> {
     const accumulator = new ToolResponseAccumulator();
     const context = this.session.toToolContext(targetPage);
 
     try {
-      if (
-        isPageToolDefinition(tool) &&
-        tool.serviceWorkerHandler &&
-        typeof params.serviceWorkerId === 'string'
-      ) {
-        const history = await this.session.getServiceWorkerHistory(
-          params.serviceWorkerId,
-        );
+      if (workerId && isPageToolDefinition(tool)) {
+        const history = await this.session.getServiceWorkerHistory(workerId);
         tool.serviceWorkerHandler(
           history,
-          {...params, serviceWorkerId: params.serviceWorkerId},
+          {...params, serviceWorkerId: workerId},
           accumulator as Response,
         );
       } else if (isPageToolDefinition(tool)) {
@@ -368,7 +370,7 @@ export class ToolExecutor {
 
     this.recordToolCall(toolName);
     let tabContext: ToolTabContext | undefined;
-    if (!params.serviceWorkerId && this.isContextSensitive(toolName)) {
+    if (!workerId && this.isContextSensitive(toolName)) {
       tabContext = targetPage
         ? this.session.getContextMetaForPage(targetPage)
         : this.session.getContextMeta();

@@ -22,6 +22,7 @@ interface WorkerInfo {
   unregistered?: boolean;
 }
 interface Run extends WorkerOrigin {
+  suspended?: boolean;
   sessionId?: string;
   error?: string;
 }
@@ -53,7 +54,9 @@ export class ServiceWorkerMonitor {
   ) {
     context.on('page', this.watch);
     context.once('close', this.dispose);
-    this.watch(context.pages()[0]);
+    const page = context.pages()[0];
+    if (page) this.watch(page);
+    else this.ready = this.discover().catch(() => undefined);
   }
   private readonly watch = (page?: Page) => {
     if (!page || this.disposed || this.observer) return;
@@ -111,7 +114,19 @@ export class ServiceWorkerMonitor {
     });
     await session.send('ServiceWorker.enable').catch(() => undefined);
     if (this.root || this.observer !== page) return;
+    await this.discover();
+  }
+  private async discover() {
     const root = await this.context.browser().newBrowserCDPSession();
+    if (!this.contextId) {
+      // With no pages, only attach when the default context is unambiguous.
+      const contexts = await root
+        .send('Target.getBrowserContexts')
+        .catch(() => undefined);
+      if (!this.contextId && contexts?.browserContextIds.length === 0)
+        this.contextId = contexts.defaultBrowserContextId;
+      if (!this.contextId) return root.detach();
+    }
     if (this.disposed || this.root) return root.detach();
     this.root = root;
     this.router = new TargetSessionRouter(root);
@@ -174,7 +189,7 @@ export class ServiceWorkerMonitor {
     run.versionId = versionId;
   }
   private async attach(run: Run) {
-    const {targetId, runId} = run;
+    const {targetId} = run;
     const root = this.root;
     const router = this.router;
     try {
@@ -188,6 +203,17 @@ export class ServiceWorkerMonitor {
       }
       run.sessionId = sessionId;
       router.registerSession(sessionId, targetId);
+      // With no page left to report version changes, Chrome can reuse both
+      // Target and debugger session across execution contexts.
+      router.on(sessionId, 'Runtime.executionContextsCleared', () => {
+        if (!this.pageSession) run.suspended = true;
+      });
+      router.on(sessionId, 'Runtime.executionContextCreated', () => {
+        if (run.suspended) {
+          run.suspended = false;
+          run.runId = this.history.nextRunId();
+        }
+      });
       const release = (objectId?: string) => {
         if (objectId)
           void router
@@ -197,7 +223,7 @@ export class ServiceWorkerMonitor {
       const origin = () => ({
         serviceWorkerId: run.serviceWorkerId,
         versionId: run.versionId,
-        runId,
+        runId: run.runId,
         targetId,
       });
       router.on(sessionId, 'Runtime.consoleAPICalled', event => {
@@ -249,12 +275,12 @@ export class ServiceWorkerMonitor {
         });
       });
       router.on(sessionId, 'Network.responseReceived', event => {
-        this.history.requestFinished(runId, String(event.requestId), {
+        this.history.requestFinished(run.runId, String(event.requestId), {
           statusCode: (event.response as {status: number}).status,
         });
       });
       router.on(sessionId, 'Network.loadingFailed', event => {
-        this.history.requestFinished(runId, String(event.requestId), {
+        this.history.requestFinished(run.runId, String(event.requestId), {
           failure: String(event.errorText),
         });
       });
@@ -300,7 +326,7 @@ export class ServiceWorkerMonitor {
   async list() {
     await this.ready;
     await Promise.all(this.attaching);
-    const instances = [...this.runs.values()];
+    const instances = [...this.runs.values()].filter(run => !run.suspended);
     return [...this.workers.values()].map(worker => ({
       ...worker,
       instances: instances

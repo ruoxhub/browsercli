@@ -143,16 +143,16 @@ export class ServiceWorkerHistory {
       const source = this.buckets.get(from + ':' + kind);
       if (!source) continue;
       const key = to + ':' + kind;
-      const bucket = this.buckets.get(key) ?? new Set<number>();
+      const existing = this.buckets.get(key) ?? [];
+      const bucket = new Set([...existing, ...source].sort((a, b) => a - b));
       this.buckets.set(key, bucket);
-      for (const id of source) {
+      for (const id of bucket) {
         const entry = this.entries.get(id);
         entry.data.serviceWorkerId = to;
         entry.bucket = bucket;
-        bucket.add(id);
-        if (bucket.size > this.perKind)
-          this.evict(bucket.values().next().value);
       }
+      while (bucket.size > this.perKind)
+        this.evict(bucket.values().next().value);
       this.buckets.delete(from + ':' + kind);
     }
   }

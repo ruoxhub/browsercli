@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import assert from 'node:assert';
-import {access, readFile} from 'node:fs/promises';
+import {access, mkdtemp, readFile, rm} from 'node:fs/promises';
 import {createServer, type Server} from 'node:http';
+import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 
@@ -16,9 +17,10 @@ import {ServiceWorkerHistory} from '../../src/modules/browser/ServiceWorkerHisto
 import {ServiceWorkerMonitor} from '../../src/modules/browser/ServiceWorkerMonitor.js';
 import {ensureToolsMeta, getToolMeta} from '../../src/tools/tools-meta.js';
 import {ToolExecutor} from '../../src/worker/ToolExecutor.js';
-import {createConnectedSession} from '../unit/helpers/fakeBrowserFixtures.js';
 import {startIsolatedBrowserSession} from '../e2e/helpers/browserFixture.js';
 import {runCli, runCliJson} from '../e2e/helpers/cliRunner.js';
+import {createTestExtensionDir} from '../e2e/helpers/extensionFixture.js';
+import {createConnectedSession} from '../unit/helpers/fakeBrowserFixtures.js';
 
 const runBrowserTests = process.env.RUN_BROWSER_TESTS === 'true';
 const fixtureRoot = path.resolve('tests/fixtures/browser-targets');
@@ -185,6 +187,45 @@ describe(
       );
     });
 
+    it('collects a pre-existing MV3 extension without an open page', async t => {
+      const directory = await mkdtemp(path.join(tmpdir(), 'browsercli-mv3-'));
+      const extension = createTestExtensionDir(directory);
+      const context = await chromium.launchPersistentContext('', {
+        executablePath: await resolveChromeExecutable(),
+        headless: true,
+        args: [
+          '--disable-extensions-except=' + extension,
+          '--load-extension=' + extension,
+        ],
+      });
+      t.after(async () => {
+        await context.close();
+        await rm(directory, {recursive: true, force: true});
+      });
+      const matches = (worker: {url(): string}) =>
+        worker.url().endsWith('/bg.js');
+      const worker =
+        context.serviceWorkers().find(matches) ??
+        (await context.waitForEvent('serviceworker', {
+          predicate: matches,
+          timeout: 5000,
+        }));
+      await Promise.all(context.pages().map(tab => tab.close()));
+      const history = new ServiceWorkerHistory();
+      const monitor = new ServiceWorkerMonitor(context, history);
+      t.after(() => monitor.dispose());
+      const registration = (await monitor.list()).find(
+        w => w.scriptURL === worker.url(),
+      );
+      assert.ok(registration);
+      await worker.evaluate(() => console.log('extension event'));
+      const {messages} = history.messages(registration.serviceWorkerId, {});
+      assert.equal(
+        messages.filter(m => m.message === 'extension event').length,
+        1,
+      );
+    });
+
     it('keeps history across worker restarts, distinguishes re-registration and releases subscriptions', async t => {
       const history = new ServiceWorkerHistory();
       const monitor = new ServiceWorkerMonitor(page.context(), history);
@@ -304,10 +345,10 @@ describe(
         profile: 'full',
       });
       t.after(() => fixture.stop());
-      const invoke = async (...args: string[]) => {
+      const invoke = async <T>(...args: string[]): Promise<T> => {
         const result = await runCliJson(args, fixture.envCtx);
-        return (result.json as {structuredContent: {data: Record<string, any>}})
-          .structuredContent.data;
+        return (result.json as {structuredContent: {data: T}}).structuredContent
+          .data;
       };
       await invoke(
         'new_page',
@@ -316,13 +357,17 @@ describe(
         '--isolatedContext',
         'second',
       );
-      const {serviceWorkers: allWorkers, selectedPageId} =
-        await invoke('list_pages');
+      const {serviceWorkers: allWorkers, selectedPageId} = await invoke<{
+        serviceWorkers: Awaited<ReturnType<ServiceWorkerMonitor['list']>>;
+        selectedPageId: string;
+      }>('list_pages');
       const serviceWorkers = allWorkers.filter(
         worker => worker.scopeURL === fixtureUrl + '/',
       );
       assert.equal(serviceWorkers.length, 2);
-      const {targets} = await invoke('list_targets');
+      const {targets} = await invoke<{
+        targets: Array<{targetId: string; serviceWorkerId?: string}>;
+      }>('list_targets');
       for (const worker of serviceWorkers) {
         assert.ok(
           targets.some(
@@ -338,7 +383,7 @@ describe(
       );
       const lists = await Promise.all(
         serviceWorkers.map(worker =>
-          invoke(
+          invoke<ReturnType<ServiceWorkerHistory['requests']>>(
             'call',
             'list_network_requests',
             '--serviceWorkerId',
@@ -351,7 +396,7 @@ describe(
       assert.deepEqual(lists.map(list => list.total).sort(), [0, 1]);
       const hit = lists.find(list => list.total === 1);
       const selector = ['--serviceWorkerId', hit.serviceWorkerId];
-      const request = await invoke(
+      const request = await invoke<ReturnType<ServiceWorkerHistory['request']>>(
         'get_network_request',
         '--reqid',
         String(hit.requests[0].reqid),
@@ -359,13 +404,18 @@ describe(
       );
       assert.equal(request.statusCode, 200);
       assert.equal(request.stackAvailable, true);
-      const {messages} = await invoke('list_console_messages', ...selector);
+      const {messages} = await invoke<
+        ReturnType<ServiceWorkerHistory['messages']>
+      >('list_console_messages', ...selector);
       assert.equal(
         messages.filter(m => m.message === 'worker request cli').length,
         1,
       );
       const exception = messages.find(m => m.exception);
-      const detail = await invoke(
+      const detail = await invoke<{
+        message: string;
+        stack: {callFrames: unknown[]};
+      }>(
         'get_console_message',
         '--msgid',
         String(exception.msgid),
