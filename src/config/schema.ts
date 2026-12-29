@@ -48,7 +48,11 @@ const portSchema = zod.coerce
   .int()
   .min(1024, 'Invalid REMOTE_DEBUGGING_PORT')
   .max(65535, 'Invalid REMOTE_DEBUGGING_PORT');
-const nonNegativeIntSchema = zod.coerce.number().int().nonnegative();
+const nonNegativeIntSchema = zod.preprocess(value => {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.trim() !== '') return Number(value);
+  return value;
+}, zod.number().int().nonnegative());
 const stringArraySchema = zod.preprocess(value => {
   if (Array.isArray(value)) return value.map(String);
   if (typeof value === 'string') {
@@ -240,6 +244,10 @@ export const SessionConfigSchema = zod
         'workerEntry',
       ],
       optionalStringSchema.optional(),
+    ),
+    ...optFields(
+      ['outputMaxSize', 'idleTimeoutMs'],
+      nonNegativeIntSchema.optional(),
     ),
     outputFormat: zod.enum(OUTPUT_FORMATS).optional(),
     browser: BrowserConfigSchema.optional(),

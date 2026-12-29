@@ -18,6 +18,7 @@ import {CHANNELS} from './constants.js';
 import {
   type ConfigOptionSpec,
   DEFAULT_FILESYSTEM_ROOT,
+  DEFAULT_OUTPUT_MAX_SIZE,
   getBrowserConnectPatchSpecs,
   getCliFlagSpecs,
   getConfigAliasMap,
@@ -54,6 +55,7 @@ export {
 export interface ResolvedToolResultRecordingConfig {
   enabled: boolean;
   outputDir: string;
+  outputMaxSize: number;
 }
 
 export interface ParseConfigFileOptions {
@@ -245,12 +247,17 @@ export function parseEnvConfig(
   const browser: BrowserConfig = {};
 
   for (const {key, envKey, type} of getTopLevelEnvEntries()) {
+    if (type === 'number') {
+      const raw = readEnvString(env, envKey);
+      if (raw !== undefined) {
+        (out as Record<string, unknown>)[key] = parseOptionValue(key, raw);
+      }
+      continue;
+    }
     const val =
       type === 'boolean'
         ? readEnvBool(env, envKey)
-        : type === 'number'
-          ? readEnvNumber(env, envKey)
-          : readEnvString(env, envKey);
+        : readEnvString(env, envKey);
     if (val !== undefined) {
       (out as Record<string, unknown>)[key] = val;
     }
@@ -1144,6 +1151,7 @@ export class SessionConfig implements ReadonlySessionConfig {
     return {
       enabled: cfg.toolResultRecording?.enabled ?? false,
       outputDir,
+      outputMaxSize: cfg.outputMaxSize ?? DEFAULT_OUTPUT_MAX_SIZE,
     };
   }
 
