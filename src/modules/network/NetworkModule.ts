@@ -16,8 +16,8 @@
  * - 不 import `worker/` 或 `tools/`，避免循环依赖。
  */
 
-import {mkdir, writeFile} from 'node:fs/promises';
-import {dirname} from 'node:path';
+import {mkdir, stat, writeFile} from 'node:fs/promises';
+import {basename, dirname, relative} from 'node:path';
 
 import type {HTTPRequest} from '../../third_party/index.js';
 
@@ -50,6 +50,25 @@ import {analyzeWebSocketFramesV2, decodeWsPayload} from './wsAnalyzer.js';
 const DEFAULT_WAIT_TIMEOUT_MS = 5000;
 const WAIT_POLL_INTERVAL_MS = 50;
 const DEFAULT_GET_BODY_LENGTH = 300;
+
+/** 文件尚未创建时也要识别经目录软链接指向同一位置的路径。 */
+async function sameDestination(
+  first: string,
+  second: string,
+): Promise<boolean> {
+  if (!relative(first, second)) return true;
+  try {
+    const [left, right] = await Promise.all([
+      stat(first, {bigint: true}),
+      stat(second, {bigint: true}),
+    ]);
+    return left.dev === right.dev && left.ino === right.ino;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    if (!basename(first) || basename(first) !== basename(second)) return false;
+    return sameDestination(dirname(first), dirname(second));
+  }
+}
 
 /** Patchright 按 UTF-8 解码 postData()，且上传文件的字节可能从 postDataBuffer() 中缺失。 */
 function requestBodyBytes(request: HTTPRequest, emptyBody?: boolean): Buffer {
@@ -493,6 +512,12 @@ export class NetworkModule {
 
       let requestSavedPath: string | undefined;
       if (params.requestFilePath) {
+        if (
+          responseSavePath &&
+          (await sameDestination(params.requestFilePath, responseSavePath))
+        ) {
+          throw new Error('请求体与响应体不能保存到同一文件');
+        }
         const bytes = requestBodyBytes(
           networkRequest,
           page.hasEmptyRequestBody?.(reqid, networkRequest),

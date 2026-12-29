@@ -6,15 +6,22 @@
 
 import assert from 'node:assert';
 import {EventEmitter} from 'node:events';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import type {Page, Request} from 'patchright';
 
+import {NetworkModule} from '../../../src/modules/network/NetworkModule.js';
 import {NetworkRequestCollector} from '../../../src/worker/collectors.js';
-import {createFakeBrowserPage} from '../helpers/fakeBrowserFixtures.js';
+import {
+  createFakeBrowserPage,
+  createFakeNetworkPageServices,
+} from '../helpers/fakeBrowserFixtures.js';
 
 describe('NetworkRequestCollector', () => {
-  it('does not infer an empty body when concurrent requests have the same method and URL', async () => {
+  async function startCollection() {
     const collector = new NetworkRequestCollector();
     const cdp = Object.assign(new EventEmitter(), {
       send: async () => undefined,
@@ -25,6 +32,55 @@ describe('NetworkRequestCollector', () => {
     });
     collector.attachToPage(page);
     await new Promise(resolve => setImmediate(resolve));
+    return {page, cdp, collector};
+  }
+
+  it('does not use late empty-body metadata for a later POST to the same URL', async t => {
+    const {page, cdp, collector} = await startCollection();
+    t.after(() => collector.dispose());
+    const dir = await mkdtemp(path.join(tmpdir(), 'request-body-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const target = path.join(dir, 'existing.bin');
+    await writeFile(target, 'keep');
+    const url = 'http://localhost/form';
+    const request = {
+      method: () => 'POST',
+      url: () => url,
+      resourceType: () => 'fetch',
+      headers: () => ({}),
+      postData: () => null,
+      postDataBuffer: () => null,
+      response: async () => null,
+    };
+    page.emit('request', {...request});
+    cdp.emit('Network.requestWillBeSent', {
+      request: {url, method: 'POST', postDataEntries: [{bytes: ''}]},
+      initiator: {type: 'script'},
+    });
+    page.emit('request', {...request});
+    cdp.emit('Network.requestWillBeSent', {
+      request: {url, method: 'POST', hasPostData: true},
+      initiator: {type: 'script'},
+    });
+    const network = new NetworkModule(
+      createFakeNetworkPageServices({
+        getNetworkRequestById: (id: number) =>
+          collector.getById(page, id)?.request,
+        hasEmptyRequestBody: (id: number) =>
+          collector.getById(page, id)?.emptyBody,
+      }),
+    );
+    const result = await network.getRequest({
+      reqid: 2,
+      requestFilePath: target,
+    });
+    assert.equal(await readFile(target, 'utf-8'), 'keep');
+    assert.equal(result.success, false);
+    assert.match(result.message, /请求体/);
+  });
+
+  it('does not infer an empty body when concurrent requests have the same method and URL', async () => {
+    const {page, cdp, collector} = await startCollection();
     const url = 'http://localhost/form';
     for (const hasPostData of [false, true]) {
       cdp.emit('Network.requestWillBeSent', {

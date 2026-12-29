@@ -194,6 +194,8 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       string,
       Array<Pick<TrackedRequest, 'initiator' | 'emptyBody'>>
     >();
+    // 两条事件流独立投递。页面事件先到时，后续 CDP 元数据不能留给下一次同 URL 请求。
+    const awaitingCdp = new Map<string, number>();
 
     const preflights = new Map<string, (response: PreflightResponse) => void>();
     const onRequest = (req: Request): void => {
@@ -201,6 +203,9 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       const queue = pending.get(key);
       const metadata = queue?.shift();
       if (!queue?.length) pending.delete(key);
+      if (!metadata) {
+        awaitingCdp.set(key, (awaitingCdp.get(key) ?? 0) + 1);
+      }
 
       const tracked: TrackedRequest = {
         stableId: idGenerator(),
@@ -260,6 +265,12 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
             const {method, url, hasPostData, postDataEntries, postData} =
               event.request;
             const key = `${method}:${url}`;
+            const earlierRequests = awaitingCdp.get(key);
+            if (earlierRequests) {
+              if (earlierRequests === 1) awaitingCdp.delete(key);
+              else awaitingCdp.set(key, earlierRequests - 1);
+              return;
+            }
             let queue = pending.get(key);
             if (!queue) {
               queue = [];
