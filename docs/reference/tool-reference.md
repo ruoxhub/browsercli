@@ -530,10 +530,11 @@
 
 ### `set_logpoints` — 设置日志点
 
-**Description:** Set the complete set of logpoints on the selected page: logpoints not in the list are removed, new ones are added, and an empty list removes all. Format: <url>:<lineNumber>[:<columnNumber>] <expression>. Output appears in list_console_messages.
+**Description:** Set the complete set of logpoints on the selected page: logpoints not in the list are removed, new ones are added, and an empty list removes all. Format: <url>:<lineNumber>[:<columnNumber>] <expression>. Use a loaded script URL or an original source path (1-based line and column). Resolves inline and same-origin source maps and reports pending, bound or failed with actual generated locations. Expressions use generated variable names. Output appears in list_console_messages.
 
 **Parameters:**
 
+- `sourceMaps`
 - `logpoints`
 - `pageId`
 

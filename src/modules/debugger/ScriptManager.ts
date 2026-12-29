@@ -15,6 +15,7 @@ import {matchesWildcardPattern} from '../../utils/matchesWildcardPattern.js';
 
 export interface ScriptInfo {
   scriptId: string;
+  executionContextId?: number;
   url: string;
   startLine: number;
   startColumn: number;
@@ -28,6 +29,7 @@ export interface ScriptInfo {
 
 interface ScriptParsedEvent {
   scriptId: string;
+  executionContextId?: number;
   url: string;
   startLine: number;
   startColumn: number;
@@ -85,6 +87,7 @@ export class ScriptManager {
     this.scriptParsedListener = params => {
       const info: ScriptInfo = {
         scriptId: params.scriptId,
+        executionContextId: params.executionContextId,
         url: params.url,
         startLine: params.startLine,
         startColumn: params.startColumn,

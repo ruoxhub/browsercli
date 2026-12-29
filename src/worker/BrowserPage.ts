@@ -653,16 +653,20 @@ export class BrowserPage implements ContextPage {
 
   getLogpointManager(): LogpointManager {
     if (!this.logpointManager) {
-      this.logpointManager = new LogpointManager();
+      this.logpointManager = new LogpointManager(this.rawPage);
     }
     return this.logpointManager;
   }
 
-  async setLogpoints(desired: LogpointOptions[]): Promise<Logpoint[]> {
+  async setLogpoints(
+    desired: LogpointOptions[],
+    sourceMaps?: Record<string, string>,
+  ): Promise<Logpoint[]> {
     const debuggerManager = await this.ensureDebugger();
     return await this.getLogpointManager().setLogpoints(
       debuggerManager,
       desired,
+      sourceMaps,
     );
   }
 
