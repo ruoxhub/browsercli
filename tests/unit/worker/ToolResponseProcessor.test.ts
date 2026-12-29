@@ -5,7 +5,16 @@
  */
 
 import assert from 'node:assert';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {describe, it} from 'node:test';
@@ -166,6 +175,111 @@ describe('ToolResponseProcessor', () => {
           request: {value: 'ok'},
           response: {structuredContent: {value: 'ok'}},
         });
+      } finally {
+        rmSync(outputDir, {force: true, recursive: true});
+      }
+    });
+
+    it('evicts oldest historical files while protecting today active jsonl, subdirs, and symlink targets', () => {
+      const outputDir = mkdtempSync(
+        path.join(os.tmpdir(), 'tool-results-lru-'),
+      );
+      const externalDir = mkdtempSync(
+        path.join(os.tmpdir(), 'tool-results-ext-'),
+      );
+      try {
+        const oldLog = path.join(outputDir, '2026-05-19.jsonl');
+        const midLog = path.join(outputDir, '2026-05-20.jsonl');
+        writeFileSync(oldLog, 'a'.repeat(300), 'utf-8');
+        utimesSync(oldLog, 1_000, 1_000);
+        writeFileSync(midLog, 'b'.repeat(300), 'utf-8');
+        utimesSync(midLog, 2_000, 2_000);
+
+        const subDir = path.join(outputDir, 'static-export');
+        mkdirSync(subDir, {recursive: true});
+        const subFile = path.join(subDir, 'bundle.js');
+        writeFileSync(subFile, 'c'.repeat(500), 'utf-8');
+
+        const extTarget = path.join(externalDir, 'external.txt');
+        writeFileSync(extTarget, 'd'.repeat(500), 'utf-8');
+        symlinkSync(extTarget, path.join(outputDir, '2026-05-18.jsonl'));
+
+        const recorder = new ToolResultRecorder(
+          () => ({
+            enabled: true,
+            outputDir,
+            outputMaxSize: 200,
+          }),
+          () => new Date('2026-05-21T00:00:00.000Z'),
+        );
+
+        recorder.record({
+          toolName: 'quota_probe',
+          traceId: 'tr_quota_001',
+          success: true,
+          startedAt: '2026-05-21T00:00:00.000Z',
+          durationMs: 3,
+          response: {payload: 'x'.repeat(250)},
+        });
+
+        // Today's active .jsonl exceeds 200B itself, so it must stay protected while old/mid logs are evicted.
+        assert.strictEqual(
+          existsSync(path.join(outputDir, '2026-05-21.jsonl')),
+          true,
+        );
+        assert.strictEqual(existsSync(oldLog), false);
+        assert.strictEqual(existsSync(midLog), false);
+        // Subdirectory and external symlink target remain untouched.
+        assert.strictEqual(existsSync(subFile), true);
+        assert.strictEqual(existsSync(extTarget), true);
+      } finally {
+        rmSync(outputDir, {force: true, recursive: true});
+        rmSync(externalDir, {force: true, recursive: true});
+      }
+    });
+
+    it('disables eviction when outputMaxSize is 0 and reacts immediately to hot-reloaded quota', () => {
+      const outputDir = mkdtempSync(
+        path.join(os.tmpdir(), 'tool-results-reload-'),
+      );
+      try {
+        const oldLog = path.join(outputDir, '2026-05-19.jsonl');
+        writeFileSync(oldLog, 'a'.repeat(300), 'utf-8');
+        utimesSync(oldLog, 1_000, 1_000);
+
+        let outputMaxSize = 0;
+        const recorder = new ToolResultRecorder(
+          () => ({
+            enabled: true,
+            outputDir,
+            outputMaxSize,
+          }),
+          () => new Date('2026-05-21T00:00:00.000Z'),
+        );
+
+        recorder.record({
+          toolName: 'quota_probe',
+          traceId: 'tr_reload_001',
+          success: true,
+          startedAt: '2026-05-21T00:00:00.000Z',
+          durationMs: 2,
+        });
+        assert.strictEqual(existsSync(oldLog), true);
+
+        // Hot-reload outputMaxSize from 0 -> 100 bytes
+        outputMaxSize = 100;
+        recorder.record({
+          toolName: 'quota_probe',
+          traceId: 'tr_reload_002',
+          success: true,
+          startedAt: '2026-05-21T00:00:01.000Z',
+          durationMs: 2,
+        });
+        assert.strictEqual(existsSync(oldLog), false);
+        assert.strictEqual(
+          existsSync(path.join(outputDir, '2026-05-21.jsonl')),
+          true,
+        );
       } finally {
         rmSync(outputDir, {force: true, recursive: true});
       }
