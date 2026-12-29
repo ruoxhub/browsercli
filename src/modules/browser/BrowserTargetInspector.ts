@@ -46,6 +46,7 @@ interface ParsedScript {
 }
 
 export interface TargetSummary extends TargetInfo {
+  serviceWorkerId?: string;
   canDumpScripts: boolean;
 }
 

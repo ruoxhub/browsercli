@@ -172,6 +172,17 @@ browsercli take_screenshot --uid 1_4 --filePath artifacts/el.png
 
 ## 网络嗅探、发起者与 Mock
 
+网站及扩展 Service Worker 的历史按浏览器上下文和注册隔离。`list_pages` 的 `data.serviceWorkers` 与 `list_targets` 通过 `serviceWorkerId` 关联。查询时在 `--serviceWorkerId` 和 `--pageId` 中选择一个。省略两者时查询选中页。
+
+```bash
+browsercli list_network_requests --serviceWorkerId <id> --json
+browsercli get_network_request --serviceWorkerId <id> --reqid 1 --json
+browsercli list_console_messages --serviceWorkerId <id> --includeStackTraces --json
+browsercli get_console_message --serviceWorkerId <id> --msgid 2 --json
+```
+
+使用同一注册列表中的实际编号。`runId` 标记每次运行，`stackAvailable` 表示是否取得调用栈。请求历史只保留元数据，文件导出仅适用于页面。每个注册的请求与消息各保留最近 1000 条，会话序列化记录合计上限 64 MiB，过期返回 `NOT_FOUND`。断开连接后重新查询标识。
+
 ```bash
 browsercli list_network_requests                                   # 自上次导航以来的请求
 browsercli list_network_requests --urlFilter api --pageSize 50 --pageIdx 0  # 子串匹配（大小写不敏感，非正则）

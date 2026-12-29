@@ -28,15 +28,13 @@ import {
   type BrowserManagerConfig,
   BrowserTargetInspector,
 } from '../modules/browser/index.js';
-import type {
-  BrowserConnectionMode,
-  BrowserConnectionStatus,
-} from '../types/browser.js';
 import {
   normalizePageId,
   type PageSelector,
   type ResolvedPage,
 } from '../modules/browser/PageIdentity.js';
+import {ServiceWorkerHistory} from '../modules/browser/ServiceWorkerHistory.js';
+import {ServiceWorkerMonitor} from '../modules/browser/ServiceWorkerMonitor.js';
 import {CodeCollector} from '../modules/collector/CodeCollector.js';
 import {ExtensionManager} from '../modules/extension/ExtensionManager.js';
 import {
@@ -52,7 +50,12 @@ import type {
   Extension,
   NewPageOptions,
 } from '../tools/ToolDefinition.js';
+import type {
+  BrowserConnectionMode,
+  BrowserConnectionStatus,
+} from '../types/browser.js';
 import {createAppEventBusOptions, type AppEventMap} from '../types/events.js';
+import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {EventBus} from '../utils/EventBus.js';
 import {validateOutputPath} from '../utils/fsSafe.js';
 import {TokenBudgetManager} from '../utils/TokenBudgetManager.js';
@@ -123,6 +126,11 @@ export class SessionContext {
   private readonly _healthTracker: PageHealthTracker;
   private readonly _tokenBudgetManager: TokenBudgetManager;
   private readonly _isolatedContexts = new Map<string, BrowserContext>();
+  private readonly workerMonitors = new Map<
+    BrowserContext,
+    ServiceWorkerMonitor
+  >();
+  private readonly workerHistory = new ServiceWorkerHistory();
 
   // 1:1 Page -> BrowserPage 聚合根表
   private _browserPages = new WeakMap<Page, BrowserPage>();
@@ -218,9 +226,51 @@ export class SessionContext {
     }
     await this.syncPages();
     this.syncBrowserState();
+    await this.listServiceWorkers();
+  }
+
+  private watchServiceWorkers(context: BrowserContext): void {
+    if (
+      this._isDisposed ||
+      this.workerMonitors.has(context) ||
+      typeof this._browser?.newBrowserCDPSession !== 'function'
+    )
+      return;
+    const monitor = new ServiceWorkerMonitor(
+      context,
+      this.workerHistory,
+      () => {
+        this.workerMonitors.delete(context);
+      },
+    );
+    this.workerMonitors.set(context, monitor);
+  }
+
+  async listServiceWorkers() {
+    const lists = await Promise.all(
+      [...this.workerMonitors.values()].map(monitor => monitor.list()),
+    );
+    return lists.flat();
+  }
+
+  async getServiceWorkerHistory(id: string) {
+    const workers = await this.listServiceWorkers();
+    if (!workers.some(worker => worker.serviceWorkerId === id))
+      throw createToolError(
+        ErrorCodes.NOT_FOUND,
+        'Service Worker 不存在或已过期',
+        {serviceWorkerId: id},
+      );
+    return this.workerHistory;
+  }
+
+  private clearServiceWorkers() {
+    for (const monitor of this.workerMonitors.values()) monitor.dispose();
+    this.workerMonitors.clear();
   }
 
   private startCollectors(context: BrowserContext): void {
+    this.watchServiceWorkers(context);
     this._collectors.network.startContextCollection(context);
     this._collectors.console.startContextCollection(context);
     this._collectors.ws.startContextCollection(context);
@@ -255,6 +305,7 @@ export class SessionContext {
   async dispose(): Promise<void> {
     if (this._isDisposed) return;
     this._isDisposed = true;
+    this.clearServiceWorkers();
 
     const pagesToDispose = Array.from(this._browserPagesById.values());
     for (const bp of pagesToDispose) {
@@ -329,6 +380,8 @@ export class SessionContext {
   }
 
   private clearContext(): void {
+    this.clearServiceWorkers();
+    this._isolatedContexts.clear();
     this._context = null;
     this.resetPageIdentityState();
   }
@@ -651,6 +704,11 @@ export class SessionContext {
         }
         isoCtx = await browser.newContext();
         this._isolatedContexts.set(options.isolatedContext, isoCtx);
+        isoCtx.once?.('close', () => {
+          if (this._isolatedContexts.get(options.isolatedContext) === isoCtx)
+            this._isolatedContexts.delete(options.isolatedContext);
+        });
+        this.watchServiceWorkers(isoCtx);
       }
       targetContext = isoCtx;
     }
@@ -785,6 +843,7 @@ export class SessionContext {
   toToolContext(targetPage?: BrowserPage): Context {
     return {
       getBrowserTargetInspector: () => this.getBrowserTargetInspector(),
+      listServiceWorkers: () => this.listServiceWorkers(),
       getSelectedPage: () => targetPage?.rawPage ?? this.getSelectedPage(),
       getBrowserContext: () => this.getContext(),
       getPersistentHookRegistry: () => this.getPersistentHookRegistry(),

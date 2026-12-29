@@ -201,6 +201,12 @@ export class TargetSessionRouter {
 
   private readonly handleDetached = (event: {sessionId: string}): void => {
     if (!this.sessionToTarget.has(event.sessionId)) {
+      // ponytail: retain only recent detach/attach races on long-lived browser sessions.
+      if (this.earlyDetachedSessions.size >= 256) {
+        this.earlyDetachedSessions.delete(
+          this.earlyDetachedSessions.values().next().value,
+        );
+      }
       this.earlyDetachedSessions.add(event.sessionId);
       return;
     }
