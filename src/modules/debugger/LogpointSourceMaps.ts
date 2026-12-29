@@ -197,7 +197,7 @@ export async function resolveLogpointTargets(
     const plan: Resolution = {options: item, targets: []};
     try {
       const url = choose(urls, item.url);
-      if (url) {
+      if (url === item.url) {
         plan.options = {...item, url};
         plan.targets.push({
           url,
@@ -243,6 +243,9 @@ export async function resolveLogpointTargets(
     const item = plan.options;
     try {
       const path = choose([...paths.keys()], item.url);
+      const generated = choose(urls, item.url);
+      if (generated && path)
+        throw new Error('Ambiguous path: ' + generated + ', ' + path);
       if (path) {
         plan.sourceMapped = true;
         plan.options = {...item, url: path};
@@ -250,9 +253,10 @@ export async function resolveLogpointTargets(
         if (!plan.targets.length)
           plan.error =
             'No mapped position on this source line at or after the requested column';
-      } else if (URL.canParse(item.url)) {
+      } else if (generated || URL.canParse(item.url)) {
+        if (generated) plan.options = {...item, url: generated};
         plan.targets.push({
-          url: item.url,
+          url: plan.options.url,
           lineNumber: item.lineNumber - 1,
           columnNumber: (item.columnNumber ?? 1) - 1,
         });

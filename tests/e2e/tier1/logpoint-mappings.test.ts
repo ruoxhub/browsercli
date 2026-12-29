@@ -155,6 +155,17 @@ it('binds original TypeScript positions to the current bundle and rebinds after 
     '--sourceMaps',
     JSON.stringify({[url + '/app.js']: local}),
   ];
+  await writeFile(local, JSON.stringify({...map, sources: ['src/app.js']}));
+  const collision = await runCli(
+    [...setLocal("app.js:3 'collision'"), '--json'],
+    session.envCtx,
+  );
+  assert.equal(collision.status, 1, collision.stdout);
+  assert.match(collision.stderr, /Ambiguous path/);
+  assert.equal(
+    JSON.parse(collision.stderr).error.details.logpoints[0].status,
+    'failed',
+  );
   await writeFile(
     local,
     JSON.stringify({...map, sources: ['one/app.ts', 'two/app.ts']}),
