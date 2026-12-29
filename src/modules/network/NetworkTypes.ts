@@ -58,6 +58,7 @@ export const FILTERABLE_RESOURCE_TYPES: [ResourceType, ...ResourceType[]] = [
   'signed-exchange',
   'ping',
   'csp-violation-report',
+  'prefetch',
   'preflight',
   'other',
 ];
@@ -206,6 +207,7 @@ export interface NetworkRequestData {
   url: string;
   /** HTTP 方法 */
   method: string;
+  resourceType?: string;
 }
 
 /** listNetworkRequests 返回数据 */

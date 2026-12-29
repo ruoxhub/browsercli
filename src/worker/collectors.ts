@@ -17,6 +17,7 @@ import type {
   RequestInitiator,
   WebSocketData,
 } from '../modules/network/NetworkTypes.js';
+import {isPreflight} from '../modules/network/resourceType.js';
 import type {ConsoleMessageEntry} from '../tools/console.js';
 
 // ─── 辅助函数 ────────────────────────────────────────
@@ -78,6 +79,56 @@ async function resolveConsoleArgValue(
 }
 
 // ─── 数据类型 ────────────────────────────────────────
+
+interface PreflightResponse {
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+}
+
+// Chromium emits CORS preflights without a frameId, so Patchright skips them.
+// Adapt only the request data needed for page observations and network details.
+function preflightRequest(
+  page: Page,
+  {
+    url,
+    method,
+    headers,
+  }: {url: string; method: string; headers: Record<string, string>},
+  initiator: RequestInitiator,
+) {
+  let response: PreflightResponse | undefined;
+  const unavailable = async () => {
+    throw new Error('Preflight response body is unavailable.');
+  };
+  const request = {
+    url: () => url,
+    method: () => method,
+    headers: () => headers,
+    resourceType: () => 'preflight',
+    postData: () => null,
+    postDataBuffer: () => Buffer.alloc(0),
+    frame: () => page.mainFrame(),
+    initiator: () => initiator,
+    response: async () => {
+      if (!response) return null;
+      const info = response;
+      return {
+        status: () => info.status,
+        statusText: () => info.statusText,
+        headers: () => info.headers,
+        body: unavailable,
+        text: unavailable,
+      };
+    },
+  } as unknown as Request;
+  return {
+    request,
+    received: (value: PreflightResponse) => {
+      response = value;
+    },
+  };
+}
 
 export interface TrackedRequest {
   stableId: number;
@@ -144,6 +195,7 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       Array<Pick<TrackedRequest, 'initiator' | 'emptyBody'>>
     >();
 
+    const preflights = new Map<string, (response: PreflightResponse) => void>();
     const onRequest = (req: Request): void => {
       const key = `${req.method()}:${req.url()}`;
       const queue = pending.get(key);
@@ -167,7 +219,18 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       .context()
       .newCDPSession(page)
       .then(client => {
+        if (this._onRequestHandlers.get(page) !== onRequest) {
+          void client.detach().catch(() => undefined);
+          return;
+        }
         this._cdpSessions.set(page, client);
+        client.on('Network.responseReceived', ({requestId, response}) => {
+          preflights.get(requestId)?.(response);
+          preflights.delete(requestId);
+        });
+        client.on('Network.loadingFailed', ({requestId}) =>
+          preflights.delete(requestId),
+        );
         const MAX_QUEUE_PER_KEY = 50;
         const onCdpRequest = (event: any): void => {
           if (event.request && event.initiator) {
@@ -175,6 +238,24 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
             // 剪裁深层异步调用栈，避免内存随长时间抓包线性膨胀（详见 ADR-0001）
             if (initiator.stack) {
               delete initiator.stack.parent;
+            }
+            if (
+              !event.frameId &&
+              initiator.type === 'preflight' &&
+              isPreflight(event.request.method, event.request.headers)
+            ) {
+              const {request, received} = preflightRequest(
+                page,
+                event.request,
+                initiator,
+              );
+              preflights.set(event.requestId, received);
+              navigations[0]!.push({
+                stableId: idGenerator(),
+                request,
+                initiator,
+              });
+              return;
             }
             const {method, url, hasPostData, postDataEntries, postData} =
               event.request;

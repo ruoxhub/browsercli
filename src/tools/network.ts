@@ -319,7 +319,9 @@ export const listNetworkRequests = definePageTool({
     resourceTypes: zod
       .array(zod.enum(FILTERABLE_RESOURCE_TYPES))
       .optional()
-      .describe('仅返回指定资源类型的请求。省略或为空时返回全部请求。'),
+      .describe(
+        '仅返回指定资源类型（包括 preflight 预检、prefetch 预取）的请求。省略或为空时返回全部请求。',
+      ),
     includePreservedRequests: zod
       .boolean()
       .default(false)
@@ -398,7 +400,7 @@ export const mockFilterSchema = {
     .enum(FILTERABLE_RESOURCE_TYPES)
     .optional()
     .describe(
-      'Restrict requests and stored mock filters to this resource type.',
+      'Restrict requests and stored mock filters to this resource type, including preflight and prefetch.',
     ),
 };
 

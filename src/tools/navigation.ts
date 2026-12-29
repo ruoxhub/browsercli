@@ -379,7 +379,7 @@ export const newPage = defineBrowserTool({
       .boolean()
       .optional()
       .describe(
-        '是否在后台创建页面而不切换到前台/不设为当前选中页（默认 false）。',
+        '优先使用原生后台创建，必要时恢复前台标签。backgroundMode 返回 native、restored、restoreFailed 或 firstPage。',
       ),
     isolatedContext: zod
       .string()
@@ -412,7 +412,7 @@ export const newPage = defineBrowserTool({
     try {
       const hasOptions =
         background !== undefined || isolatedContext !== undefined;
-      const page = hasOptions
+      const {page, backgroundMode} = hasOptions
         ? await context.newPage({background, isolatedContext})
         : await context.newPage();
       if (!background) {
@@ -444,6 +444,17 @@ export const newPage = defineBrowserTool({
           url: page.url(),
           title: await page.title(),
           ...(background !== undefined ? {background} : {}),
+          ...(backgroundMode
+            ? {
+                backgroundMode,
+                ...(await page
+                  .evaluate(() => ({
+                    hasFocus: document.hasFocus(),
+                    visibilityState: document.visibilityState,
+                  }))
+                  .catch(() => ({}))),
+              }
+            : {}),
           ...(isolatedContext !== undefined ? {isolatedContext} : {}),
         },
       });

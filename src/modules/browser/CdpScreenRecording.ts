@@ -18,6 +18,7 @@ export interface StartScreenRecordingOptions {
   maxWidth?: number;
   maxHeight?: number;
   audio?: boolean;
+  browserWindow?: boolean;
   /** ffmpeg binary used by the `Page.startScreencast` fallback. */
   ffmpegPath?: string;
 }
@@ -410,12 +411,29 @@ export async function startCdpScreenRecording(
   if (options.fps !== undefined) params.frameRate = options.fps;
 
   try {
+    if (options.browserWindow) {
+      // Older Chrome silently ignores captureArea, even when page recording works.
+      const {product, userAgent} = await client.send('Browser.getVersion');
+      const major = Number(/^Chrome\/(\d+)/.exec(product)?.[1]);
+      if (!(major >= 159) || userAgent.includes('HeadlessChrome/')) {
+        throw new Error('browserWindow requires headed Chrome 159 or later.');
+      }
+      params.captureArea = 'browserWindow';
+    }
     const result = (await rawClient.send(
       'Page.startScreenRecording',
       params,
     )) as StartScreenRecordingResult;
     return new CdpScreenRecording(client, result?.stream, options.path);
   } catch (error) {
+    if (options.browserWindow) {
+      await client.detach().catch(() => undefined);
+      throw new Error(
+        'browserWindow recording failed: ' +
+          (error instanceof Error ? error.message : String(error)),
+        {cause: error},
+      );
+    }
     if (!isUnsupportedScreenRecordingError(error)) {
       await client.detach().catch(() => undefined);
       throw error;

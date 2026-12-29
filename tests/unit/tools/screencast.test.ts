@@ -437,6 +437,43 @@ describe('screencast tools', () => {
   });
 
   describe('CdpScreenRecording & BrowserPage lifecycle', () => {
+    it('requires window-capable Chrome and never falls back to a page recording', async () => {
+      for (const [product, userAgent] of [
+        ['Chrome/158.0', 'Chrome'],
+        ['Chrome/159.0', 'HeadlessChrome/159.0'],
+        ['Chrome/159.0', 'Chrome'],
+      ]) {
+        let captureArea: unknown;
+        const session = {
+          async send(method: string, params?: Record<string, unknown>) {
+            if (method === 'Browser.getVersion') return {product, userAgent};
+            if (method === 'Page.startScreenRecording')
+              captureArea = params?.captureArea;
+            throw new Error(
+              "Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
+            );
+          },
+          detach: async () => undefined,
+        };
+        const page = {
+          context: () => ({newCDPSession: async () => session}),
+        } as unknown as Page;
+        await assert.rejects(
+          startCdpScreenRecording(page, {
+            path: 'window.mp4',
+            browserWindow: true,
+          }),
+          /browserWindow/,
+        );
+        assert.equal(
+          captureArea,
+          product === 'Chrome/159.0' && userAgent === 'Chrome'
+            ? 'browserWindow'
+            : undefined,
+        );
+      }
+    });
+
     it('streams MP4 chunks via Page.startScreenRecording / Page.stopScreenRecording / IO.read', async () => {
       const dir = await makeTempDir();
       const outPath = path.join(dir, 'cdp-output.mp4');

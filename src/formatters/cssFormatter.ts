@@ -38,13 +38,17 @@ export interface RawMatchedStyles {
   inlineStyle?: {cssProperties: RawCssProperty[]};
   matchedCSSRules?: RawMatchEntry[];
   pseudoElements?: Array<{pseudoType: string; matches: RawMatchEntry[]}>;
-  inherited?: Array<{matchedCSSRules?: RawMatchEntry[]}>;
+  inherited?: Array<{
+    inlineStyle?: {cssProperties: RawCssProperty[]};
+    matchedCSSRules?: RawMatchEntry[];
+  }>;
 }
 
 export interface CssPropertyLine {
   name: string;
   value: string;
   status: 'active' | 'overloaded';
+  resolvedValue?: string;
   important: boolean;
 }
 
@@ -114,6 +118,26 @@ function ruleToReport(
   };
 }
 
+/** Compute the names before pagination. Pseudo-elements have separate computed styles. */
+export function computedStyleNames(
+  raw: RawMatchedStyles,
+  extra: string[] = [],
+): string[] {
+  const names = new Set(['display', 'width', 'height']);
+  for (const entry of [raw, ...(raw.inherited ?? [])]) {
+    const styles = [
+      entry.inlineStyle,
+      ...(entry.matchedCSSRules?.map(match => match.rule.style) ?? []),
+    ];
+    for (const style of styles) {
+      for (const prop of style?.cssProperties ?? []) names.add(prop.name);
+    }
+  }
+  for (const name of extra)
+    names.add(name.startsWith('--') ? name : name.toLowerCase());
+  return [...names];
+}
+
 export function formatMatchedStyles(
   raw: RawMatchedStyles,
   options: {elementSelector: string; pageSize?: number; pageIdx?: number},
@@ -138,9 +162,21 @@ export function formatMatchedStyles(
   );
   // inherited[] 按最近祖先优先排列（immediate parent 在 index 0），
   // 组内 matchedCSSRules 仍为 CDP 升序（后者胜出）。
-  const inheritedGroups = (raw.inherited ?? []).map(inh =>
-    (inh.matchedCSSRules ?? []).map(entry => ruleToReport(entry, 'inherited')),
-  );
+  const inheritedGroups = (raw.inherited ?? []).map(inh => {
+    const group = (inh.matchedCSSRules ?? []).map(entry =>
+      ruleToReport(entry, 'inherited'),
+    );
+    if (inh.inlineStyle?.cssProperties.length) {
+      group.push({
+        type: 'inherited',
+        selector: 'inline style',
+        origin: 'inline',
+        source: 'style attribute',
+        properties: dedupeProperties(inh.inlineStyle.cssProperties),
+      });
+    }
+    return group;
+  });
 
   // 扁平输出保持 CDP payload 顺序：inline → matched → pseudo → inherited。
   const rules: CssRuleReport[] = [

@@ -5,8 +5,8 @@
  */
 
 import {
+  computedStyleNames,
   formatMatchedStyles,
-  type RawMatchedStyles,
 } from '../formatters/cssFormatter.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {zod} from '../third_party/index.js';
@@ -35,7 +35,7 @@ const PROBE_ATTR = 'data-pcli-css-probe';
 export const getCssStyles = definePageTool({
   name: 'get_css_styles',
   description:
-    '获取指定元素匹配的 CSS 规则、内联样式、伪元素与继承样式及层叠（cascade）信息，支持通过 take_snapshot uid 或定位器指定元素。',
+    '通过 uid 或定位器获取匹配、内联、伪元素与继承规则。保留声明 value，提供目标元素上下文中的变量解析值 resolvedValue 和独立的最终计算样式 computedStyles。仅规则参与分页。',
   annotations: {
     title: '获取CSS层叠样式',
     category: ToolCategory.DEBUGGING,
@@ -51,6 +51,12 @@ export const getCssStyles = definePageTool({
       .optional()
       .describe(
         '目标元素的定位器（支持 CSS、role=、text=、xpath=；多匹配时用 >> nth=N 消歧）。未提供 uid 时必填。',
+      ),
+    computedProperties: zod
+      .array(zod.string().trim().min(1))
+      .optional()
+      .describe(
+        '额外的 CSS 属性名，默认返回 display、width、height 及匹配和继承规则中的属性。',
       ),
     pageSize: zod
       .number()
@@ -107,7 +113,7 @@ export const getCssStyles = definePageTool({
       );
 
       // 2. CDP 侧用探针属性查询 nodeId 并拉取匹配样式。
-      const raw = await withCdpSession(page, async client => {
+      const report = await withCdpSession(page, async client => {
         await client.send('DOM.enable');
         await client.send('CSS.enable');
         const {root} = (await client.send('DOM.getDocument', {
@@ -124,15 +130,37 @@ export const getCssStyles = definePageTool({
             {toolName: 'get_css_styles', selector, uid},
           );
         }
-        return (await client.send('CSS.getMatchedStylesForNode', {
-          nodeId,
-        })) as unknown as RawMatchedStyles;
-      });
-
-      const report = formatMatchedStyles(raw, {
-        elementSelector: targetDescription,
-        pageSize,
-        pageIdx,
+        const raw = await client.send('CSS.getMatchedStylesForNode', {nodeId});
+        const matched = formatMatchedStyles(raw, {
+          elementSelector: targetDescription,
+          pageSize,
+          pageIdx,
+        });
+        const variables = matched.rules
+          .flatMap(rule => rule.properties)
+          .filter(prop => /var\(/i.test(prop.value));
+        if (variables.length) {
+          const resolved = await client
+            .send('CSS.resolveValues', {
+              nodeId,
+              values: variables.map(prop => prop.value),
+            })
+            .catch(() => undefined);
+          resolved?.results.forEach((value, index) => {
+            const prop = variables[index];
+            if (prop && value !== prop.value) prop.resolvedValue = value;
+          });
+        }
+        const computedStyles = await element.evaluate(
+          (node, names) => {
+            const style = getComputedStyle(node);
+            return Object.fromEntries(
+              names.map(name => [name, style.getPropertyValue(name)]),
+            );
+          },
+          computedStyleNames(raw, request.params.computedProperties),
+        );
+        return {...matched, computedStyles};
       });
 
       response.setStructuredContent({

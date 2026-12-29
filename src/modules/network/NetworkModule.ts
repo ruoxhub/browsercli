@@ -19,7 +19,7 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {dirname} from 'node:path';
 
-import type {HTTPRequest, ResourceType} from '../../third_party/index.js';
+import type {HTTPRequest} from '../../third_party/index.js';
 
 import type {
   AnalyzeWebSocketMessagesData,
@@ -44,6 +44,7 @@ import type {
   WebSocketMessageOutcome,
   WebSocketMessagesOutcome,
 } from './NetworkTypes.js';
+import {resourceType} from './resourceType.js';
 import {analyzeWebSocketFramesV2, decodeWsPayload} from './wsAnalyzer.js';
 
 const DEFAULT_WAIT_TIMEOUT_MS = 5000;
@@ -187,6 +188,7 @@ function serializeRequest(
     reqid,
     url: request.url(),
     method: request.method(),
+    resourceType: resourceType(request),
   };
 }
 
@@ -295,11 +297,15 @@ export class NetworkModule {
       const includePreserved = params.includePreservedRequests ?? false;
       const targetPageId = page.id;
 
+      const types = new Set<string>(params.resourceTypes);
+      const matchesType = (request: HTTPRequest) =>
+        !types.size || types.has(resourceType(request));
       if (params.waitForRequest) {
         const matched = await this.waitForMatchingRequest({
           includeExtensionRequests: params.includeExtensionRequests,
           includePreservedRequests: includePreserved,
           waitForRequest: params.waitForRequest,
+          matchesType,
           waitTimeoutMs: params.waitTimeoutMs,
         });
         if (!matched) {
@@ -309,8 +315,10 @@ export class NetworkModule {
             timedOutRequests,
             params.includeExtensionRequests,
           );
-          timedOutRequests = timedOutRequests.filter(request =>
-            request.url().includes(params.waitForRequest!),
+          timedOutRequests = timedOutRequests.filter(
+            request =>
+              matchesType(request) &&
+              request.url().includes(params.waitForRequest!),
           );
           if (params.urlFilter) {
             const filter = params.urlFilter.toLowerCase();
@@ -348,12 +356,7 @@ export class NetworkModule {
         params.includeExtensionRequests,
       );
 
-      if (params.resourceTypes?.length) {
-        const normalizedTypes = new Set(params.resourceTypes);
-        requests = requests.filter(request => {
-          return normalizedTypes.has(request.resourceType() as ResourceType);
-        });
-      }
+      if (types.size) requests = requests.filter(matchesType);
 
       if (params.headerFilter) {
         const keyword = params.headerFilter.toLowerCase();
@@ -425,6 +428,7 @@ export class NetworkModule {
     includeExtensionRequests?: boolean;
     includePreservedRequests: boolean;
     waitForRequest: string;
+    matchesType: (request: HTTPRequest) => boolean;
     waitTimeoutMs?: number;
   }): Promise<boolean> {
     const timeoutMs = options.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
@@ -435,8 +439,10 @@ export class NetworkModule {
         this.page.getNetworkRequests(options.includePreservedRequests),
         options.includeExtensionRequests,
       );
-      const hasMatch = requests.some(request =>
-        request.url().includes(options.waitForRequest),
+      const hasMatch = requests.some(
+        request =>
+          options.matchesType(request) &&
+          request.url().includes(options.waitForRequest),
       );
       if (hasMatch) {
         return true;
@@ -550,7 +556,7 @@ export class NetworkModule {
         reqid,
         url: networkRequest.url(),
         method: networkRequest.method(),
-        resourceType: networkRequest.resourceType(),
+        resourceType: resourceType(networkRequest),
         postData: networkRequest.postData() ?? undefined,
         statusCode: httpResponse?.status() ?? 0,
         statusText: httpResponse?.statusText?.(),

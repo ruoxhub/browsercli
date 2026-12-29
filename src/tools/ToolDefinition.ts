@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type {CreatedPage} from '../modules/browser/BackgroundPage.js';
 import type {BrowserTargetInspector} from '../modules/browser/BrowserTargetInspector.js';
 import type {
   ScreenRecorderData,
@@ -421,7 +422,7 @@ export type Context = Readonly<{
   getPersistentHookRegistry(): PersistentHookRegistry;
   getPageId(page: Page): string;
   resolvePage(selector: PageSelector): ResolvedPage;
-  newPage(options?: NewPageOptions): Promise<Page>;
+  newPage(options?: NewPageOptions): Promise<CreatedPage>;
   closePage(pageIdx: number): Promise<void>;
   closePageBySelector?(selector: PageSelector): Promise<void>;
   selectPage(page: Page): void;
