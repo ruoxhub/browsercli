@@ -24,6 +24,10 @@ import type {Browser, BrowserContext, Frame, Page} from 'patchright';
 
 import {SessionConfig} from '../config/SessionConfig.js';
 import {
+  createBackgroundPage,
+  type CreatedPage,
+} from '../modules/browser/BackgroundPage.js';
+import {
   BrowserManager,
   type BrowserManagerConfig,
   BrowserTargetInspector,
@@ -131,6 +135,7 @@ export class SessionContext {
   /** 本会话通过 newPage 新建的页面：dispose 时只关闭这些页面，不碰接入浏览器里的用户标签页。 */
   private readonly _createdPages = new Set<Page>();
   private _selectedPage: BrowserPage | null = null;
+  private lastForeground?: Page;
   private _detachedSelectedFrame: Frame | null = null;
   private _nextPageId = 1;
 
@@ -471,7 +476,7 @@ export class SessionContext {
   async syncPages(): Promise<Page[]> {
     const context = this._context;
     if (context) {
-      return this.reconcilePages(context.pages());
+      return this.getPages();
     }
     const browser = this.getBrowser();
     if (browser) {
@@ -583,6 +588,7 @@ export class SessionContext {
 
   async bringPageToFront(page: Page): Promise<void> {
     await this.getOrCreateBrowserPage(page).bringToFront();
+    this.lastForeground = page;
   }
 
   async getActivePage(): Promise<Page> {
@@ -637,6 +643,10 @@ export class SessionContext {
   }
 
   async newPage(options?: NewPageOptions): Promise<Page> {
+    return (await this.createPage(options)).page;
+  }
+
+  private async createPage(options?: NewPageOptions): Promise<CreatedPage> {
     if (!this._context) throw new Error('BrowserContext 未初始化');
 
     let targetContext = this._context;
@@ -655,7 +665,16 @@ export class SessionContext {
       targetContext = isoCtx;
     }
 
-    const page = await targetContext.newPage();
+    const created = options?.background
+      ? await createBackgroundPage(
+          targetContext,
+          this.getPages(),
+          this.lastForeground,
+        )
+      : {page: await targetContext.newPage()};
+    const {page} = created;
+    if (!options?.background || created.backgroundMode === 'firstPage')
+      this.lastForeground = page;
     this._createdPages.add(page);
     if (typeof page.once === 'function') {
       page.once('close', () => {
@@ -667,7 +686,7 @@ export class SessionContext {
       this.selectPage(page);
     }
     this.attachPageCollectors(page);
-    return page;
+    return created;
   }
 
   async closePage(pageIdxOrSelector: number | PageSelector): Promise<void> {
@@ -790,7 +809,7 @@ export class SessionContext {
       getPersistentHookRegistry: () => this.getPersistentHookRegistry(),
       getPageId: page => this.getPageId(page),
       resolvePage: selector => this.resolvePage(selector),
-      newPage: options => this.newPage(options),
+      newPage: options => this.createPage(options),
       closePage: async (pageIdx: number) => {
         await this.closePage(pageIdx);
       },
@@ -850,6 +869,8 @@ export class SessionContext {
       }
     });
     const activeSet = new Set(activePages);
+    if (this.lastForeground && !activeSet.has(this.lastForeground))
+      this.lastForeground = undefined;
 
     for (const page of activePages) {
       this.getOrCreateBrowserPage(page);
@@ -889,6 +910,7 @@ export class SessionContext {
     this._browserPages = new WeakMap();
     this._browserPagesById.clear();
     this._pagesList = [];
+    this.lastForeground = undefined;
     this._selectedPage = null;
   }
 }

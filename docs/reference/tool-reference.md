@@ -372,12 +372,13 @@
 
 ### `get_css_styles` — 获取CSS层叠样式
 
-**Description:** 获取指定元素匹配的 CSS 规则、内联样式、伪元素与继承样式及层叠（cascade）信息，支持通过 take_snapshot uid 或定位器指定元素。
+**Description:** 通过 uid 或定位器获取匹配、内联、伪元素与继承规则。保留声明 value，提供目标元素上下文中的变量解析值 resolvedValue 和独立的最终计算样式 computedStyles。仅规则参与分页。
 
 **Parameters:**
 
 - `uid`
 - `selector`
+- `computedProperties`
 - `pageSize`
 - `pageIdx`
 - `pageId`
@@ -488,10 +489,11 @@
 
 ### `screencast_start` — 开始录屏
 
-**Description:** Starts recording a screencast (video) of the target page. The recording stops automatically after maxDurationMs and is written to the file only when it stops, so call screencast_stop to finish it.
+**Description:** Starts recording a screencast (video) of the target page or its browser window (headed Chrome 159+). The recording stops automatically after maxDurationMs and is written to the file only when it stops, so call screencast_stop to finish it.
 
 **Parameters:**
 
+- `browserWindow`
 - `filePath`
 - `maxDurationMs`
 - `fps`
@@ -573,11 +575,12 @@
 
 ### `take_screenshot` — 截图
 
-**Description:** 对页面或指定元素（uid / selector）进行截图，支持全页与导出文件。
+**Description:** 对页面或指定元素（uid / selector）进行截图，支持全页与导出文件。PNG 和 WebP 可保留透明背景。
 
 **Parameters:**
 
 - `format`
+- `omitBackground`
 - `quality`
 - `uid`
 - `selector`

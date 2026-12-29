@@ -198,7 +198,7 @@ describe('tools extended coverage', () => {
       syncPageContext: (selectedPage: TestPageHarness) => {
         syncedPages.push(selectedPage);
       },
-      newPage: async () => page,
+      newPage: async () => ({page}),
       getSelectedPage: () => page,
     };
 
@@ -479,7 +479,17 @@ describe('tools extended coverage', () => {
 
     await screenshot.handler(
       {
-        page: {rawPage: page} as never,
+        page: {
+          rawPage: {
+            ...page,
+            context: () => ({
+              newCDPSession: async () => ({
+                send: async () => ({data: small.toString('base64')}),
+                detach: async () => undefined,
+              }),
+            }),
+          },
+        } as never,
         params: {format: 'webp', fullPage: false},
       },
       response as unknown as Parameters<typeof screenshot.handler>[1],

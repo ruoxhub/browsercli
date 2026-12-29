@@ -86,6 +86,8 @@ browsercli list_pages                                         # 列出页面及�
 browsercli select_page 2 --bringToFront                       # 设为当前页并带到前台
 browsercli new_page "https://example.com"                     # 新建页面
 browsercli new_page "https://example.com" --background --isolatedContext ctxA  # 后台 + 独立 Cookie/Storage
+# backgroundMode 表示原生后台 native、恢复前台 restored、恢复失败 restoreFailed 或首页 firstPage。
+# hasFocus 和 visibilityState 来自新页 DOM，可能受焦点模拟影响。
 browsercli new_page "https://example.com" --preloadPreset capture-all-requests # 加载前注入预设 Hook
 browsercli navigate_page "https://example.com" --timeout 15000
 browsercli navigate_page reload --ignoreCache
@@ -161,11 +163,13 @@ browsercli upload_file 1_8 ./a.png ./b.png
 browsercli handle_dialog accept --promptText "hi"
 browsercli handle_dialog dismiss
 browsercli get_css_styles 1_4 --pageSize 20 --pageIdx 0   # 匹配规则与层叠
+browsercli get_css_styles 1_4 --computedProperties opacity # computedStyles 为最终值，规则含声明 value 和可解析的 resolvedValue
 browsercli monitor_events --selector "#btn" --events click --events keydown --monitorId m1
 browsercli stop_monitor m1
 browsercli take_screenshot                                # 视口截图
 browsercli take_screenshot --fullPage --format jpeg --quality 80 --filePath artifacts/full.jpg
 browsercli take_screenshot --uid 1_4 --filePath artifacts/el.png
+browsercli take_screenshot --format webp --omitBackground --quality 90 # 透明背景支持 WebP 和 PNG
 ```
 
 ## 网络嗅探、发起者与 Mock
@@ -186,6 +190,9 @@ browsercli clear_network_requests
 browsercli mock_network "https://example.com/app.js*" --body ./patched/app.js     # 用本地文件替换响应
 browsercli mock_network "https://example.com/app.js*" --upstream https://example.com/dev.js
 browsercli mock_network "*://*:*/track*" --abort                   # 拦截请求
+browsercli list_network_requests --resourceTypes prefetch
+browsercli mock_network --resourceType preflight --abort            # 仅拦截本页预检
+browsercli remove_network_mock --resourceType preflight
 browsercli mock_network                                            # 查看全部 mock
 browsercli remove_network_mock "https://example.com/app.js*"
 browsercli remove_network_mock                                     # 清空全部 mock
@@ -304,6 +311,8 @@ browsercli wasm_vmp_trace --filterModule <moduleId> --maxEvents 2000
 browsercli record_start                                         # 录制用户交互轨迹（点击/输入）
 browsercli record_stop                                          # 导出步骤并关联网络请求
 browsercli screencast_start --filePath artifacts/recordings/demo.mp4 --maxDurationMs 60000 --fps 15
+browsercli screencast_stop
+browsercli screencast_start --browserWindow # Chrome 159+ 有界面模式，录制整窗活动标签和工具栏
 browsercli screencast_stop
 ```
 
