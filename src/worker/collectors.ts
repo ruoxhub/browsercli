@@ -17,6 +17,7 @@ import type {
   RequestInitiator,
   WebSocketData,
 } from '../modules/network/NetworkTypes.js';
+import {isPreflight} from '../modules/network/resourceType.js';
 import type {ConsoleMessageEntry} from '../tools/console.js';
 
 // ─── 辅助函数 ────────────────────────────────────────
@@ -79,10 +80,61 @@ async function resolveConsoleArgValue(
 
 // ─── 数据类型 ────────────────────────────────────────
 
+interface PreflightResponse {
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+}
+
+// Chromium emits CORS preflights without a frameId, so Patchright skips them.
+// Adapt only the request data needed for page observations and network details.
+function preflightRequest(
+  page: Page,
+  {
+    url,
+    method,
+    headers,
+  }: {url: string; method: string; headers: Record<string, string>},
+  initiator: RequestInitiator,
+) {
+  let response: PreflightResponse | undefined;
+  const unavailable = async () => {
+    throw new Error('Preflight response body is unavailable.');
+  };
+  const request = {
+    url: () => url,
+    method: () => method,
+    headers: () => headers,
+    resourceType: () => 'preflight',
+    postData: () => null,
+    postDataBuffer: () => Buffer.alloc(0),
+    frame: () => page.mainFrame(),
+    initiator: () => initiator,
+    response: async () => {
+      if (!response) return null;
+      const info = response;
+      return {
+        status: () => info.status,
+        statusText: () => info.statusText,
+        headers: () => info.headers,
+        body: unavailable,
+        text: unavailable,
+      };
+    },
+  } as unknown as Request;
+  return {
+    request,
+    received: (value: PreflightResponse) => {
+      response = value;
+    },
+  };
+}
+
 export interface TrackedRequest {
   stableId: number;
   request: Request;
   initiator?: RequestInitiator;
+  emptyBody?: boolean;
 }
 
 export interface TrackedConsoleMessage {
@@ -108,20 +160,7 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
     Page,
     (event: any) => void
   >();
-  private readonly _initiatorQueues = new WeakMap<
-    Page,
-    Map<string, RequestInitiator[]>
-  >();
   private readonly _lastNavigationRequests = new WeakMap<Page, Request>();
-
-  private _getUrlPath(urlStr: string): string {
-    try {
-      const url = new URL(urlStr);
-      return url.pathname;
-    } catch {
-      return urlStr;
-    }
-  }
 
   protected override splitOnNavigation(page: Page): void {
     const navigations = this.storage.get(page);
@@ -151,19 +190,39 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
 
   protected attachListeners(page: Page, navigations: TrackedRequest[][]): void {
     const idGenerator = this.idGenerators.get(page)!;
-    const initiatorQueueMap = new Map<string, RequestInitiator[]>();
-    this._initiatorQueues.set(page, initiatorQueueMap);
+    let networkReady = false;
+    const pending = new Map<
+      string,
+      Array<Pick<TrackedRequest, 'initiator' | 'emptyBody'>>
+    >();
+    // 两条事件流独立投递。页面事件先到时，后续 CDP 元数据不能留给下一次同 URL 请求。
+    const awaitingCdp = new Map<
+      string,
+      {count: number; single?: WeakRef<TrackedRequest>}
+    >();
 
+    const preflights = new Map<string, (response: PreflightResponse) => void>();
     const onRequest = (req: Request): void => {
-      const key = `${req.method()}:${this._getUrlPath(req.url())}`;
-      const queue = initiatorQueueMap.get(key);
-      const initiator = queue && queue.length > 0 ? queue.shift() : undefined;
-
+      const key = `${req.method()}:${req.url()}`;
+      const queue = pending.get(key);
+      const metadata = queue?.shift();
+      if (!queue?.length) pending.delete(key);
       const tracked: TrackedRequest = {
         stableId: idGenerator(),
         request: req,
-        initiator,
+        ...metadata,
       };
+      // Network.enable 完成前的页面请求可能没有 CDP 事件，不能消费后续同 URL 请求的空体证据。
+      if (!metadata && networkReady) {
+        const waiting = awaitingCdp.get(key);
+        if (waiting) {
+          waiting.count++;
+          // 同键有多个未匹配的请求时，只消费事件，不推断空体。
+          waiting.single = undefined;
+        } else {
+          awaitingCdp.set(key, {count: 1, single: new WeakRef(tracked)});
+        }
+      }
       (req as any).initiator = () => tracked.initiator;
 
       navigations[0]!.push(tracked);
@@ -175,8 +234,19 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
     page
       .context()
       .newCDPSession(page)
-      .then(client => {
+      .then(async client => {
+        if (this._onRequestHandlers.get(page) !== onRequest) {
+          void client.detach().catch(() => undefined);
+          return;
+        }
         this._cdpSessions.set(page, client);
+        client.on('Network.responseReceived', ({requestId, response}) => {
+          preflights.get(requestId)?.(response);
+          preflights.delete(requestId);
+        });
+        client.on('Network.loadingFailed', ({requestId}) =>
+          preflights.delete(requestId),
+        );
         const MAX_QUEUE_PER_KEY = 50;
         const onCdpRequest = (event: any): void => {
           if (event.request && event.initiator) {
@@ -185,15 +255,58 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
             if (initiator.stack) {
               delete initiator.stack.parent;
             }
-            const key = `${event.request.method}:${this._getUrlPath(
-              event.request.url,
-            )}`;
-            let queue = initiatorQueueMap.get(key);
+            if (
+              !event.frameId &&
+              initiator.type === 'preflight' &&
+              isPreflight(event.request.method, event.request.headers)
+            ) {
+              const {request, received} = preflightRequest(
+                page,
+                event.request,
+                initiator,
+              );
+              preflights.set(event.requestId, received);
+              navigations[0]!.push({
+                stableId: idGenerator(),
+                request,
+                initiator,
+              });
+              return;
+            }
+            if (!networkReady) return;
+            const {method, url, hasPostData, postDataEntries, postData} =
+              event.request;
+            const key = `${method}:${url}`;
+            // Patchright 对零字节 POST 与缺失的请求体均返回 null。并发同 URL
+            // 的 CDP 事件不能按顺序证明空体，遇到歧义时禁止覆盖用户文件。
+            const emptyBody =
+              !postData &&
+              (postDataEntries?.length
+                ? postDataEntries.every(
+                    (entry: {bytes?: string}) => entry.bytes === '',
+                  )
+                : !hasPostData);
+            const waiting = awaitingCdp.get(key);
+            if (waiting) {
+              const tracked = waiting.single?.deref();
+              if (tracked) {
+                tracked.initiator = initiator;
+                tracked.emptyBody = emptyBody;
+              }
+              if (--waiting.count === 0) awaitingCdp.delete(key);
+              return;
+            }
+            let queue = pending.get(key);
             if (!queue) {
               queue = [];
-              initiatorQueueMap.set(key, queue);
+              pending.set(key, queue);
             }
-            queue.push(initiator);
+            if (queue.length && (!emptyBody || !queue[0].emptyBody)) {
+              for (const entry of queue) entry.emptyBody = false;
+              queue.push({initiator, emptyBody: false});
+            } else {
+              queue.push({initiator, emptyBody});
+            }
             // 防止无匹配请求消费时队列无界增长：
             // 队列满时丢弃最旧的 initiator，极端情况下后续匹配可能取到较新的 initiator（错配）。
             if (queue.length > MAX_QUEUE_PER_KEY) {
@@ -203,9 +316,8 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
         };
         client.on('Network.requestWillBeSent', onCdpRequest);
         this._cdpRequestListeners.set(page, onCdpRequest);
-        client.send('Network.enable').catch(() => {
-          /* ignore */
-        });
+        await client.send('Network.enable');
+        networkReady = true;
       })
       .catch(() => {
         /* ignore */
@@ -236,7 +348,6 @@ export class NetworkRequestCollector extends PageCollector<TrackedRequest> {
       }
       this._cdpSessions.delete(page);
     }
-    this._initiatorQueues.delete(page);
     this._lastNavigationRequests.delete(page);
   }
 }
@@ -282,6 +393,7 @@ export class ConsoleMessageCollector extends PageCollector<TrackedConsoleMessage
           .join(' ');
         const entry: ConsoleMessageEntry = {
           type: () => event.type,
+          location: () => event.stackTrace?.callFrames?.[0],
           text: () => text,
           args: () =>
             (event.args ?? []).map((a: any) => ({

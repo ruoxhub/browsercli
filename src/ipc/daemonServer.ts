@@ -204,6 +204,7 @@ export async function startDaemonServer(
             error: {
               code: toErrorCode(err),
               message: err.message ?? String(error),
+              ...('details' in err ? {details: err.details} : {}),
               ...('state' in err
                 ? {details: (err as {state: unknown}).state}
                 : {}),
@@ -237,7 +238,18 @@ export async function startDaemonServer(
           socketPath,
           startDate: new Date(deps.startedAt).toISOString(),
           uptimeMs: Date.now() - deps.startedAt,
-          args: process.argv.slice(2),
+          // Only report known switches. Even a browser argument's name can contain user data.
+          args: process.argv
+            .slice(2)
+            .filter(arg =>
+              [
+                '--daemon',
+                '--browsercli-daemon',
+                '--headless',
+                '--isolated',
+                '--no-console',
+              ].includes(arg),
+            ),
         } satisfies DaemonStatusResult;
       case 'tools.list':
         return {tools: deps.listToolsMeta()};
@@ -312,6 +324,10 @@ export async function startDaemonServer(
     if (final.status !== 'done') {
       throw Object.assign(new Error(final.error?.message ?? 'job failed'), {
         code: final.error?.code ?? 'RUNTIME',
+        ...(tool === 'set_logpoints' &&
+        Array.isArray(final.error?.details?.logpoints)
+          ? {details: {logpoints: final.error.details.logpoints}}
+          : {}),
       });
     }
     return final.result;
@@ -466,6 +482,7 @@ async function runJob(
       ...(e.details !== undefined ? {details: e.details} : {}),
     };
     if (e.code === 'JOB_CANCELLED') deps.jobStore.cancel(jobId, error);
+    else if (e.code === 'TIMEOUT') deps.jobStore.markTimedOut(jobId, error);
     else deps.jobStore.fail(jobId, error);
   }
 }

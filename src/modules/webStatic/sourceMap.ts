@@ -86,59 +86,145 @@ function decodeVlq(segment: string, state: VlqState): number {
     state.index += 1;
     continuation = (value & 32) !== 0;
     digit = value & 31;
-    result += digit << shift;
+    if (shift > 30 || (shift === 30 && digit > 3))
+      throw new Error('VLQ overflow');
+    result += digit * 2 ** shift;
     shift += 5;
   }
   const negative = (result & 1) === 1;
-  const shifted = result >> 1;
+  const shifted = result >>> 1;
   return negative ? -shifted : shifted;
 }
 
-/**
- * 解码 source map v3 的 mappings（支持多行、多段）。
- */
-export function decodeMappings(map: SourceMapV3): DecodedMapping[] {
-  const mappings: DecodedMapping[] = [];
-  const lines = map.mappings.split(';');
+// Iterate segments without allocating a second copy of the map in split arrays.
+function visitMappings(
+  map: SourceMapV3,
+  strict: boolean,
+  visit: (mapping: DecodedMapping) => void,
+): void {
+  let generatedLine = 1;
+  let generatedColumn = 0;
   let sourceIndex = 0;
   let originalLine = 0;
   let originalColumn = 0;
   let nameIndex = 0;
-
-  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
-    const generatedLine = lineIdx + 1;
-    let generatedColumn = 0;
-    const segments = lines[lineIdx].split(',');
-    for (const rawSegment of segments) {
-      const segment = rawSegment.trim();
-      if (!segment) continue;
-      const state: VlqState = {index: 0};
+  const data = map.mappings;
+  let start = 0;
+  for (let end = 0; end <= data.length; end++) {
+    if (end < data.length && data[end] !== ',' && data[end] !== ';') continue;
+    if (data[start - 1] === ';') {
+      generatedLine++;
+      generatedColumn = 0;
+    }
+    const segment = data.slice(start, end).trim();
+    start = end + 1;
+    if (segment) {
+      const state = {index: 0};
+      const mapping: DecodedMapping = {generatedLine, generatedColumn};
       try {
         generatedColumn += decodeVlq(segment, state);
-        const mapping: DecodedMapping = {generatedLine, generatedColumn};
+        if (generatedColumn < 0) throw new Error('Invalid generated column');
+        mapping.generatedColumn = generatedColumn;
         if (state.index < segment.length) {
           sourceIndex += decodeVlq(segment, state);
           originalLine += decodeVlq(segment, state);
           originalColumn += decodeVlq(segment, state);
+          if (
+            sourceIndex < 0 ||
+            sourceIndex >= map.sources.length ||
+            originalLine < 0 ||
+            originalColumn < 0
+          ) {
+            throw new Error('Invalid original position');
+          }
           mapping.sourceIndex = sourceIndex;
           mapping.source = map.sources[sourceIndex];
           mapping.originalLine = originalLine + 1;
           mapping.originalColumn = originalColumn;
           if (state.index < segment.length) {
             nameIndex += decodeVlq(segment, state);
-            if (map.names && nameIndex >= 0 && nameIndex < map.names.length) {
-              mapping.name = map.names[nameIndex];
-            }
+            mapping.name = map.names?.[nameIndex];
+            if (
+              strict &&
+              (mapping.name === undefined || state.index !== segment.length)
+            )
+              throw new Error('Invalid name mapping');
           }
         }
-        mappings.push(mapping);
-      } catch {
-        // 跳过损坏段，保留已解码结果
+      } catch (error) {
+        if (strict) throw error;
+        // Preserve the offline inspector's best-effort recovery from malformed segments.
+        continue;
       }
+      visit(mapping);
     }
   }
+}
 
+export function decodeMappings(map: SourceMapV3): DecodedMapping[] {
+  const mappings: DecodedMapping[] = [];
+  visitMappings(map, false, mapping => mappings.push(mapping));
   return mappings;
+}
+
+export interface OriginalPosition {
+  sourceIndex: number;
+  originalLine: number;
+  originalColumn: number;
+}
+
+export const MAX_GENERATED_POSITIONS = 1024;
+
+// Match the first mapped column at or after each request on the same original line.
+// Only keep requested positions, even for multi-million-segment maps.
+export function lookupGeneratedPositions(
+  map: SourceMapV3,
+  positions: OriginalPosition[],
+  limit = MAX_GENERATED_POSITIONS,
+) {
+  const results = positions.map(
+    () => [] as Array<{generatedLine: number; generatedColumn: number}>,
+  );
+  const best = positions.map(() => Infinity);
+  const requests = new Map<number, Map<number, number[]>>();
+  positions.forEach(({sourceIndex, originalLine}, index) => {
+    const lines = requests.get(sourceIndex) ?? new Map<number, number[]>();
+    const line = lines.get(originalLine) ?? [];
+    line.push(index);
+    lines.set(originalLine, line);
+    requests.set(sourceIndex, lines);
+  });
+  let hits = 0;
+  visitMappings(
+    map,
+    true,
+    ({
+      sourceIndex,
+      originalLine,
+      originalColumn,
+      generatedLine,
+      generatedColumn,
+    }) => {
+      const line = requests.get(sourceIndex)?.get(originalLine);
+      if (!line) return;
+      for (const index of line) {
+        if (
+          originalColumn < positions[index].originalColumn ||
+          originalColumn > best[index]
+        )
+          continue;
+        if (originalColumn < best[index]) {
+          best[index] = originalColumn;
+          hits -= results[index].length;
+          results[index] = [];
+        }
+        if (++hits > limit)
+          throw new Error('Too many matching generated positions');
+        results[index].push({generatedLine, generatedColumn});
+      }
+    },
+  );
+  return results;
 }
 
 /**

@@ -189,8 +189,16 @@ describe('ExecutionController', () => {
       });
 
       await ctrl[action]();
-      assert.strictEqual(pausedDuringSend, false, `${action} must clear pausedState before CDP send`);
-      assert.strictEqual(ctrl.isPaused(), false, `${action} must not retain stale pre-step pausedState`);
+      assert.strictEqual(
+        pausedDuringSend,
+        false,
+        `${action} must clear pausedState before CDP send`,
+      );
+      assert.strictEqual(
+        ctrl.isPaused(),
+        false,
+        `${action} must not retain stale pre-step pausedState`,
+      );
     }
   });
 
@@ -229,7 +237,10 @@ describe('ExecutionController', () => {
 
     await ctrl.stepOver();
     assert.strictEqual(ctrl.isPaused(), true);
-    assert.strictEqual(ctrl.getPausedState()?.callFrames[0]?.location.lineNumber, 11);
+    assert.strictEqual(
+      ctrl.getPausedState()?.callFrames[0]?.location.lineNumber,
+      11,
+    );
 
     const failingSession = makeSession(() => {
       throw new Error('CDP step failed');
@@ -250,6 +261,9 @@ describe('ExecutionController', () => {
     });
     await assert.rejects(() => failingCtrl.stepOver(), /CDP step failed/);
     assert.strictEqual(failingCtrl.isPaused(), true);
-    assert.strictEqual(failingCtrl.getPausedState()?.callFrames[0]?.location.lineNumber, 20);
+    assert.strictEqual(
+      failingCtrl.getPausedState()?.callFrames[0]?.location.lineNumber,
+      20,
+    );
   });
 });

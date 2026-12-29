@@ -19,6 +19,19 @@
 
 用 `tests/unit/worker/SessionContext.connection.test.ts` 验证并发复用，用 `tests/e2e/tier1/cli-lifecycle-config.test.ts` 验证浏览器实际尺寸。
 
+## 工具调用链与验证入口
+
+运行时路径相对 `src/`，测试路径相对 `tests/`。修改工具定义后运行 `npm run build` 刷新 CLI 的 ToolManifest（ADR-0009）。
+
+| 变更目标                     | 调用链与职责                                                                                                                                                  | 定向验证                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| CLI 参数、别名和 `call`      | `cli/cli.ts` 用 `cli/cliCommands.ts` 解析位置参数，交给 `cli/toolInvoke.ts` 发出 `tool.invoke`                                                                | `unit/cli/cli.test.ts`、`unit/cli/toolInvoke.test.ts`                                                         |
+| IPC、取消与超时              | `cli/daemonClient.ts` 管通信超时，`ipc/daemonServer.ts` 的 `runJob` 将取消信号传入 `worker/ToolExecutor.ts`，由 `worker/JobStore.ts` 保留首次终态（ADR-0012） | `unit/ipc/daemonServer.test.ts`、`integration/daemonSocket.integration.test.ts`                               |
+| ToolScope 与目标选择         | `tools/ToolDefinition.ts` 声明作用域。`worker/ToolExecutor.ts` 解析 `pageId` 或 `serviceWorkerId`，再检查前置条件和调度队列（ADR-0008）                       | `unit/worker/PageIdRouting.test.ts`                                                                           |
+| 页面请求采集与导出           | `worker/collectors.ts` 关联页面与 CDP 事件。`tools/network.ts` 经 `worker/BrowserPage.ts` 的 `getNetworkModule` 调用 `modules/network/NetworkModule.ts`       | `unit/worker/NetworkRequestCollector.test.ts`、`unit/tools/network/mockNetwork.test.ts`                       |
+| 跨页 Service Worker 生命周期 | `worker/SessionContext.ts` 按上下文管理 `modules/browser/ServiceWorkerMonitor.ts`，查询和淘汰由 `modules/browser/ServiceWorkerHistory.ts` 负责                | `integration/browserTargetInspector.integration.test.ts`、`unit/modules/browser/ServiceWorkerHistory.test.ts` |
+| 工具结果与 CLI 输出          | `worker/ToolResponse.ts` 物化 DeclarativeResponse，`cli/formatResponse.ts` 渲染结果（ADR-0010）                                                               | `unit/worker/ToolResponseProcessor.test.ts`、`unit/cli/formatResponse.test.ts`                                |
+
 ## 文件结构
 
 单上下文仓库（大多数仓库）：

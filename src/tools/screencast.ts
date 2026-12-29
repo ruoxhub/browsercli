@@ -13,11 +13,12 @@ import {
   type ScreencastStopReason,
   type StructuredScreencast,
 } from '../formatters/ScreencastFormatter.js';
-import type {
-  ScreenRecorderData,
-  ScreenRecordingHandle,
+import {
+  getPagePixelSize,
+  type ScreenRecorderData,
+  type ScreenRecordingHandle,
 } from '../modules/browser/CdpScreenRecording.js';
-import {zod, type Page} from '../third_party/index.js';
+import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {validateOutputPath} from '../utils/fsSafe.js';
 import {logger} from '../utils/logger.js';
@@ -47,23 +48,6 @@ async function resolveMp4Path(
   const resolved = validateOutputPath(filePath);
   const currentExtension = path.extname(resolved);
   return `${resolved.slice(0, resolved.length - currentExtension.length)}.mp4`;
-}
-
-/**
- * Returns the size of the page viewport in device pixels.
- */
-async function getPagePixelSize(
-  rawPage: Page,
-): Promise<{maxWidth: number; maxHeight: number}> {
-  const {width, height, dpr} = await rawPage.evaluate(() => ({
-    width: window.innerWidth,
-    height: window.innerHeight,
-    dpr: window.devicePixelRatio,
-  }));
-  return {
-    maxWidth: Math.max(1, Math.round(width * dpr)),
-    maxHeight: Math.max(1, Math.round(height * dpr)),
-  };
 }
 
 /**
@@ -139,13 +123,19 @@ async function stopRecording(
 export const startScreencast = definePageTool({
   name: 'screencast_start',
   description:
-    'Starts recording a screencast (video) of the target page. The recording stops automatically after maxDurationMs and is written to the file only when it stops, so call screencast_stop to finish it.',
+    'Starts recording a screencast (video) of the target page or its browser window (headed Chrome 159+). The recording stops automatically after maxDurationMs and is written to the file only when it stops, so call screencast_stop to finish it.',
   annotations: {
     title: '开始录屏',
     category: ToolCategory.DEBUGGING,
     readOnlyHint: false,
   },
   schema: {
+    browserWindow: zod
+      .boolean()
+      .optional()
+      .describe(
+        '录制目标页所在的浏览器整窗，包括工具栏和当前活动标签页。需 Chrome 159+ 有界面模式，不支持时明确失败。',
+      ),
     filePath: zod
       .string()
       .optional()
@@ -190,6 +180,7 @@ export const startScreencast = definePageTool({
     const resolvedPath = await resolveMp4Path(context, filePath);
     const maxDurationMs =
       request.params.maxDurationMs ?? DEFAULT_MAX_DURATION_MS;
+    const browserWindow = request.params.browserWindow === true;
     const fps = request.params.fps ?? context.getScreencastFps?.();
 
     let recorder: ScreenRecordingHandle;
@@ -197,9 +188,13 @@ export const startScreencast = definePageTool({
       await assertWritable(resolvedPath);
       // Without explicit limits Chrome downscales frames to a small default
       // size. Record at the actual device pixel size of the page instead.
-      const {maxWidth, maxHeight} = await getPagePixelSize(page.rawPage);
+      const {maxWidth, maxHeight} = await getPagePixelSize(
+        page.rawPage,
+        browserWindow,
+      );
       recorder = await page.startScreenRecording({
         path: resolvedPath,
+        ...(browserWindow ? {browserWindow} : {}),
         fps,
         maxWidth,
         maxHeight,
@@ -218,7 +213,7 @@ export const startScreencast = definePageTool({
         }
       }
       const message = err instanceof Error ? err.message : String(err);
-      if (message.includes('Page.startScreenRecording')) {
+      if (!browserWindow && message.includes('Page.startScreenRecording')) {
         throw new Error(
           'The connected Chrome does not support screen recording. Update Chrome to a newer version.',
         );
@@ -247,6 +242,7 @@ export const startScreencast = definePageTool({
       message,
       filePath: resolvedPath,
       maxDurationMs: data.maxDurationMs,
+      ...(browserWindow ? {browserWindow} : {}),
       ...(fps !== undefined ? {fps} : {}),
     });
   },

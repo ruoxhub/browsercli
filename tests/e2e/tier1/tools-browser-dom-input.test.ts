@@ -10,7 +10,9 @@ import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
 
 import {
+  pageSnapshot,
   startIsolatedBrowserSession,
+  withTemporaryPage,
   type BrowserSessionHandle,
 } from '../helpers/browserFixture.js';
 import {runCli, runCliJson} from '../helpers/cliRunner.js';
@@ -59,6 +61,177 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     await session.stop();
     await server.close();
   });
+
+  it('restores the selected page despite pending dialogs on failure and success', async () => {
+    const {envCtx} = session;
+    const pages = () => pageSnapshot(envCtx);
+    const initial = await pages();
+    await withTemporaryPage(session, server.baseUrl, async outerId => {
+      const outer = await pages();
+      assert.equal(outer.selectedPageId, outerId);
+      await assert.rejects(
+        withTemporaryPage(session, server.baseUrl, async innerId => {
+          assert.equal((await pages()).selectedPageId, innerId);
+          await runCliJson(
+            ['evaluate_script', '() => alert("pending")'],
+            envCtx,
+          );
+          throw new Error('test action failed');
+        }),
+        /test action failed/,
+      );
+      assert.deepEqual(await pages(), outer);
+      await runCliJson(['evaluate_script', '() => alert("pending")'], envCtx);
+    });
+    assert.deepEqual(await pages(), initial);
+  });
+
+  it('accepts a blank prompt answer and leaves unspecified dialogs open', () =>
+    withTemporaryPage(session, server.baseUrl, checkPromptAnswers));
+
+  async function checkPromptAnswers() {
+    const {envCtx} = session;
+    const prompt = '() => window.answer = prompt("reply", "default")';
+    const blank = await runCliJson(
+      ['evaluate_script', prompt, '--dialogAction', ''],
+      envCtx,
+    );
+    assert.equal(getEvalValue(blank), '');
+    assert.deepEqual(getStructured(blank).events, {dialogHandled: true});
+    await runCliJson(['click', '#btn-click'], envCtx);
+    const output = path.join(envCtx.artifactsDir, 'delayed.json');
+    for (const options of [[], ['--waitForStableDom', 'true']]) {
+      const open = await runCliJson(
+        [
+          'evaluate_script',
+          prompt,
+          '--filePath',
+          output,
+          '--timeoutMs',
+          '5000',
+          ...options,
+        ],
+        envCtx,
+        {timeoutMs: 3500},
+      );
+      assert.deepEqual(getStructured(open).events, {
+        dialogOpened: {type: 'prompt', message: 'reply'},
+      });
+      await runCliJson(
+        ['handle_dialog', '--action', 'accept', '--promptText', 'manual'],
+        envCtx,
+      );
+      const read = await runCliJson(
+        ['evaluate_script', '() => window.answer'],
+        envCtx,
+      );
+      assert.equal(getEvalValue(read), 'manual');
+      assert.equal(
+        fs.existsSync(output),
+        false,
+        'a late result must not write after dialog interruption',
+      );
+    }
+  }
+
+  it('keeps UIDs across same-document and child navigation until the main document reloads', () =>
+    withTemporaryPage(session, server.baseUrl, checkNavigationHistory));
+
+  async function checkNavigationHistory() {
+    const {envCtx} = session;
+    const snapshot = getStructured(
+      await runCliJson(['take_snapshot', '--mode', 'ax'], envCtx),
+    );
+    const uid = /uid=(\d+_\d+) button "Click Me"/.exec(
+      String(snapshot.textOutline),
+    )?.[1];
+    assert.ok(uid);
+    const readButton = [
+      'evaluate_script',
+      '(button) => button.id',
+      '--args',
+      uid,
+    ];
+    const readConsole = async (preserve = false) => {
+      const list = await runCliJson(
+        [
+          'list_console_messages',
+          '--includeStackTraces',
+          'true',
+          '--includePreservedMessages',
+          String(preserve),
+        ],
+        envCtx,
+      );
+      const {messages} = getStructured(list).data as {
+        messages: Array<{message: string; stackTrace?: unknown}>;
+      };
+      return messages.find(message => message.message === 'before-reload');
+    };
+    await runCliJson(
+      ['evaluate_script', '() => console.log("before-reload")'],
+      envCtx,
+    );
+    const message = await readConsole();
+    assert.ok(message);
+    for (const [fn, suffix] of [
+      ['() => {window.marker = 42; location.hash="anchor"}', '/#anchor'],
+      ['() => history.pushState({}, "", "?step=2")', '/?step=2'],
+    ]) {
+      const result = getStructured(
+        await runCliJson(['evaluate_script', fn], envCtx),
+      );
+      assert.deepEqual(result.events, {
+        navigatedToUrl: server.baseUrl + suffix,
+      });
+      assert.equal(
+        getEvalValue(await runCliJson(readButton, envCtx)),
+        'btn-click',
+      );
+      assert.deepEqual(await readConsole(), message);
+    }
+    const child = await runCliJson(
+      [
+        'evaluate_script',
+        `() => new Promise(resolve => {
+          const child = document.createElement('iframe');
+          child.onload = () => resolve(window.marker);
+          child.src = '/iframe-child';
+          document.body.append(child);
+        })`,
+      ],
+      envCtx,
+    );
+    assert.equal(getEvalValue(child), 42);
+    assert.equal(getStructured(child).events, undefined);
+    assert.equal(
+      getEvalValue(await runCliJson(readButton, envCtx)),
+      'btn-click',
+    );
+    const reload = await runCliJson(
+      ['evaluate_script', '() => location.reload()'],
+      envCtx,
+    );
+    assert.deepEqual(getStructured(reload).events, {
+      navigatedToUrl: server.baseUrl + '/?step=2',
+      documentNavigated: true,
+    });
+    assert.equal(
+      getEvalValue(
+        await runCliJson(
+          ['evaluate_script', '() => window.marker ?? null'],
+          envCtx,
+        ),
+      ),
+      null,
+    );
+    const stale = await runCli(readButton, envCtx);
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.stderr + stale.stdout, /导航|navigation/i);
+    assert.equal(await readConsole(), undefined);
+    assert.deepEqual(await readConsole(true), message);
+    assert.ok(message.stackTrace);
+  }
 
   it('F14 & F22 & F24: covers diagnostics (1), navigation (5), and page (5) tools', async () => {
     const envCtx = session.envCtx;
@@ -468,13 +641,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       assert.equal(promptValue, 'prompt:e2e-val');
     }
 
-    const dlgPageRes = await runCliJson(
-      ['new_page', '--url', `${server.baseUrl}/dialog`],
-      envCtx,
-    );
-    const dlgPageId = (getStructured(dlgPageRes).data as {pageId: string})
-      .pageId;
-    try {
+    await withTemporaryPage(session, `${server.baseUrl}/dialog`, async () => {
       const inlinePrompt = await runCliJson(
         [
           'evaluate_script',
@@ -490,9 +657,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       } else {
         assert.equal(inlineValue, 'inline-ans');
       }
-    } finally {
-      await runCliJson(['close_page', dlgPageId], envCtx);
-    }
+    });
 
     // console: list_console_messages, get_console_message
     await runCliJson(['navigate_page', `${server.baseUrl}/console`], envCtx);

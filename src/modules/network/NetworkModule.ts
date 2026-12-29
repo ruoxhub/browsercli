@@ -16,10 +16,10 @@
  * - 不 import `worker/` 或 `tools/`，避免循环依赖。
  */
 
-import {mkdir, writeFile} from 'node:fs/promises';
-import {dirname} from 'node:path';
+import {mkdir, readlink, stat, writeFile} from 'node:fs/promises';
+import {basename, dirname, isAbsolute, relative, sep} from 'node:path';
 
-import type {HTTPRequest, ResourceType} from '../../third_party/index.js';
+import type {HTTPRequest} from '../../third_party/index.js';
 
 import type {
   AnalyzeWebSocketMessagesData,
@@ -44,11 +44,70 @@ import type {
   WebSocketMessageOutcome,
   WebSocketMessagesOutcome,
 } from './NetworkTypes.js';
+import {resourceType} from './resourceType.js';
 import {analyzeWebSocketFramesV2, decodeWsPayload} from './wsAnalyzer.js';
 
 const DEFAULT_WAIT_TIMEOUT_MS = 5000;
 const WAIT_POLL_INTERVAL_MS = 50;
 const DEFAULT_GET_BODY_LENGTH = 300;
+
+function allowMissing(error: NodeJS.ErrnoException): undefined {
+  if (error.code === 'ENOENT') return undefined;
+  throw error;
+}
+
+/** 保留相对链接中的 ..，让文件系统先跟随前面的目录链接再回到上级目录。 */
+async function linkTarget(file: string): Promise<string | undefined> {
+  const target = await readlink(file).catch(allowMissing);
+  if (!target || isAbsolute(target)) return target;
+  return dirname(file) + sep + target;
+}
+
+/** 文件尚未创建时也要识别经目录软链接指向同一位置的路径。 */
+async function sameDestination(
+  first: string,
+  second: string,
+): Promise<boolean> {
+  if (!relative(first, second)) return true;
+  const [left, right] = await Promise.all([
+    stat(first, {bigint: true}).catch(allowMissing),
+    stat(second, {bigint: true}).catch(allowMissing),
+  ]);
+  if (left && right) return left.dev === right.dev && left.ino === right.ino;
+  if (left || right) return false;
+  const [firstTarget, secondTarget] = await Promise.all([
+    linkTarget(first),
+    linkTarget(second),
+  ]);
+  if (firstTarget || secondTarget)
+    return sameDestination(firstTarget ?? first, secondTarget ?? second);
+  if (!basename(first) || basename(first) !== basename(second)) return false;
+  return sameDestination(dirname(first), dirname(second));
+}
+
+/** Patchright 按 UTF-8 解码 postData()，且上传文件的字节可能从 postDataBuffer() 中缺失。 */
+function requestBodyBytes(request: HTTPRequest, emptyBody?: boolean): Buffer {
+  const bytes = request.postDataBuffer();
+  const headers = request.headers();
+  const length = headers['content-length'];
+  if (length !== undefined && Number(length) !== (bytes?.length ?? 0)) {
+    throw new Error('请求体原始字节不完整，无法保存');
+  }
+  if (
+    length === undefined &&
+    /^multipart\//i.test(headers['content-type'] ?? '')
+  ) {
+    throw new Error('无法核实 multipart 请求体长度，无法保存');
+  }
+  if (bytes !== null) return bytes;
+  if (
+    !request.postData() &&
+    (emptyBody || length === '0' || ['GET', 'HEAD'].includes(request.method()))
+  ) {
+    return Buffer.alloc(0);
+  }
+  throw new Error('请求体原始字节不可用，无法保存');
+}
 
 /**
  * 签名相关请求头匹配模式。
@@ -97,15 +156,17 @@ export function sanitizeNetworkHeaders(
 const NO_ACTIVE_PAGE_MESSAGE =
   '当前无活跃页面，请先通过 new_page 或 select_page 创建/选择页面';
 
+export function isExtensionRequest(url: string): boolean {
+  return url.startsWith('chrome-extension://');
+}
+
 function filterExtensionRequests(
   requests: HTTPRequest[],
   includeExtensionRequests = false,
 ): HTTPRequest[] {
   return includeExtensionRequests
     ? requests
-    : requests.filter(
-        request => !request.url().startsWith('chrome-extension://'),
-      );
+    : requests.filter(request => !isExtensionRequest(request.url()));
 }
 
 function sleep(ms: number): Promise<void> {
@@ -163,6 +224,7 @@ function serializeRequest(
     reqid,
     url: request.url(),
     method: request.method(),
+    resourceType: resourceType(request),
   };
 }
 
@@ -271,11 +333,15 @@ export class NetworkModule {
       const includePreserved = params.includePreservedRequests ?? false;
       const targetPageId = page.id;
 
+      const types = new Set<string>(params.resourceTypes);
+      const matchesType = (request: HTTPRequest) =>
+        !types.size || types.has(resourceType(request));
       if (params.waitForRequest) {
         const matched = await this.waitForMatchingRequest({
           includeExtensionRequests: params.includeExtensionRequests,
           includePreservedRequests: includePreserved,
           waitForRequest: params.waitForRequest,
+          matchesType,
           waitTimeoutMs: params.waitTimeoutMs,
         });
         if (!matched) {
@@ -285,8 +351,10 @@ export class NetworkModule {
             timedOutRequests,
             params.includeExtensionRequests,
           );
-          timedOutRequests = timedOutRequests.filter(request =>
-            request.url().includes(params.waitForRequest!),
+          timedOutRequests = timedOutRequests.filter(
+            request =>
+              matchesType(request) &&
+              request.url().includes(params.waitForRequest!),
           );
           if (params.urlFilter) {
             const filter = params.urlFilter.toLowerCase();
@@ -324,12 +392,7 @@ export class NetworkModule {
         params.includeExtensionRequests,
       );
 
-      if (params.resourceTypes?.length) {
-        const normalizedTypes = new Set(params.resourceTypes);
-        requests = requests.filter(request => {
-          return normalizedTypes.has(request.resourceType() as ResourceType);
-        });
-      }
+      if (types.size) requests = requests.filter(matchesType);
 
       if (params.headerFilter) {
         const keyword = params.headerFilter.toLowerCase();
@@ -401,6 +464,7 @@ export class NetworkModule {
     includeExtensionRequests?: boolean;
     includePreservedRequests: boolean;
     waitForRequest: string;
+    matchesType: (request: HTTPRequest) => boolean;
     waitTimeoutMs?: number;
   }): Promise<boolean> {
     const timeoutMs = options.waitTimeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
@@ -411,8 +475,10 @@ export class NetworkModule {
         this.page.getNetworkRequests(options.includePreservedRequests),
         options.includeExtensionRequests,
       );
-      const hasMatch = requests.some(request =>
-        request.url().includes(options.waitForRequest),
+      const hasMatch = requests.some(
+        request =>
+          options.matchesType(request) &&
+          request.url().includes(options.waitForRequest),
       );
       if (hasMatch) {
         return true;
@@ -463,9 +529,18 @@ export class NetworkModule {
 
       let requestSavedPath: string | undefined;
       if (params.requestFilePath) {
-        const postData = networkRequest.postData() ?? '';
+        if (
+          responseSavePath &&
+          (await sameDestination(params.requestFilePath, responseSavePath))
+        ) {
+          throw new Error('请求体与响应体不能保存到同一文件');
+        }
+        const bytes = requestBodyBytes(
+          networkRequest,
+          page.hasEmptyRequestBody?.(reqid, networkRequest),
+        );
         await mkdir(dirname(params.requestFilePath), {recursive: true});
-        await writeFile(params.requestFilePath, postData, 'utf-8');
+        await writeFile(params.requestFilePath, bytes);
         requestSavedPath = params.requestFilePath;
       }
 
@@ -523,7 +598,7 @@ export class NetworkModule {
         reqid,
         url: networkRequest.url(),
         method: networkRequest.method(),
-        resourceType: networkRequest.resourceType(),
+        resourceType: resourceType(networkRequest),
         postData: networkRequest.postData() ?? undefined,
         statusCode: httpResponse?.status() ?? 0,
         statusText: httpResponse?.statusText?.(),

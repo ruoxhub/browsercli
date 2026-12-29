@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,18 +44,49 @@ function resolveRemoteBrowserUrl(
   return candidate ? candidate : undefined;
 }
 
-/** 列出当前会话可见的页面 ID（接入真实浏览器时包含用户已有标签页）。 */
-async function listPageIds(envCtx: IsolatedWorkspace): Promise<string[]> {
-  try {
-    const res = await runCliJson(['list_pages'], envCtx, {timeoutMs: 20_000});
-    const body = res.json as {
-      structuredContent?: {data?: {pageInfos?: Array<{pageId: string}>}};
+export async function pageSnapshot(envCtx: IsolatedWorkspace) {
+  const res = await runCliJson(['list_pages'], envCtx, {timeoutMs: 20_000});
+  const {structuredContent} = res.json as {
+    structuredContent: {
+      data: {pageInfos: Array<{pageId: string}>; selectedPageId: string | null};
     };
-    return (
-      body?.structuredContent?.data?.pageInfos?.map(info => info.pageId) ?? []
-    );
-  } catch {
-    return [];
+  };
+  const {pageInfos, selectedPageId} = structuredContent.data;
+  return {ids: pageInfos.map(info => info.pageId), selectedPageId};
+}
+
+/** ponytail: 临时页共享会话的选中状态，仅支持串行用例；并行用例各开独立会话。 */
+export async function withTemporaryPage(
+  {envCtx}: BrowserSessionHandle,
+  url: string,
+  action: (pageId: string) => Promise<void>,
+): Promise<void> {
+  const {ids, selectedPageId} = await pageSnapshot(envCtx);
+  assert.ok(selectedPageId, 'Expected a selected page to restore');
+  // 先取得页面 ID，让导航失败也能走清理路径。
+  const opened = await runCliJson(['new_page', 'about:blank'], envCtx);
+  const {pageId} = (
+    opened.json as {structuredContent: {data: {pageId: string}}}
+  ).structuredContent.data;
+  assert.ok(pageId && !ids.includes(pageId));
+  try {
+    await runCliJson(['navigate_page', url], envCtx);
+    await action(pageId);
+  } finally {
+    // 未处理的弹窗会阻塞 close_page。无弹窗时 handle_dialog 返回非零。
+    await runCli(
+      ['handle_dialog', '--action', 'dismiss', '--pageId', pageId],
+      envCtx,
+    ).catch(() => undefined);
+    try {
+      const result = await runCliJson(['close_page', pageId], envCtx);
+      const {closed} = (
+        result.json as {structuredContent: {data: {closed: boolean}}}
+      ).structuredContent.data;
+      assert.equal(closed, true, 'Temporary page was not closed');
+    } finally {
+      await runCliJson(['select_page', selectedPageId], envCtx);
+    }
   }
 }
 
@@ -188,7 +220,9 @@ export async function startIsolatedBrowserSession(
     }
 
     // 记录启动前就存在的页面：接入真实浏览器时它们是用户标签页，不得关闭
-    const baselinePageIds = await listPageIds(envCtx);
+    const {ids: baselinePageIds} = await pageSnapshot(envCtx).catch(() => ({
+      ids: [],
+    }));
 
     if (opts?.initialUrl) {
       await runCliJson(['new_page', '--url', opts.initialUrl], envCtx, {

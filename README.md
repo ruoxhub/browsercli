@@ -167,6 +167,8 @@ browsercli stop --all
 
 ### 5.1 工具调用规范
 
+`browsercli call <tool_name> [options]` 与直接调用共用参数解析。工具成功时退出码为 0，失败时为 1。使用 `--json` 时从 stdout 读取结果，失败时从 stderr 读取 `error.code` 和 `error.message`。通信超时为 `IPC_TIMEOUT`，工具执行超时为 `TIMEOUT`，守护进程启动失败为 `DAEMON_START_FAILED`。取消后浏览器中的操作仍可能继续。
+
 在 Browser-CLI 中，Tool 是能力的唯一暴露单元（定义于 `src/tools/`），每个工具都注册为一级命令，直接 `browsercli <tool_name> [options]` 调用：
 
 ```bash

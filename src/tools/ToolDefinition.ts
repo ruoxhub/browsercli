@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type {CreatedPage} from '../modules/browser/BackgroundPage.js';
 import type {BrowserTargetInspector} from '../modules/browser/BrowserTargetInspector.js';
 import type {
   ScreenRecorderData,
@@ -16,6 +17,8 @@ import type {
   PageSelector,
   ResolvedPage,
 } from '../modules/browser/PageIdentity.js';
+import type {ServiceWorkerHistory} from '../modules/browser/ServiceWorkerHistory.js';
+import type {ServiceWorkerMonitor} from '../modules/browser/ServiceWorkerMonitor.js';
 import type {
   WaitForEventsOptions,
   WaitForEventsResult,
@@ -138,7 +141,10 @@ export interface ContextPage {
   mockNetwork(input: NetworkMockInput): Promise<NetworkOverride>;
   listNetworkMocks(filter?: NetworkMockFilter): NetworkOverride[];
   removeNetworkMocks(filter: NetworkMockFilter): Promise<number>;
-  setLogpoints(desired: LogpointOptions[]): Promise<Logpoint[]>;
+  setLogpoints(
+    desired: LogpointOptions[],
+    sourceMaps?: Record<string, string>,
+  ): Promise<Logpoint[]>;
   getLogpoints(): Logpoint[];
   getHookStore(): HookStore<HookDataRecord>;
   captureSnapshot(
@@ -207,6 +213,7 @@ export interface PageRequest<
   RequirePage extends boolean = true,
 > {
   params: zod.objectOutputType<Schema, zod.ZodTypeAny> & {pageId?: string};
+  signal?: AbortSignal;
   page: RequirePage extends true ? ContextPage : ContextPage | undefined;
 }
 
@@ -229,6 +236,11 @@ export interface PageToolDefinition<
   blockedByDialog?: boolean;
   concurrency?: 'page' | 'exclusive' | 'none';
   schema: PageToolSchema<Schema>;
+  serviceWorkerHandler?: (
+    history: ServiceWorkerHistory,
+    params: PageRequest<Schema>['params'] & {serviceWorkerId: string},
+    response: Response,
+  ) => void;
   handler: (
     request: PageRequest<Schema, RequirePage>,
     response: Response,
@@ -411,6 +423,7 @@ export interface Response {
  */
 export type Context = Readonly<{
   getBrowserTargetInspector(): BrowserTargetInspector;
+  listServiceWorkers?: ServiceWorkerMonitor['list'];
   /**
    * 返回当前选中的页面；若未选中任何页面则返回 null。
    * 调用方必须在使用前做 null 检查，否则会在运行时得到 TypeError。
@@ -420,7 +433,7 @@ export type Context = Readonly<{
   getPersistentHookRegistry(): PersistentHookRegistry;
   getPageId(page: Page): string;
   resolvePage(selector: PageSelector): ResolvedPage;
-  newPage(options?: NewPageOptions): Promise<Page>;
+  newPage(options?: NewPageOptions): Promise<CreatedPage>;
   closePage(pageIdx: number): Promise<void>;
   closePageBySelector?(selector: PageSelector): Promise<void>;
   selectPage(page: Page): void;
@@ -469,6 +482,15 @@ export function defineTool<Schema extends zod.ZodRawShape>(
 ) {
   return definition;
 }
+
+export const SERVICE_WORKER_ID_FIELD = zod
+  .string()
+  .trim()
+  .min(1)
+  .optional()
+  .describe(
+    '使用 list_pages 返回的 serviceWorkerId 查询独立历史，与 pageId 互斥。',
+  );
 
 const PAGE_ID_FIELD = zod
   .string()

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {readPageFocus} from '../modules/browser/BackgroundPage.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {
   getPreloadPreset,
@@ -117,7 +118,7 @@ export const listPages = defineBrowserTool({
   name: 'list_pages',
   concurrency: 'none',
   description:
-    '列出浏览器中所有已打开的页面及其稳定 pageId、URL 与标题。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。',
+    '列出页面及其稳定 pageId、URL 与标题，另列 Service Worker 的 serviceWorkerId、作用域和运行实例。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。',
   annotations: {
     title: '列出页面',
     category: ToolCategory.NAVIGATION,
@@ -128,6 +129,7 @@ export const listPages = defineBrowserTool({
     let data;
     try {
       const pages = context.getPages();
+      const serviceWorkers = (await context.listServiceWorkers?.()) ?? [];
       let selectedPage: ReturnType<typeof context.getSelectedPage> | null =
         null;
       try {
@@ -178,6 +180,7 @@ export const listPages = defineBrowserTool({
           tooltype: 'list_pages',
           data: {
             pageInfos: [],
+            serviceWorkers,
             selectedPageId,
             browserConnected: isConnected,
           },
@@ -187,6 +190,7 @@ export const listPages = defineBrowserTool({
 
       data = {
         pageInfos,
+        serviceWorkers,
         selectedPageId,
         browserConnected:
           typeof context.isBrowserConnected === 'function'
@@ -379,7 +383,7 @@ export const newPage = defineBrowserTool({
       .boolean()
       .optional()
       .describe(
-        '是否在后台创建页面而不切换到前台/不设为当前选中页（默认 false）。',
+        '优先使用原生后台创建，必要时恢复前台标签。backgroundMode 返回 native、restored、restoreFailed 或 firstPage。',
       ),
     isolatedContext: zod
       .string()
@@ -412,7 +416,7 @@ export const newPage = defineBrowserTool({
     try {
       const hasOptions =
         background !== undefined || isolatedContext !== undefined;
-      const page = hasOptions
+      const {page, backgroundMode} = hasOptions
         ? await context.newPage({background, isolatedContext})
         : await context.newPage();
       if (!background) {
@@ -444,6 +448,12 @@ export const newPage = defineBrowserTool({
           url: page.url(),
           title: await page.title(),
           ...(background !== undefined ? {background} : {}),
+          ...(backgroundMode
+            ? {
+                backgroundMode,
+                ...(await readPageFocus(page).catch(() => ({}))),
+              }
+            : {}),
           ...(isolatedContext !== undefined ? {isolatedContext} : {}),
         },
       });

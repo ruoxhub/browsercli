@@ -12,7 +12,10 @@ import {afterEach, beforeEach, describe, it} from 'node:test';
 
 import {runConfig} from '../../../src/cli/commands.js';
 import {resolveDeprecatedToolHint} from '../../../src/cli/deprecatedHints.js';
-import {cliConfigPath, loadCliConfig} from '../../../src/config/SessionConfig.js';
+import {
+  cliConfigPath,
+  loadCliConfig,
+} from '../../../src/config/SessionConfig.js';
 import {CliError} from '../../../src/cli/toolInvoke.js';
 import {parseConfigFile} from '../../../src/config/SessionConfig.js';
 

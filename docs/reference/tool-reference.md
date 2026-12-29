@@ -134,7 +134,7 @@
 
 ### `list_pages` — 列出页面
 
-**Description:** 列出浏览器中所有已打开的页面及其稳定 pageId、URL 与标题。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。
+**Description:** 列出页面及其稳定 pageId、URL 与标题，另列 Service Worker 的 serviceWorkerId、作用域和运行实例。调用页级工具时可通过 --pageId 指定标签页，或用 select_page 切换默认页面。
 
 ### `navigate_page` — 导航页面
 
@@ -207,10 +207,11 @@
 
 ### `get_network_request` — get_network_request
 
-**Description:** 按 reqid 获取网络请求详情（含响应体）；必须提供 reqid。
+**Description:** 按 reqid 获取网络请求详情。页面请求支持响应体，requestFilePath 按原始字节导出请求体，确认空体时写入空文件，数据缺失时保留已有文件。Service Worker 历史提供请求元数据及可用调用栈。
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `reqid`
 - `maxBodyLength`
 - `fullBody`
@@ -251,6 +252,7 @@
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `pageSize`
 - `pageIdx`
 - `resourceTypes`
@@ -343,7 +345,7 @@
 
 ### `evaluate_script` — evaluate_script
 
-**Description:** 在页面上执行 JavaScript（支持 inline function 或本地 sourcePath 文件，支持按 function / script 模式解释、传入元素 uid args、处理执行期间弹窗及保存到文件）。
+**Description:** 在页面上执行 JavaScript（支持 inline function 或本地 sourcePath 文件，支持按 function / script 模式解释、传入元素 uid args 及保存到文件）。未指定 dialogAction 时返回待处理的弹窗，空字符串会提交空回答。
 
 **Parameters:**
 
@@ -367,17 +369,19 @@
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `msgid`
 - `pageId`
 
 ### `get_css_styles` — 获取CSS层叠样式
 
-**Description:** 获取指定元素匹配的 CSS 规则、内联样式、伪元素与继承样式及层叠（cascade）信息，支持通过 take_snapshot uid 或定位器指定元素。
+**Description:** 通过 uid 或定位器获取匹配、内联、伪元素与继承规则。保留声明 value，提供目标元素上下文中的变量解析值 resolvedValue 和独立的最终计算样式 computedStyles。仅规则参与分页。
 
 **Parameters:**
 
 - `uid`
 - `selector`
+- `computedProperties`
 - `pageSize`
 - `pageIdx`
 - `pageId`
@@ -406,6 +410,7 @@
 
 **Parameters:**
 
+- `serviceWorkerId`
 - `pageSize`
 - `pageIdx`
 - `types`
@@ -488,10 +493,11 @@
 
 ### `screencast_start` — 开始录屏
 
-**Description:** Starts recording a screencast (video) of the target page. The recording stops automatically after maxDurationMs and is written to the file only when it stops, so call screencast_stop to finish it.
+**Description:** Starts recording a screencast (video) of the target page or its browser window (headed Chrome 159+). The recording stops automatically after maxDurationMs and is written to the file only when it stops, so call screencast_stop to finish it.
 
 **Parameters:**
 
+- `browserWindow`
 - `filePath`
 - `maxDurationMs`
 - `fps`
@@ -530,10 +536,11 @@
 
 ### `set_logpoints` — 设置日志点
 
-**Description:** Set the complete set of logpoints on the selected page: logpoints not in the list are removed, new ones are added, and an empty list removes all. Format: <url>:<lineNumber>[:<columnNumber>] <expression>. Output appears in list_console_messages.
+**Description:** Set the complete set of logpoints on the selected page: logpoints not in the list are removed, new ones are added, and an empty list removes all. Format: <url>:<lineNumber>[:<columnNumber>] <expression>. Use a loaded script URL or an original source path (1-based line and column). Resolves inline and same-origin source maps and reports pending, bound or failed with actual generated locations. Expressions use generated variable names. Output appears in list_console_messages.
 
 **Parameters:**
 
+- `sourceMaps`
 - `logpoints`
 - `pageId`
 
@@ -573,11 +580,12 @@
 
 ### `take_screenshot` — 截图
 
-**Description:** 对页面或指定元素（uid / selector）进行截图，支持全页与导出文件。
+**Description:** 对页面或指定元素（uid / selector）进行截图，支持全页与导出文件。PNG 和 WebP 可保留透明背景。
 
 **Parameters:**
 
 - `format`
+- `omitBackground`
 - `quality`
 - `uid`
 - `selector`
@@ -877,7 +885,7 @@
 
 ### `list_targets` — list_targets
 
-**Description:** 列出 Chromium 当前可见的 Target 及其脚本快照能力。
+**Description:** 列出 Chromium 当前可见的 Target 及其脚本快照能力，关联已采集的 serviceWorkerId。
 
 ### `monitor_events` — 监控事件
 

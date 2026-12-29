@@ -9,16 +9,6 @@
       "count": 2
     }
   },
-  "src/worker/SessionContext.ts": {
-    "import/order": {
-      "count": 1
-    }
-  },
-  "tests/integration/browserTargetInspector.integration.test.ts": {
-    "@local/check-license": {
-      "count": 1
-    }
-  },
   "tests/integration/browsercli-reliability.integration.test.ts": {
     "import/order": {
       "count": 4

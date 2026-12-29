@@ -48,6 +48,35 @@ function createCapture() {
 }
 
 describe('yargs CLI entry (chrome-devtools style)', () => {
+  it('routes call through the same tool schema and emits JSON failures on stderr', async () => {
+    for (const prefix of [[], ['call']]) {
+      const cap = createCapture();
+      const requests: unknown[] = [];
+      const code = await runCli(
+        ['-s', 'work', ...prefix, 'evaluate-script', '() => 1', '--json'],
+        {
+          ...cap.deps,
+          connect: async () => ({
+            async request<T>(method: string, params?: Record<string, unknown>) {
+              requests.push({method, params});
+              return {isError: true} as T;
+            },
+            onEvent: () => () => undefined,
+            close: () => undefined,
+          }),
+        },
+      );
+      assert.deepEqual(requests, [
+        {
+          method: 'tool.invoke',
+          params: {tool: 'evaluate_script', params: {function: '() => 1'}},
+        },
+      ]);
+      assert.equal(code, 1);
+      assert.equal(JSON.parse(cap.err.join('')).error.code, 'TOOL_FAILURE');
+    }
+  });
+
   it('preprocessArgv shields `--` / lone `-`', () => {
     const shielded = preprocessArgv([
       'evaluate_script',
@@ -279,6 +308,16 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
         params: {type: 'reload', ignoreCache: true},
       },
       {
+        argv: [
+          'call',
+          'set_logpoints',
+          '--data',
+          '{"logpoints":["app.ts:3 value"]}',
+        ],
+        tool: 'set_logpoints',
+        params: {logpoints: ['app.ts:3 value']},
+      },
+      {
         argv: ['wait_for', 'Hello', 'World', '--timeout', '3000'],
         tool: 'wait_for',
         params: {text: ['Hello', 'World'], timeout: 3000},
@@ -321,6 +360,55 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
         `mismatch for ${JSON.stringify(tc.argv)}`,
       );
     }
+  });
+
+  it('honors output format precedence for deprecated commands and early validation errors', async t => {
+    const dir = await fs.promises.mkdtemp(
+      path.join(os.tmpdir(), 'cli-errors-'),
+    );
+    t.after(() => fs.promises.rm(dir, {recursive: true, force: true}));
+    await fs.promises.writeFile(
+      path.join(dir, 'config.json'),
+      '{"outputFormat":"json"}',
+    );
+    const cli = fileURLToPath(
+      new URL('../../../src/cli/bin/browsercli.js', import.meta.url),
+    );
+    const failure = async (args: string[], format?: string) => {
+      const env = {
+        ...process.env,
+        BROWSERCLI_CONFIG_DIR: dir,
+        BROWSERCLI_NO_CONFIG_DISCOVERY: 'false',
+        BROWSERCLI_OUTPUT_FORMAT: format,
+      };
+      return promisify(execFile)(process.execPath, [cli, ...args], {env}).then(
+        () => assert.fail('Expected CLI failure'),
+        error => {
+          assert.equal(error.code, 1);
+          return String(error.stderr);
+        },
+      );
+    };
+    for (const args of [['step_into'], ['call', 'step_into']]) {
+      const stderr = await failure(args, 'json');
+      assert.equal(JSON.parse(stderr).error.code, 'COMMAND_DEPRECATED');
+    }
+    const invalid = ['--session', 'invalid/session', 'list_pages'];
+    assert.match(
+      JSON.parse(await failure(invalid)).error.message,
+      /Invalid session/,
+    );
+    assert.match(await failure(invalid, 'md'), /^Error/);
+    const badFormat = await failure(
+      ['list_pages', '--output-format', 'bad'],
+      'json',
+    );
+    assert.equal(JSON.parse(badFormat).error.code, 'VALIDATION_ERROR');
+    assert.match(await failure(['step_into', '--toon'], 'json'), /^Error/);
+    assert.match(
+      JSON.parse(await failure([...invalid, '--json'], 'md')).error.message,
+      /Invalid session/,
+    );
   });
 
   it('reports COMMAND_DEPRECATED for retired commands (open/close/list/kill-all/browser)', async () => {

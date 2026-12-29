@@ -6,9 +6,26 @@
 
 import path from 'node:path';
 
-import type {Page, ResourceType, Route} from '../../third_party/index.js';
+import type {
+  CDPSession,
+  Page,
+  ResourceType,
+  Route,
+} from '../../third_party/index.js';
 import {logger} from '../../utils/logger.js';
 import {Mutex} from '../../utils/Mutex.js';
+
+import {isPreflight, resourceType} from './resourceType.js';
+
+interface Interception {
+  abort(): Promise<unknown>;
+  continue(): Promise<unknown>;
+  fulfill(options: {
+    status: number;
+    headers: Record<string, string>;
+    body: Buffer;
+  }): Promise<unknown>;
+}
 
 export interface NetworkMockFilter {
   urlPattern?: string;
@@ -224,6 +241,7 @@ export class NetworkMockManager {
   #overrides = new Map<number, StoredNetworkOverride>();
   #nextId = 1;
   #active = false;
+  #preflight?: CDPSession;
   #disposed = false;
   #lifecycleMutex = new Mutex();
 
@@ -264,7 +282,11 @@ export class NetworkMockManager {
     this.#overrides = overrides;
 
     try {
-      await this.#activate();
+      if (input.resourceType === 'preflight') {
+        if (!this.#preflight) await this.#enablePreflight();
+      } else {
+        await this.#activate();
+      }
     } catch (error) {
       this.#overrides = previous;
       throw error;
@@ -344,9 +366,11 @@ export class NetworkMockManager {
       if (removed === 0) {
         return 0;
       }
-      if (overrides.size === 0) {
+      const remaining = [...overrides.values()];
+      if (!remaining.some(entry => entry.resourceType === 'preflight'))
+        await this.#disablePreflight();
+      if (!remaining.some(entry => entry.resourceType !== 'preflight'))
         await this.#deactivate();
-      }
       this.#overrides = overrides;
       return removed;
     } finally {
@@ -362,6 +386,7 @@ export class NetworkMockManager {
       }
       this.#disposed = true;
       this.#overrides.clear();
+      await this.#disablePreflight();
       await this.#deactivate().catch(error => {
         logger.debug('Failed to dispose network mocks', error);
       });
@@ -389,6 +414,56 @@ export class NetworkMockManager {
     await this.#page.unroute('**/*', this.#routeHandler).catch(() => undefined);
   }
 
+  // Patchright automatically answers intercepted OPTIONS requests before page.route.
+  async #enablePreflight(): Promise<void> {
+    const client = await this.#page.context().newCDPSession(this.#page);
+    client.on('Fetch.requestPaused', ({request, requestId}) => {
+      const resume = () => client.send('Fetch.continueRequest', {requestId});
+      if (!isPreflight(request.method, request.headers)) {
+        void resume().catch(() => undefined);
+        return;
+      }
+      void this.#applyMock(
+        {
+          continue: resume,
+          abort: () =>
+            client.send('Fetch.failRequest', {
+              requestId,
+              errorReason: 'Failed',
+            }),
+          fulfill: ({status, headers, body}) =>
+            client.send('Fetch.fulfillRequest', {
+              requestId,
+              responseCode: status,
+              responseHeaders: Object.entries(headers).map(([name, value]) => ({
+                name,
+                value,
+              })),
+              body: body.toString('base64'),
+            }),
+        },
+        request.url,
+        request.method,
+        'preflight',
+      );
+    });
+    try {
+      await client.send('Fetch.enable', {patterns: [{urlPattern: '*'}]});
+      this.#preflight = client;
+    } catch (error) {
+      await client.detach().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async #disablePreflight(): Promise<void> {
+    const client = this.#preflight;
+    this.#preflight = undefined;
+    if (!client) return;
+    await client.send('Fetch.disable').catch(() => undefined);
+    await client.detach().catch(() => undefined);
+  }
+
   #findMatch(
     url: string,
     resourceType: string,
@@ -410,7 +485,16 @@ export class NetworkMockManager {
 
   async #handleRoute(route: Route): Promise<void> {
     const req = route.request();
-    const match = this.#findMatch(req.url(), req.resourceType());
+    return this.#applyMock(route, req.url(), req.method(), resourceType(req));
+  }
+
+  async #applyMock(
+    route: Interception,
+    url: string,
+    requestMethod: string,
+    type: string,
+  ): Promise<void> {
+    const match = this.#findMatch(url, type);
     if (!match) {
       await route.continue().catch(() => undefined);
       return;
@@ -438,7 +522,7 @@ export class NetworkMockManager {
       }
 
       if (match.kind === 'upstream') {
-        const method = req.method().toUpperCase();
+        const method = requestMethod.toUpperCase();
         if (method !== 'GET' && method !== 'HEAD') {
           throw new Error(
             `Upstream replacement only supports GET/HEAD requests, got ${method}.`,

@@ -378,6 +378,7 @@ export function shieldLiteralArgs(
   };
 
   let spec: CommandArgSpec | undefined;
+  let hasCommand = false;
   let filled = 0;
   let afterDoubleDash = false;
 
@@ -397,6 +398,12 @@ export function shieldLiteralArgs(
       continue;
     }
     if (!tok.startsWith('-') || NEGATIVE_NUMBER.test(tok)) {
+      // Resolve the optional call prefix before yargs binds typed positionals.
+      if (!hasCommand && tok === 'call' && getSpec?.(rawArgv[i + 1])) {
+        hasCommand = true;
+        continue;
+      }
+      hasCommand = true;
       out.push(tok);
       if (!spec && getSpec) {
         spec = getSpec(tok);

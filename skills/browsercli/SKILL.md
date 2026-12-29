@@ -11,9 +11,11 @@ description: 当需要通过 browsercli CLI 控制浏览器自动化、抓取与
 
 ```bash
 browsercli [-s <session>] <tool> [positionals] [--flags]
+browsercli [-s <session>] call <tool> [positionals] [--flags]
 ```
 
 - 必填参数按位置传入，可选参数用 `--flag`；不确定时先跑 `browsercli <tool> --help`（命令列表：`browsercli --help`）。
+- 工具退出码为 1 时，用 `--json` 从 stderr 读取 `error.code`。通信超时 `IPC_TIMEOUT` 和调用取消后，浏览器操作可能继续，重试前先检查实际状态。
 - 工具名支持下划线与连字符两种写法（`list_pages` ≡ `list-pages`），部分工具有 chrome-devtools 风格别名（如 `debugger_set_breakpoint` → `set_breakpoint`）。
 - 多标签页：所有页面级工具都接受 `--pageId <id>`（来自 `list_pages`），可在**不切换全局选中页**的情况下定位指定标签页；省略时作用于当前选中页。
 - 输出格式默认 `toon`（紧凑）；`--output-format md` 为紧凑 Markdown，`--json` 为原始结构（脚本/`jq` 解析时使用）。也可用环境变量 `BROWSERCLI_OUTPUT_FORMAT` 设默认值。
@@ -86,6 +88,8 @@ browsercli list_pages                                         # 列出页面及�
 browsercli select_page 2 --bringToFront                       # 设为当前页并带到前台
 browsercli new_page "https://example.com"                     # 新建页面
 browsercli new_page "https://example.com" --background --isolatedContext ctxA  # 后台 + 独立 Cookie/Storage
+# backgroundMode 表示原生后台 native、恢复前台 restored、恢复失败 restoreFailed 或首页 firstPage。
+# hasFocus 和 visibilityState 来自新页 DOM，可能受焦点模拟影响。
 browsercli new_page "https://example.com" --preloadPreset capture-all-requests # 加载前注入预设 Hook
 browsercli navigate_page "https://example.com" --timeout 15000
 browsercli navigate_page reload --ignoreCache
@@ -161,14 +165,27 @@ browsercli upload_file 1_8 ./a.png ./b.png
 browsercli handle_dialog accept --promptText "hi"
 browsercli handle_dialog dismiss
 browsercli get_css_styles 1_4 --pageSize 20 --pageIdx 0   # 匹配规则与层叠
+browsercli get_css_styles 1_4 --computedProperties opacity # computedStyles 为最终值，规则含声明 value 和可解析的 resolvedValue
 browsercli monitor_events --selector "#btn" --events click --events keydown --monitorId m1
 browsercli stop_monitor m1
 browsercli take_screenshot                                # 视口截图
 browsercli take_screenshot --fullPage --format jpeg --quality 80 --filePath artifacts/full.jpg
 browsercli take_screenshot --uid 1_4 --filePath artifacts/el.png
+browsercli take_screenshot --format webp --omitBackground --quality 90 # 透明背景支持 WebP 和 PNG
 ```
 
 ## 网络嗅探、发起者与 Mock
+
+网站及扩展 Service Worker 的历史按浏览器上下文和注册隔离。`list_pages` 的 `data.serviceWorkers` 与 `list_targets` 通过 `serviceWorkerId` 关联。查询时在 `--serviceWorkerId` 和 `--pageId` 中选择一个。省略两者时查询选中页。
+
+```bash
+browsercli list_network_requests --serviceWorkerId <id> --json
+browsercli get_network_request --serviceWorkerId <id> --reqid 1 --json
+browsercli list_console_messages --serviceWorkerId <id> --includeStackTraces --json
+browsercli get_console_message --serviceWorkerId <id> --msgid 2 --json
+```
+
+使用同一注册列表中的实际编号。`runId` 标记每次运行，`stackAvailable` 表示是否取得调用栈。请求历史只保留元数据，文件导出仅适用于页面。每个注册的请求与消息各保留最近 1000 条，会话序列化记录合计上限 64 MiB，过期返回 `NOT_FOUND`。断开连接后重新查询标识。
 
 ```bash
 browsercli list_network_requests                                   # 自上次导航以来的请求
@@ -180,12 +197,15 @@ browsercli get_network_request 12                                  # 请求详�
 browsercli get_network_request 12 --fullBody
 browsercli get_network_request 12 --includeSecrets                 # 确需核查凭据头时显式输出 cookie/authorization 原文
 browsercli get_network_request 12 --json | jq 'del(.requestHeaders)' # 仅关注响应状态与内容时剔除请求头
-browsercli get_network_request 12 --requestFilePath artifacts/req.bin --responseFilePath artifacts/res.json
+browsercli get_network_request 12 --requestFilePath artifacts/req.bin --responseFilePath artifacts/res.json # 请求体按字节保存，确认空体写空文件，缺失或无法核实 multipart 长度时失败并保护原文件
 browsercli get_request_initiator 12                                # ★ 发起者 JS 调用栈：定位签名生成代码
 browsercli clear_network_requests
 browsercli mock_network "https://example.com/app.js*" --body ./patched/app.js     # 用本地文件替换响应
 browsercli mock_network "https://example.com/app.js*" --upstream https://example.com/dev.js
 browsercli mock_network "*://*:*/track*" --abort                   # 拦截请求
+browsercli list_network_requests --resourceTypes prefetch
+browsercli mock_network --resourceType preflight --abort            # 仅拦截本页预检
+browsercli remove_network_mock --resourceType preflight
 browsercli mock_network                                            # 查看全部 mock
 browsercli remove_network_mock "https://example.com/app.js*"
 browsercli remove_network_mock                                     # 清空全部 mock
@@ -247,6 +267,9 @@ browsercli remove_hook enc                                              # 同时
 ```bash
 browsercli trace_function sign --urlFilter app --logStack       # 日志点追踪函数入参/返回值，不暂停
 browsercli set_logpoints "app.js:42 'total:', cart.total"       # 设置完整日志点集合（传空数组清除）
+browsercli set_logpoints "src/cart.ts:42:7 'total:', total"     # 原始源码行列均从 1 开始，表达式用生成代码变量名
+browsercli set_logpoints "src/cart.ts:42 total" --sourceMaps '{"https://example.test/dist/cart.js":"/tmp/cart.js.map"}'
+browsercli set_logpoints --data '{"logpoints":[]}'
 browsercli set_breakpoint 120 --scriptId 42 --columnNumber 3051 # 1-based 行 + 0-based 列
 browsercli set_breakpoint 120 --url app.js --condition "args.length > 2"
 browsercli set_breakpoint_on_text "function encrypt" --urlFilter app
@@ -264,10 +287,14 @@ browsercli resume
 browsercli debugger_disable                                     # 恢复页面并清理全部断点与监听
 ```
 
+日志点按脚本 URL、源码路径或唯一的路径后缀匹配。自动读取脚本声明的内嵌或同源映射，`sourceMaps` 以完整脚本 URL 指定本地绝对路径。查找原始行内大于等于指定列的首个映射列，重名时按错误提示补全路径。`status` 为 `pending` 时等待脚本加载，`bound` 时查看 `generatedLocations` 和 `list_console_messages`，`failed` 时检查原因。刷新后异步重新绑定，页面加载期间的代码可能早于绑定执行。
+
 ## 脚本执行、控制台与存储
 
 ```bash
 browsercli evaluate_script "document.title"
+browsercli evaluate_script "() => prompt('name')" --dialogAction '' # 提交空字符串。省略该参数时查看 events.dialogOpened，再用 handle_dialog 回答
+# events.documentNavigated=true 表示主文档已替换，须重新 take_snapshot。同文档跳转后，仍在页面中的节点可沿用 UID。
 browsercli evaluate_script "async (el) => el.innerText" --args 1_4
 browsercli evaluate_script --sourcePath ./probe.js --format script
 browsercli evaluate_script "() => window.__data" --frameId <frameId> --filePath artifacts/data.json
@@ -304,6 +331,8 @@ browsercli wasm_vmp_trace --filterModule <moduleId> --maxEvents 2000
 browsercli record_start                                         # 录制用户交互轨迹（点击/输入）
 browsercli record_stop                                          # 导出步骤并关联网络请求
 browsercli screencast_start --filePath artifacts/recordings/demo.mp4 --maxDurationMs 60000 --fps 15
+browsercli screencast_stop
+browsercli screencast_start --browserWindow # Chrome 159+ 有界面模式，录制整窗活动标签和工具栏
 browsercli screencast_stop
 ```
 

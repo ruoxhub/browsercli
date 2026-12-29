@@ -5,13 +5,170 @@
  */
 
 import assert from 'node:assert';
-import {describe, it} from 'node:test';
+import {EventEmitter} from 'node:events';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {describe, it, type TestContext} from 'node:test';
 
 import type {Page, Request} from 'patchright';
 
+import {NetworkModule} from '../../../src/modules/network/NetworkModule.js';
 import {NetworkRequestCollector} from '../../../src/worker/collectors.js';
+import {
+  createFakeBrowserPage,
+  createFakeNetworkPageServices,
+} from '../helpers/fakeBrowserFixtures.js';
 
 describe('NetworkRequestCollector', () => {
+  const url = 'http://localhost/form';
+  const emitRequest = (page: EventEmitter) =>
+    page.emit('request', {
+      method: () => 'POST',
+      url: () => url,
+      resourceType: () => 'fetch',
+      headers: () => ({}),
+      postData: () => null,
+      postDataBuffer: () => null,
+      response: async () => null,
+    });
+  const emitMetadata = (cdp: EventEmitter, hasPostData: boolean) =>
+    cdp.emit('Network.requestWillBeSent', {
+      request: {url, method: 'POST', hasPostData},
+      initiator: {type: 'script'},
+    });
+
+  function createCdp(enable?: Promise<void>) {
+    return Object.assign(new EventEmitter(), {
+      send: async (method: string) => {
+        if (method === 'Network.enable') await enable;
+      },
+      detach: async () => undefined,
+    });
+  }
+
+  async function startCollection(enable?: Promise<void>) {
+    const collector = new NetworkRequestCollector();
+    let cdp = createCdp(enable);
+    const page = createFakeBrowserPage({
+      context: () => ({newCDPSession: async () => cdp}),
+    });
+    collector.attachToPage(page);
+    await new Promise(resolve => setImmediate(resolve));
+    const reconnect = async () => {
+      collector.dispose();
+      cdp = createCdp();
+      collector.attachToPage(page);
+      await new Promise(resolve => setImmediate(resolve));
+      return cdp;
+    };
+    return {page, cdp, collector, reconnect};
+  }
+
+  async function assertExportPreserved(
+    t: TestContext,
+    page: Page,
+    collector: NetworkRequestCollector,
+    reqid: number,
+  ) {
+    const dir = await mkdtemp(path.join(tmpdir(), 'request-body-'));
+    t.after(() => rm(dir, {recursive: true, force: true}));
+    const target = path.join(dir, 'existing.bin');
+    await writeFile(target, 'keep');
+    const network = new NetworkModule(
+      createFakeNetworkPageServices({
+        getNetworkRequestById: (id: number) =>
+          collector.getById(page, id)?.request,
+        hasEmptyRequestBody: (id: number) =>
+          collector.getById(page, id)?.emptyBody,
+      }),
+    );
+    const result = await network.getRequest({
+      reqid,
+      requestFilePath: target,
+    });
+    assert.equal(await readFile(target, 'utf8'), 'keep');
+    assert.equal(result.success, false);
+    assert.match(result.message, /请求体/);
+  }
+
+  it('preserves an unknown POST during startup when a later POST is empty', async t => {
+    let ready: () => void;
+    const enabled = new Promise<void>(resolve => {
+      ready = resolve;
+    });
+    const {page, cdp, collector} = await startCollection(enabled);
+    t.after(() => collector.dispose());
+    emitRequest(page);
+    ready();
+    await new Promise(resolve => setImmediate(resolve));
+    emitMetadata(cdp, false);
+    emitRequest(page);
+    await assertExportPreserved(t, page, collector, 1);
+    assert.equal(collector.getById(page, 2)?.emptyBody, true);
+  });
+
+  it('does not use late empty-body metadata for a later POST to the same URL', async t => {
+    const {page, cdp, collector} = await startCollection();
+    t.after(() => collector.dispose());
+    emitRequest(page);
+    cdp.emit('Network.requestWillBeSent', {
+      request: {url, method: 'POST', postDataEntries: [{bytes: ''}]},
+      initiator: {type: 'script'},
+    });
+    emitRequest(page);
+    emitMetadata(cdp, true);
+    assert.equal(collector.getById(page, 1)?.emptyBody, true);
+    assert.equal(collector.getById(page, 1)?.initiator?.type, 'script');
+    await assertExportPreserved(t, page, collector, 2);
+  });
+
+  for (const {events, expected} of [
+    {events: ['page', 'empty'], expected: [true]},
+    {events: ['empty', 'page'], expected: [true]},
+    {
+      events: ['page', 'page', 'empty', 'body'],
+      expected: [undefined, undefined],
+    },
+    {events: ['empty', 'body', 'page', 'page'], expected: [false, false]},
+    {events: ['body', 'empty', 'page', 'page'], expected: [false, false]},
+    {events: ['page', 'empty', 'body', 'page'], expected: [true, false]},
+  ] as const) {
+    it('matches same-URL POST bodies for ' + events.join(' → '), async t => {
+      const {page, cdp, collector} = await startCollection();
+      t.after(() => collector.dispose());
+      for (const event of events) {
+        if (event === 'page') emitRequest(page);
+        else emitMetadata(cdp, event === 'body');
+      }
+      assert.deepStrictEqual(
+        collector.getData(page).map(entry => entry.emptyBody),
+        expected,
+      );
+    });
+  }
+
+  it('ignores late metadata for a pending POST across disposal and reconnection', async t => {
+    const {page, cdp, collector, reconnect} = await startCollection();
+    t.after(() => collector.dispose());
+    emitRequest(page);
+    const original = collector.getById(page, 1)!;
+    const current = await reconnect();
+    emitRequest(page);
+    emitMetadata(cdp, false);
+    assert.equal(original.emptyBody, undefined);
+    assert.equal(collector.getById(page, 1)?.emptyBody, undefined);
+    emitMetadata(current, true);
+    assert.equal(collector.getById(page, 1)?.emptyBody, false);
+    emitRequest(page);
+    const pending = collector.getById(page, 2)!;
+    collector.dispose();
+    emitRequest(page);
+    emitMetadata(current, false);
+    assert.equal(pending.emptyBody, undefined);
+    assert.deepStrictEqual(collector.getData(page), []);
+  });
+
   it('prunes async parent stacks from cdp initiator events', async () => {
     const collector = new NetworkRequestCollector();
     const handlers = new Map<string, (...args: unknown[]) => void>();
@@ -124,7 +281,11 @@ describe('NetworkRequestCollector', () => {
         newCDPSession: async () => ({
           on: () => undefined,
           off: () => undefined,
-          send: async () => ({frameTree: {frame: {id: 'main-1'}}}),
+          send: async (method: string) => {
+            if (method === 'Page.enable')
+              throw new Error('Page domain unavailable');
+            return {frameTree: {frame: {id: 'main-1'}}};
+          },
           detach: async () => undefined,
         }),
       }),

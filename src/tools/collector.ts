@@ -459,7 +459,8 @@ export const dumpTargetScripts = defineBrowserTool({
 export const listTargets = defineBrowserTool({
   name: 'list_targets',
   concurrency: 'none',
-  description: '列出 Chromium 当前可见的 Target 及其脚本快照能力。',
+  description:
+    '列出 Chromium 当前可见的 Target 及其脚本快照能力，关联已采集的 serviceWorkerId。',
   annotations: {category: ToolCategory.REVERSE_ENGINEERING, readOnlyHint: true},
   schema: {},
   handler: async (_request, response, context) => {
@@ -472,6 +473,18 @@ export const listTargets = defineBrowserTool({
         );
       }
       const targets = await context.getBrowserTargetInspector().listTargets();
+      const workers = (await context.listServiceWorkers?.()) ?? [];
+      const workerIds = new Map(
+        workers.flatMap(worker =>
+          worker.instances.map(
+            run => [run.targetId, worker.serviceWorkerId] as const,
+          ),
+        ),
+      );
+      for (const target of targets) {
+        const serviceWorkerId = workerIds.get(target.targetId);
+        if (serviceWorkerId) target.serviceWorkerId = serviceWorkerId;
+      }
       response.setStructuredContent({
         success: true,
         message: `已列出 ${targets.length} 个 Target`,

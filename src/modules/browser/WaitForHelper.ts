@@ -4,14 +4,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {CDPSession, Dialog, Page} from '../../third_party/index.js';
+import type {CDPSession, Dialog, Frame, Page} from '../../third_party/index.js';
 import {logger} from '../../utils/logger.js';
+import {withTimeout} from '../../utils/withTimeout.js';
 import {
   type ActionWindowProbe,
   buildObservation,
   type ObservationPayload,
   observeActionWindow,
 } from '../observation/actionObservation.js';
+import {readFrameTree} from '../snapshot/uidResolver.js';
 
 export type DialogAction = 'accept' | 'dismiss' | string;
 
@@ -36,10 +38,12 @@ export interface WaitForEventsResult {
 }
 
 export interface WaitForEventsOptions {
+  signal?: AbortSignal;
   timeout?: number;
   waitForStableDom?: boolean;
   expectNavigationIn?: number;
   handleDialog?: DialogAction | Partial<Record<string, DialogAction>>;
+  onDialogHandled?: (dialog: Dialog) => void;
   /**
    * 动作窗口观测（spec #29 增量 4）：只记录 `observe: true` 时窗口内新发起的
    * xhr/fetch/document 请求，动作结束后最多再等 1.5s 让这些请求结束。
@@ -47,7 +51,7 @@ export interface WaitForEventsOptions {
   observe?: boolean;
   /**
    * 回读判定需要区分「文档替换」与「同文档导航」：开启后动作前后各读一次主 frame
-   * loaderId（多一次 CDP 调用）。仅 fill / fill_form / select 这类会回读的动作需要。
+   * loaderId，供输入回读与脚本执行结果使用。
    */
   trackDocumentNavigation?: boolean;
 }
@@ -87,7 +91,8 @@ export class WaitForHelper {
   #dialogDetected = false;
   #dialogOpened?: {type: string; message: string};
   #initialUrl: string;
-  #loadedNewDocument = false;
+  #mainFrameNavigated = false;
+  #mainFrameId?: string;
   /** 动作窗口开始时主 frame 的 loaderId（用于区分文档替换与同文档导航）。 */
   #initialLoaderId?: string;
   #documentNavigated = false;
@@ -120,10 +125,9 @@ export class WaitForHelper {
     try {
       const cdp = await this.#ensureCdpSession();
       if (!cdp) return undefined;
-      const result = (await cdp.send('Page.getFrameTree')) as {
-        frameTree?: {frame?: {loaderId?: string}};
-      };
-      return result?.frameTree?.frame?.loaderId;
+      const {mainFrameId, loaderId} = await readFrameTree(cdp);
+      this.#mainFrameId = mainFrameId;
+      return loaderId;
     } catch {
       return undefined;
     }
@@ -132,7 +136,7 @@ export class WaitForHelper {
   /** 动作窗口内是否发生了主 frame 文档替换（回读判定用）。 */
   async #detectDocumentNavigation(): Promise<boolean> {
     if (this.#documentNavigated) return true;
-    if (!this.#loadedNewDocument) return false;
+    if (!this.#mainFrameNavigated) return false;
     if (this.#initialLoaderId === undefined) {
       // 无 CDP 能力时退化：framenavigated 只能当作文档替换
       this.#documentNavigated = true;
@@ -157,7 +161,12 @@ export class WaitForHelper {
     if (!ctx || typeof ctx.newCDPSession !== 'function') {
       return undefined;
     }
-    this.#cdpSession = await ctx.newCDPSession(this.#page);
+    const client = await ctx.newCDPSession(this.#page);
+    if (this.#abortController.signal.aborted) {
+      void client.detach().catch(() => undefined);
+      return undefined;
+    }
+    this.#cdpSession = client;
     this.#cdpSessionClosed = false;
     this.#cdpSession.on('close', () => {
       this.#cdpSessionClosed = true;
@@ -227,23 +236,19 @@ export class WaitForHelper {
     expectNavigationIn = this.#expectNavigationIn,
   ): Promise<boolean> {
     const cdp = await this.#ensureCdpSession().catch(() => undefined);
-    if (!cdp) {
+    if (!cdp || this.#abortController.signal.aborted) {
       return false;
     }
 
     const navigationStartedPromise = new Promise<boolean>(resolve => {
-      const listener = (event: {navigationType: string}) => {
+      const listener = (event: {navigationType: string; frameId: string}) => {
+        if (this.#mainFrameId && event.frameId !== this.#mainFrameId) return;
         if (
-          [
-            'historySameDocument',
-            'historyDifferentDocument',
-            'sameDocument',
-          ].includes(event.navigationType)
+          ['historySameDocument', 'sameDocument'].includes(event.navigationType)
         ) {
           resolve(false);
           return;
         }
-        this.#loadedNewDocument = true;
         resolve(true);
       };
 
@@ -286,6 +291,7 @@ export class WaitForHelper {
     action: (signal: AbortSignal) => Promise<unknown>,
     options?: WaitForEventsOptions,
   ): Promise<WaitForEventsResult> {
+    options?.signal?.throwIfAborted();
     if (this.#abortController.signal.aborted) {
       throw new Error("Can't re-use a WaitForHelper");
     }
@@ -305,15 +311,19 @@ export class WaitForHelper {
         actionToTake = options?.handleDialog;
       }
 
-      if (actionToTake) {
-        this.#dialogHandled = true;
-        if (actionToTake === 'dismiss') {
-          void dialog.dismiss().catch(() => undefined);
-        } else if (actionToTake === 'accept') {
-          void dialog.accept().catch(() => undefined);
-        } else {
-          void dialog.accept(actionToTake).catch(() => undefined);
-        }
+      if (actionToTake !== undefined) {
+        const handling =
+          actionToTake === 'dismiss'
+            ? dialog.dismiss()
+            : dialog.accept(
+                actionToTake === 'accept' ? undefined : actionToTake,
+              );
+        void handling
+          .then(() => {
+            this.#dialogHandled = true;
+            options?.onDialogHandled?.(dialog);
+          })
+          .catch(() => undefined);
       } else {
         this.#dialogOpened = {
           type: typeof dialog.type === 'function' ? dialog.type() : 'dialog',
@@ -330,8 +340,18 @@ export class WaitForHelper {
       this.#openedPagesCount += 1;
     };
 
-    const frameNavigatedHandler = (): void => {
-      this.#loadedNewDocument = true;
+    let resolveMainNavigation!: () => void;
+    const mainNavigation = new Promise<void>(resolve => {
+      resolveMainNavigation = resolve;
+    });
+    const frameNavigatedHandler = (frame: Frame): void => {
+      if (
+        typeof this.#page.mainFrame === 'function' &&
+        frame !== this.#page.mainFrame()
+      )
+        return;
+      this.#mainFrameNavigated = true;
+      resolveMainNavigation();
     };
 
     const hasOn = typeof this.#page.on === 'function';
@@ -343,14 +363,12 @@ export class WaitForHelper {
     }
 
     const overallTimeoutMs = Math.max(options?.timeout ?? 15_000, 1000);
-    let overallTimer: ReturnType<typeof setTimeout> | undefined;
-    const overallTimeout = new Promise<void>((_, reject) => {
-      overallTimer = setTimeout(() => {
-        reject(new Error('Overall action wait timeout'));
-      }, overallTimeoutMs);
-    });
-
+    let documentNavigated = false;
     const run = async (): Promise<void> => {
+      if (options?.trackDocumentNavigation) {
+        this.#initialLoaderId = await this.#readMainFrameLoaderId();
+        this.#abortController.signal.throwIfAborted();
+      }
       const navWaitPromise = this.waitForNavigationStarted(
         options?.expectNavigationIn,
       )
@@ -359,6 +377,13 @@ export class WaitForHelper {
             navigationStarted &&
             typeof this.#page.waitForURL === 'function'
           ) {
+            if (this.#mainFrameId && !this.#mainFrameNavigated) {
+              await Promise.race([
+                mainNavigation,
+                this.timeout(this.#navigationTimeout),
+              ]);
+            }
+            if (this.#abortController.signal.aborted) return;
             await this.#page
               .waitForURL('**', {
                 timeout: options?.timeout ?? this.#navigationTimeout,
@@ -368,34 +393,26 @@ export class WaitForHelper {
         })
         .catch(error => logger.debug('WaitForHelper nav wait error', error));
 
-      const actionPromise = Promise.resolve().then(() =>
-        action(this.#abortController.signal),
-      );
-      // 防止因原生弹窗提前返回后，底层仍在挂起的 click/fill Promise 后续 reject 触发 UnhandledRejection
-      void actionPromise.catch(() => undefined);
-      try {
-        await Promise.race([actionPromise, dialogInterruptPromise]);
-      } catch (error) {
-        if (!this.#dialogOpened) {
-          this.#abortController.abort();
-          throw error;
-        }
-      }
-
-      if (this.#dialogOpened) {
-        return;
-      }
+      await action(this.#abortController.signal);
+      this.#abortController.signal.throwIfAborted();
 
       try {
-        await Promise.race([navWaitPromise, dialogInterruptPromise]);
-        if (this.#dialogDetected) {
-          return;
-        }
-        if (options?.waitForStableDom !== false) {
-          await Promise.race([this.waitForStableDom(), dialogInterruptPromise]);
+        await navWaitPromise;
+        if (
+          !this.#dialogDetected &&
+          !this.#abortController.signal.aborted &&
+          options?.waitForStableDom !== false
+        ) {
+          await this.waitForStableDom();
         }
       } catch (error) {
         logger.debug('WaitForHelper settle error', error);
+      }
+      if (
+        options?.trackDocumentNavigation &&
+        !this.#abortController.signal.aborted
+      ) {
+        documentNavigated = await this.#detectDocumentNavigation();
       }
     };
 
@@ -408,30 +425,19 @@ export class WaitForHelper {
         logger.debug('WaitForHelper observation mark error', error);
       }
     }
-    // 动作前记下主 frame loaderId：文档替换与否只能靠它区分（同文档导航也会发 framenavigated）。
-    // 只有需要回读判定的动作才付这次 CDP 往返。
-    const trackDocumentNavigation = options?.trackDocumentNavigation === true;
-    if (trackDocumentNavigation) {
-      this.#initialLoaderId = await this.#readMainFrameLoaderId();
-    }
-    const runPromise = run();
-    void runPromise.catch(() => undefined);
-
-    let documentNavigated = false;
     try {
-      await Promise.race([runPromise, overallTimeout, dialogInterruptPromise]);
-      // 在 detach 会话之前判定：需要再读一次 loaderId
-      if (trackDocumentNavigation) {
-        documentNavigated = await this.#detectDocumentNavigation();
-      }
+      await withTimeout(
+        Promise.race([run(), dialogInterruptPromise]),
+        overallTimeoutMs,
+        'Overall action wait timeout',
+        options?.signal,
+      );
     } catch (error) {
-      if (!this.#dialogDetected) {
+      this.#abortController.abort(error);
+      if (!this.#dialogOpened) {
         throw error;
       }
     } finally {
-      if (overallTimer !== undefined) {
-        clearTimeout(overallTimer);
-      }
       this.#abortController.abort();
       if (hasOff) {
         this.#page.off('dialog', dialogHandler);
@@ -441,13 +447,11 @@ export class WaitForHelper {
       try {
         if (this.#cdpSession && !this.#cdpSessionClosed) {
           // 页面处于 JS 弹窗阻塞态时，detach() 可能挂起；加 500ms 兜底超时防止永久阻塞 worker
-          const detachPromise = this.#cdpSession
-            .detach()
-            .catch(() => undefined);
-          await Promise.race([
-            detachPromise,
-            new Promise<void>(resolve => setTimeout(resolve, 500)),
-          ]);
+          await withTimeout(
+            this.#cdpSession.detach(),
+            500,
+            'CDP detach timed out',
+          );
         }
       } catch {
         // 忽略清理异常
@@ -472,7 +476,7 @@ export class WaitForHelper {
     const urlAfterAction =
       typeof this.#page.url === 'function' ? this.#page.url() : '';
     return {
-      ...(urlAfterAction !== this.#initialUrl || this.#loadedNewDocument
+      ...(urlAfterAction !== this.#initialUrl || this.#mainFrameNavigated
         ? {navigatedToUrl: urlAfterAction}
         : {}),
       ...(documentNavigated ? {documentNavigated: true} : {}),

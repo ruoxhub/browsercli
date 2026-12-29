@@ -3,23 +3,17 @@
  * Copyright 2026 Browser-CLI
  * SPDX-License-Identifier: Apache-2.0
  */
-import type {BrowserContext, CDPSession, Frame, Page} from 'patchright';
+import type {BrowserContext, Frame, Page} from 'patchright';
 
 export abstract class PageCollector<T extends {stableId: number}> {
   protected storage = new WeakMap<Page, T[][]>();
   protected idGenerators = new WeakMap<Page, () => number>();
   protected readonly maxNavigationSaved: number;
 
-  private frameNavHandlers = new WeakMap<Page, (frame: Frame) => void>();
+  private stopNavigation = new WeakMap<Page, () => void>();
   private attachedPages = new Set<Page>();
   private contextPageHandler: ((page: Page) => void) | null = null;
   private context: BrowserContext | null = null;
-  private cdpSessions = new WeakMap<Page, CDPSession>();
-  private nwdListeners = new WeakMap<
-    Page,
-    (event: {frameId?: string}) => void
-  >();
-  private pendingSameDocNavs = new WeakMap<Page, number>();
 
   constructor(maxNavigationSaved = 3) {
     this.maxNavigationSaved = maxNavigationSaved;
@@ -43,49 +37,42 @@ export abstract class PageCollector<T extends {stableId: number}> {
     this.attachedPages.add(page);
     this.attachListeners(page, navigations);
 
-    const onFrameNavigated = (frame: Frame): void => {
-      if (frame !== page.mainFrame()) return;
-      this.pendingSameDocNavs.set(
-        page,
-        (this.pendingSameDocNavs.get(page) ?? 0) - 1,
-      );
-      setImmediate(() => {
-        if ((this.pendingSameDocNavs.get(page) ?? 0) < 0) {
-          this.pendingSameDocNavs.set(page, 0);
-          if (this.storage.has(page)) this.splitOnNavigation(page);
-        }
-      });
+    // Patchright 的 framenavigated 会合并同文档和跨文档事件。独立 CDP
+    // 会话的通知可能跨 tick 乱序，主文档提交按 Page.frameNavigated 判定。
+    const fallback = (frame: Frame): void => {
+      if (frame === page.mainFrame()) this.splitOnNavigation(page);
     };
-    page.on('framenavigated', onFrameNavigated);
-    this.frameNavHandlers.set(page, onFrameNavigated);
-
+    page.on('framenavigated', fallback);
+    this.stopNavigation.set(page, () => page.off('framenavigated', fallback));
     void page
       .context()
       .newCDPSession(page)
       .then(async client => {
-        if (!this.storage.has(page)) {
-          void client.detach().catch(() => undefined);
+        if (this.storage.get(page) !== navigations) {
+          await client.detach();
           return;
         }
-        this.cdpSessions.set(page, client);
-        let mainFrameId: string | undefined;
-        try {
-          const {frameTree} = (await client.send('Page.getFrameTree')) as {
-            frameTree?: {frame?: {id?: string}};
-          };
-          mainFrameId = frameTree?.frame?.id;
-        } catch {
-          /* ignore */
-        }
-        const onNwid = (event: {frameId?: string} = {}): void => {
-          if (mainFrameId && event.frameId && event.frameId !== mainFrameId)
-            return;
-          if ((this.pendingSameDocNavs.get(page) ?? 0) < 0)
-            this.pendingSameDocNavs.set(page, 0);
+        const onCommit = ({frame}: {frame: {parentId?: string}}): void => {
+          if (!frame.parentId && this.storage.get(page) === navigations) {
+            this.splitOnNavigation(page);
+          }
         };
-        client.on('Page.navigatedWithinDocument', onNwid as never);
-        this.nwdListeners.set(page, onNwid);
-        void client.send('Page.enable').catch(() => undefined);
+        page.off('framenavigated', fallback);
+        client.on('Page.frameNavigated', onCommit);
+        this.stopNavigation.set(page, () => {
+          client.off('Page.frameNavigated', onCommit);
+          void client.detach().catch(() => undefined);
+        });
+        try {
+          await client.send('Page.enable');
+        } catch {
+          if (this.storage.get(page) !== navigations) return;
+          this.stopNavigation.get(page)?.();
+          page.on('framenavigated', fallback);
+          this.stopNavigation.set(page, () =>
+            page.off('framenavigated', fallback),
+          );
+        }
       })
       .catch(() => undefined);
 
@@ -94,28 +81,8 @@ export abstract class PageCollector<T extends {stableId: number}> {
 
   detachFromPage(page: Page): void {
     this.detachListeners(page);
-    const navHandler = this.frameNavHandlers.get(page);
-    if (navHandler) {
-      try {
-        page.off('framenavigated', navHandler);
-      } catch {
-        /* closed */
-      }
-      this.frameNavHandlers.delete(page);
-    }
-    const nwdListener = this.nwdListeners.get(page),
-      cdpSession = this.cdpSessions.get(page);
-    if (nwdListener && cdpSession) {
-      try {
-        cdpSession.off('Page.navigatedWithinDocument', nwdListener as never);
-      } catch {
-        /* detached */
-      }
-    }
-    this.nwdListeners.delete(page);
-    this.cdpSessions.delete(page);
-    this.pendingSameDocNavs.delete(page);
-    if (cdpSession) void cdpSession.detach().catch(() => undefined);
+    this.stopNavigation.get(page)?.();
+    this.stopNavigation.delete(page);
     this.attachedPages.delete(page);
     this.storage.delete(page);
     this.idGenerators.delete(page);

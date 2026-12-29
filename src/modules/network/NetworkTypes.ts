@@ -58,6 +58,7 @@ export const FILTERABLE_RESOURCE_TYPES: [ResourceType, ...ResourceType[]] = [
   'signed-exchange',
   'ping',
   'csp-violation-report',
+  'prefetch',
   'preflight',
   'other',
 ];
@@ -73,6 +74,7 @@ export interface NetworkPageServices {
   readonly id: string;
   getNetworkRequests(includePreserved?: boolean): HTTPRequest[];
   getNetworkRequestById(reqid: number): HTTPRequest;
+  hasEmptyRequestBody?(reqid: number, request: HTTPRequest): boolean;
   getNetworkRequestStableId(request: unknown): number;
   clearNetworkRequests(): void;
   getRequestInitiator(request: HTTPRequest): RequestInitiator | undefined;
@@ -205,6 +207,7 @@ export interface NetworkRequestData {
   url: string;
   /** HTTP 方法 */
   method: string;
+  resourceType?: string;
 }
 
 /** listNetworkRequests 返回数据 */

@@ -10,7 +10,7 @@ import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
 import type {MessagesResult} from './shared/types.js';
-import {definePageTool} from './ToolDefinition.js';
+import {definePageTool, SERVICE_WORKER_ID_FIELD} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
 
@@ -161,6 +161,16 @@ export async function stringifyConsoleArg(arg: {
  * 使用 definePageTool 包装，与 old-source 结构保持一致。
  */
 export const getConsoleMessage = definePageTool({
+  serviceWorkerHandler: (history, params, response) => {
+    const data = history.message(params.serviceWorkerId, params.msgid);
+    response.emit({
+      kind: 'console',
+      tooltype: 'get_console_message',
+      success: true,
+      message: data.message,
+      data,
+    });
+  },
   name: 'get_console_message',
   description:
     '按 ID 获取单条 Console 消息，返回包含类型、文本与参数的结构化数据。',
@@ -169,6 +179,7 @@ export const getConsoleMessage = definePageTool({
     readOnlyHint: true,
   },
   schema: {
+    serviceWorkerId: SERVICE_WORKER_ID_FIELD,
     msgid: zod
       .number()
       .describe('页面 Console 消息的 msgid，来自已列出的 Console 消息列表。'),
@@ -249,6 +260,16 @@ export const getConsoleMessage = definePageTool({
  * 列出当前页面的所有 Console 消息（definePageTool 模式）。
  */
 export const listConsoleMessages = definePageTool({
+  serviceWorkerHandler: (history, params, response) => {
+    const data = history.messages(params.serviceWorkerId, params);
+    response.emit({
+      kind: 'console',
+      tooltype: 'list_console_messages',
+      success: true,
+      message: 'Service Worker 消息数 ' + data.total,
+      data,
+    });
+  },
   name: 'list_console_messages',
   description:
     '列出当前选中页面自上次导航以来的所有 Console 消息，支持按类型过滤与分页。',
@@ -259,6 +280,7 @@ export const listConsoleMessages = definePageTool({
   blockedByDialog: false,
   concurrency: 'page',
   schema: {
+    serviceWorkerId: SERVICE_WORKER_ID_FIELD,
     pageSize: zod
       .number()
       .int()

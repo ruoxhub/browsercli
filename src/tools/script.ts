@@ -27,7 +27,7 @@ import {definePageTool} from './ToolDefinition.js';
 export const evaluateScript = definePageTool({
   name: 'evaluate_script',
   description:
-    '在页面上执行 JavaScript（支持 inline function 或本地 sourcePath 文件，支持按 function / script 模式解释、传入元素 uid args、处理执行期间弹窗及保存到文件）。',
+    '在页面上执行 JavaScript（支持 inline function 或本地 sourcePath 文件，支持按 function / script 模式解释、传入元素 uid args 及保存到文件）。未指定 dialogAction 时返回待处理的弹窗，空字符串会提交空回答。',
   annotations: {category: ToolCategory.DEBUGGING, readOnlyHint: false},
   blockedByDialog: false,
   concurrency: 'exclusive',
@@ -83,7 +83,7 @@ export const evaluateScript = definePageTool({
       .string()
       .optional()
       .describe(
-        '脚本执行期间若触发弹窗的处理方式："accept"、"dismiss" 或作为 prompt 回答的文本。',
+        '脚本执行期间若触发弹窗的处理方式："accept"、"dismiss" 或作为 prompt 回答的文本（可为空）。省略时返回 events.dialogOpened，再用 handle_dialog 处理。',
       ),
     waitForStableDom: zod
       .boolean()
@@ -127,22 +127,25 @@ export const evaluateScript = definePageTool({
     }
 
     const ctx = request.page;
-    const evalRequest = {
-      functionCode,
-      format,
-      uidArgs,
-      desiredContext,
-      explicitFrameId,
-      allowAnyFrame,
-      filePath,
-      timeoutMs,
-    };
-    const saveFile = toolContext.saveFile
-      ? (data: Uint8Array, target: string) => toolContext.saveFile(data, target)
-      : undefined;
-
-    const executeEval = () =>
+    const executeEval = (signal: AbortSignal) =>
       withDebuggerTrapBypass(ctx, async () => {
+        const evalRequest = {
+          signal,
+          functionCode,
+          format,
+          uidArgs,
+          desiredContext,
+          explicitFrameId,
+          allowAnyFrame,
+          filePath,
+          timeoutMs,
+        };
+        const saveFile = toolContext.saveFile
+          ? (data: Uint8Array, target: string) =>
+              toolContext.saveFile(data, target)
+          : undefined;
+
+        signal?.throwIfAborted();
         if (!uidArgs?.length) {
           const outcome = await runOnDebuggerContext(
             ctx,
@@ -164,22 +167,17 @@ export const evaluateScript = definePageTool({
         });
       });
 
-    if (dialogAction !== undefined || waitForStableDom === true) {
-      const waitResult = await request.page.waitForEventsAfterAction(
-        executeEval,
-        {
-          timeout: timeoutMs,
-          waitForStableDom: Boolean(waitForStableDom),
-          handleDialog: dialogAction ?? 'ignore',
-        },
-      );
-      if (waitResult && response.attachWaitForResult) {
-        response.attachWaitForResult(waitResult);
-      }
-      return;
-    }
-
-    await executeEval();
+    const waitResult = await request.page.waitForEventsAfterAction(
+      executeEval,
+      {
+        signal: request.signal,
+        timeout: timeoutMs,
+        waitForStableDom: Boolean(waitForStableDom),
+        trackDocumentNavigation: true,
+        handleDialog: dialogAction,
+      },
+    );
+    if (waitResult) response.attachWaitForResult?.(waitResult);
   },
 });
 
