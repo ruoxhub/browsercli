@@ -6,15 +6,11 @@
 
 import {
   DEFAULT_SCRIPT_TIMEOUT,
+  evaluatePageScript,
   type DesiredContext,
-  resolveScriptSource,
-  runOnDebuggerContext,
-  runOnFrame,
   type ScriptFormat,
 } from '../modules/script/ScriptEvaluator.js';
-import {checkScriptSyntaxBalance} from '../modules/script/syntaxBalance.js';
 import {zod} from '../third_party/index.js';
-import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
@@ -94,90 +90,45 @@ export const evaluateScript = definePageTool({
     timeoutMs: browserTimeoutSchema('脚本执行超时（毫秒，默认 30000）。'),
   },
   handler: async (request, response, toolContext) => {
-    const desiredContext = (request.params.context ?? 'page') as DesiredContext;
-    const explicitFrameId = request.params.frameId;
-    const allowAnyFrame = request.params.allowAnyFrame ?? false;
-    const filePath = request.params.filePath;
     const timeoutMs = request.params.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT;
     const format: ScriptFormat = request.params.format ?? 'function';
-    const uidArgs = request.params.args;
-    const dialogAction = request.params.dialogAction;
-    const waitForStableDom = request.params.waitForStableDom;
-
-    if (format === 'script' && uidArgs && uidArgs.length > 0) {
-      throw createToolError(
-        ErrorCodes.VALIDATION,
-        'args cannot be used when format is "script".',
-        {toolName: 'evaluate_script'},
-      );
-    }
-
-    const functionCode = await resolveScriptSource(
-      request.params.function,
-      request.params.sourcePath,
-    );
-
-    const syntaxIssue = checkScriptSyntaxBalance(functionCode);
-    if (syntaxIssue) {
-      throw createToolError(
-        ErrorCodes.VALIDATION,
-        `脚本未送入页面执行：${syntaxIssue.reason}。请先补全 function 体后再调用 evaluate_script，不要逐字符重试。CLI 中的复杂或多行脚本请改用 --file <script.js> 或 --sourcePath <path>，或通过 --stdin 传入 JSON 参数。`,
-        {toolName: 'evaluate_script'},
-      );
-    }
-
-    const ctx = request.page;
-    const executeEval = (signal: AbortSignal) =>
-      withDebuggerTrapBypass(ctx, async () => {
-        const evalRequest = {
-          signal,
-          functionCode,
-          format,
-          uidArgs,
-          desiredContext,
-          explicitFrameId,
-          allowAnyFrame,
-          filePath,
-          timeoutMs,
-        };
-        const saveFile = toolContext.saveFile
-          ? (data: Uint8Array, target: string) =>
-              toolContext.saveFile(data, target)
-          : undefined;
-
-        signal?.throwIfAborted();
-        if (!uidArgs?.length) {
-          const outcome = await runOnDebuggerContext(
-            ctx,
-            evalRequest,
-            saveFile,
-          );
-          if (outcome.outcome === 'handled') {
-            response.emit({
-              kind: 'script',
-              ...outcome.output,
-            });
-            return;
-          }
-        }
-        const output = await runOnFrame(ctx, evalRequest, saveFile);
-        response.emit({
-          kind: 'script',
-          ...output,
-        });
-      });
-
-    const waitResult = await request.page.waitForEventsAfterAction(
-      executeEval,
+    const saveFile = toolContext.saveFile
+      ? (data: Uint8Array, target: string) =>
+          toolContext.saveFile!(data, target)
+      : undefined;
+    const output = await evaluatePageScript(
+      request.page,
+      {
+        ...request.params,
+        functionCode: request.params.function ?? '',
+        format,
+        desiredContext: (request.params.context ?? 'page') as DesiredContext,
+        explicitFrameId: request.params.frameId,
+        allowAnyFrame: request.params.allowAnyFrame ?? false,
+        filePath: request.params.filePath,
+        timeoutMs,
+        uidArgs: request.params.args,
+        signal: request.signal,
+      },
       {
         signal: request.signal,
-        timeout: timeoutMs,
-        waitForStableDom: Boolean(waitForStableDom),
-        trackDocumentNavigation: true,
-        handleDialog: dialogAction,
+        saveFile,
+        wrapExecution: async run => {
+          const waitResult = await request.page.waitForEventsAfterAction(
+            signal => withDebuggerTrapBypass(request.page, () => run(signal)),
+            {
+              signal: request.signal,
+              timeout: timeoutMs,
+              waitForStableDom: Boolean(request.params.waitForStableDom),
+              trackDocumentNavigation: true,
+              handleDialog: request.params.dialogAction,
+            },
+          );
+          if (waitResult) response.attachWaitForResult?.(waitResult);
+        },
       },
     );
-    if (waitResult) response.attachWaitForResult?.(waitResult);
+    response.emit({kind: 'script', ...output});
   },
 });
 

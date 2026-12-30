@@ -7,7 +7,7 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import {materializeResponseIntent} from '../../../src/worker/ToolResponse.js';
-import {evaluateScriptFn} from '../../../src/modules/script/ScriptEvaluator.js';
+import {evaluatePageScript} from '../../../src/modules/script/ScriptEvaluator.js';
 import {evaluateScript as evaluateScriptTool} from '../../../src/tools/script.js';
 import {ToolError} from '../../../src/utils/errors.js';
 
@@ -108,9 +108,15 @@ describe('evaluate_script callback path', () => {
       evaluate: async callback => callback(fn),
     };
 
-    const result = await evaluateScriptFn(
-      page as unknown as Parameters<typeof evaluateScriptFn>[0],
-      '() => ({ ok: true })',
+    const result = await evaluatePageScript(
+      {getSelectedFrameOrNull: () => page as unknown as FrameLike} as any,
+      {
+        functionCode: '() => ({ ok: true })',
+        format: 'function',
+        desiredContext: 'page',
+        allowAnyFrame: false,
+        timeoutMs: 30000,
+      },
     );
 
     assert.equal(result.success, true);
@@ -130,9 +136,15 @@ describe('evaluate_script callback path', () => {
       evaluate: async callback => callback('page title'),
     };
 
-    const result = await evaluateScriptFn(
-      page as unknown as Parameters<typeof evaluateScriptFn>[0],
-      'document.title',
+    const result = await evaluatePageScript(
+      {getSelectedFrameOrNull: () => page as unknown as FrameLike} as any,
+      {
+        functionCode: 'document.title',
+        format: 'function',
+        desiredContext: 'page',
+        allowAnyFrame: false,
+        timeoutMs: 30000,
+      },
     );
 
     assert.equal(result.success, true);
@@ -150,9 +162,15 @@ describe('evaluate_script callback path', () => {
       evaluate: async callback => callback({ok: true}),
     };
 
-    const result = await evaluateScriptFn(
-      page as unknown as Parameters<typeof evaluateScriptFn>[0],
-      '(() => ({ok: true}))()',
+    const result = await evaluatePageScript(
+      {getSelectedFrameOrNull: () => page as unknown as FrameLike} as any,
+      {
+        functionCode: '(() => ({ok: true}))()',
+        format: 'function',
+        desiredContext: 'page',
+        allowAnyFrame: false,
+        timeoutMs: 30000,
+      },
     );
 
     assert.equal(result.success, true);
@@ -352,6 +370,14 @@ describe('evaluate_script callback path', () => {
       getClient: () => ({
         send: async (method: string, params?: Record<string, unknown>) => {
           calls.push({method, params});
+          if (method === 'Page.getFrameTree') {
+            return {
+              frameTree: {
+                frame: {id: 'frame-1'},
+                childFrames: [{frame: {id: 'frame-2'}}],
+              },
+            };
+          }
           return {
             result: {
               value: '{"frame":"two"}',
@@ -372,7 +398,8 @@ describe('evaluate_script callback path', () => {
 
     assert.equal(result.success, true);
     assert.equal(result.result, '{"frame":"two"}');
-    assert.equal(calls[0]?.params?.contextId, 22);
+    const evaluateCall = calls.find(call => call.method === 'Runtime.evaluate');
+    assert.equal(evaluateCall?.params?.contextId, 22);
   });
 
   it('fails instead of falling back when debugger context lookup throws', async () => {
