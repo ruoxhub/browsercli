@@ -24,6 +24,13 @@ export interface SnapshotNode {
   shadowRootType?: string;
   computedStyles: Record<string, string>;
   inIframe: boolean;
+  nodeType?: number;
+  isSensitive?: boolean;
+  inputValue?: string;
+  hasInputValue?: boolean;
+  checked?: boolean;
+  paintOrder?: number;
+  frameId?: string;
 }
 
 export const REQUIRED_COMPUTED_STYLES = [
@@ -32,6 +39,15 @@ export const REQUIRED_COMPUTED_STYLES = [
   'opacity',
   'cursor',
 ] as const;
+export const VOM_COMPUTED_STYLES = [
+  ...REQUIRED_COMPUTED_STYLES,
+  'position',
+  'pointer-events',
+] as const;
+export interface SnapshotReadOptions {
+  computedStyles?: readonly string[];
+  includePaintOrder?: boolean;
+}
 
 const INTERACTIVE_TAGS = new Set([
   'button',
@@ -67,6 +83,7 @@ interface RareData<T> {
 export interface RawSnapshot {
   strings?: string[];
   documents?: Array<{
+    frameId?: number;
     nodes?: {
       parentIndex?: number[];
       nodeType?: number[];
@@ -79,7 +96,12 @@ export interface RawSnapshot {
       inputValue?: RareData<number>;
       shadowRootType?: RareData<number>;
     };
-    layout?: {nodeIndex?: number[]; bounds?: number[][]; styles?: number[][]};
+    layout?: {
+      nodeIndex?: number[];
+      bounds?: number[][];
+      styles?: number[][];
+      paintOrders?: number[];
+    };
     scrollOffsetX?: number;
     scrollOffsetY?: number;
   }>;
@@ -234,6 +256,23 @@ export function parseSnapshot(raw: RawSnapshot): SnapshotNode[] {
         shadowRootType: shadowTypes.get(i),
         computedStyles,
         inIframe: docIdx > 0,
+        nodeType,
+        isSensitive: sensitive,
+        ...(sensitive
+          ? {
+              hasInputValue: Boolean(
+                textVals.get(i) ?? inputVals.get(i) ?? attributes.value,
+              ),
+            }
+          : {}),
+        ...(!sensitive && live ? {inputValue: live} : {}),
+        ...(attributes.checked !== undefined ? {checked: true} : {}),
+        ...(li !== undefined && layout.paintOrders?.[li] !== undefined
+          ? {paintOrder: layout.paintOrders[li]}
+          : {}),
+        ...(doc.frameId !== undefined
+          ? {frameId: str(doc.frameId, strings)}
+          : {}),
       });
     }
   });
@@ -291,11 +330,18 @@ export function parseSnapshotGraph(raw: RawSnapshot): SnapshotDomGraph {
 /**
  * 读取一次 DOMSnapshot 并保留父子索引；仅在存在 hint 候选时由快照管理器调用。
  */
-export async function readSnapshotGraph(client: {
-  send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
-}): Promise<SnapshotDomGraph> {
+export async function readSnapshotGraph(
+  client: {
+    send: (
+      method: string,
+      params?: Record<string, unknown>,
+    ) => Promise<unknown>;
+  },
+  options: SnapshotReadOptions = {},
+): Promise<SnapshotDomGraph> {
   const raw = await client.send('DOMSnapshot.captureSnapshot', {
-    computedStyles: [...REQUIRED_COMPUTED_STYLES],
+    computedStyles: [...(options.computedStyles ?? REQUIRED_COMPUTED_STYLES)],
+    ...(options.includePaintOrder ? {includePaintOrder: true} : {}),
   });
   return parseSnapshotGraph(raw as unknown as RawSnapshot);
 }

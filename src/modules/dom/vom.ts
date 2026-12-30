@@ -59,6 +59,102 @@ export interface VomScene {
 export interface VomOptions {
   maxDepth?: number;
 }
+export interface SnapshotGraphLike {
+  nodes: Array<{
+    backendNodeId: number;
+    tagName: string;
+    text: string;
+    isVisible: boolean;
+    isInteractive: boolean;
+    bounds?: {x: number; y: number; width: number; height: number};
+    computedStyles: Record<string, string>;
+    attributes: Record<string, string>;
+    nodeType?: number;
+    isSensitive?: boolean;
+    hasInputValue?: boolean;
+    inputValue?: string;
+    checked?: boolean;
+    paintOrder?: number;
+    frameId?: string;
+  }>;
+  parentByBackendNodeId: Map<number, number>;
+}
+export interface VomProjectionOptions {
+  viewport: Viewport;
+  rootFrameId?: string;
+}
+const implicitRole = (
+  tag: string,
+  attrs: Record<string, string>,
+): string | undefined => {
+  const t = tag.toLowerCase();
+  if (attrs.role) return attrs.role;
+  if (t === 'textarea') return 'textbox';
+  if (t === 'select') return 'combobox';
+  if (t === 'button') return 'button';
+  if (t === 'a' && attrs.href !== undefined) return 'link';
+  if (t === 'input') {
+    const type = (attrs.type ?? 'text').toLowerCase();
+    if (type === 'checkbox') return 'checkbox';
+    if (type === 'radio') return 'radio';
+    if (type === 'search') return 'searchbox';
+    if (['button', 'submit', 'reset'].includes(type)) return 'button';
+    return 'textbox';
+  }
+  return undefined;
+};
+export function snapshotGraphToVomScene(
+  graph: SnapshotGraphLike,
+  options: VomProjectionOptions,
+): VomScene {
+  const visible = new Set(
+    graph.nodes.filter(n => n.isVisible).map(n => n.backendNodeId),
+  );
+  const parentFor = (id: number): number | null => {
+    let p = graph.parentByBackendNodeId.get(id);
+    while (p !== undefined && !visible.has(p))
+      p = graph.parentByBackendNodeId.get(p);
+    return p ?? null;
+  };
+  const nodes: VomNode[] = [];
+  for (const n of graph.nodes) {
+    if (!visible.has(n.backendNodeId)) continue;
+    const role = implicitRole(n.tagName, n.attributes);
+    if (!role && !n.text && !n.isInteractive) continue;
+    const sensitive = n.isSensitive === true;
+    const name = sensitive
+      ? n.hasInputValue
+        ? '•••'
+        : '[empty]'
+      : n.inputValue || n.text || n.attributes['aria-label'] || undefined;
+    nodes.push({
+      id: n.backendNodeId,
+      parentId: parentFor(n.backendNodeId),
+      backendNodeId: n.backendNodeId,
+      frameId: n.frameId,
+      role,
+      name,
+      text: sensitive ? '' : n.text,
+      tag: n.tagName,
+      rect: n.bounds
+        ? {x: n.bounds.x, y: n.bounds.y, w: n.bounds.width, h: n.bounds.height}
+        : null,
+      paintOrder: n.paintOrder ?? 0,
+      position: n.computedStyles.position ?? 'static',
+      pointerEvents: n.computedStyles['pointer-events'] ?? 'auto',
+      cursor: n.computedStyles.cursor,
+      clickable: n.isInteractive,
+      sensitive,
+      inputState: sensitive
+        ? n.hasInputValue
+          ? 'filled'
+          : 'empty'
+        : undefined,
+      checked: n.checked,
+    });
+  }
+  return {viewport: options.viewport, nodes, rootFrameId: options.rootFrameId};
+}
 export interface VomRef {
   ref: string;
   backendNodeId: number;
