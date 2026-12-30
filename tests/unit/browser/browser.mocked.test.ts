@@ -6,6 +6,10 @@
 import assert from 'node:assert';
 import {createWriteStream} from 'node:fs';
 import fs from 'node:fs';
+import http from 'node:http';
+import type {AddressInfo} from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import {afterEach, beforeEach, describe, it} from 'node:test';
 
 import {chromium, firefox} from 'patchright';
@@ -15,11 +19,7 @@ import {
   parseConfigFileContent,
   SessionConfig,
 } from '../../../src/config/SessionConfig.js';
-import {
-  BrowserManager,
-  launch,
-  resolveAutoConnectTarget,
-} from '../../../src/modules/browser/index.js';
+import {BrowserManager, launch} from '../../../src/modules/browser/index.js';
 import {
   StealthScripts2025,
   type StealthReport,
@@ -265,36 +265,6 @@ describe('browser.ts mocked', () => {
     assert.strictEqual(manager.getContext(), isolatedContext as never);
   });
 
-  it('resolveAutoConnectTarget picks the first reachable devtools endpoint', async () => {
-    const calls: string[] = [];
-    const result = await resolveAutoConnectTarget({
-      candidates: ['http://127.0.0.1:9222', 'http://127.0.0.1:9223'],
-      fetchImpl: async (input: string | URL | globalThis.Request) => {
-        const url = String(input);
-        calls.push(url);
-        if (url.includes('9222')) {
-          throw new Error('refused');
-        }
-        return {
-          ok: true,
-          json: async () => ({
-            Browser: 'Chrome/133',
-            webSocketDebuggerUrl: 'ws://127.0.0.1:9223/devtools/browser/abc',
-          }),
-        } as Response;
-      },
-    });
-
-    assert.deepStrictEqual(calls, [
-      'http://127.0.0.1:9222/json/version',
-      'http://127.0.0.1:9223/json/version',
-    ]);
-    assert.deepStrictEqual(result, {
-      browserURL: 'http://127.0.0.1:9223',
-      wsEndpoint: 'ws://127.0.0.1:9223/devtools/browser/abc',
-    });
-  });
-
   it('launchBrowser handles success path and failure wrapping', async () => {
     const manager = new BrowserManager({
       isolated: true,
@@ -528,73 +498,112 @@ describe('browser.ts mocked', () => {
     assert.strictEqual(injectCount, 2);
   });
 
-  it('connectToRemoteBrowser falls back to DevToolsActivePort wsPath when /json/version returns 404', async () => {
-    // Chrome 144+ / 147+ 在 chrome://inspect/#remote-debugging (Way 1) 模式下
-    // 故意禁用 HTTP /json/* 发现端点——该端点会一直返回 404，但 DevToolsActivePort
-    // 文件里写下的 ws path 仍可直连。这是那次报错的根因：必须能从 404 恢复到 ws。
-    const originalFetch = globalThis.fetch;
-    const originalReadFileSync = fs.readFileSync;
-    const wsPath = '/devtools/browser/abc-uuid';
-    const port = 53687;
-    globalThis.fetch = (async (input: string | URL | globalThis.Request) => {
-      const url = String(input);
-      assert.ok(url.endsWith('/json/version'), `unexpected fetch url ${url}`);
-      return {
-        ok: false,
-        status: 404,
-        statusText: 'Not Found',
-        json: async () => ({}),
-      } as Response;
-    }) as typeof fetch;
-    fs.readFileSync = ((p: fs.PathOrFileDescriptor) => {
-      if (String(p).endsWith('DevToolsActivePort')) {
-        return `${port}\n${wsPath}\n`;
-      }
-      throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'});
-    }) as typeof fs.readFileSync;
-
+  it('connectToRemoteBrowser reuses a live DevToolsActivePort after HTTP 404', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browsercli-'));
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>(resolve =>
+      server.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const wsPath = '/devtools/browser/from-file';
+    fs.writeFileSync(
+      path.join(dir, 'DevToolsActivePort'),
+      String(port) + '\n' + wsPath + '\n',
+    );
+    const manager = new BrowserManager({
+      browserURL: 'http://127.0.0.1:' + port,
+      userDataDir: dir,
+    });
+    let captured: string | undefined;
+    chromium.connectOverCDP = (async (endpoint: string) => {
+      captured = endpoint;
+      return {contexts: () => [], on: () => undefined} as never;
+    }) as typeof chromium.connectOverCDP;
     try {
-      const manager = new BrowserManager({
-        browserURL: `http://127.0.0.1:${port}`,
-        isolated: true,
-        headless: true,
-      });
+      await (manager as unknown as BrowserManagerLike).connectToRemoteBrowser();
+      assert.strictEqual(captured, 'ws://127.0.0.1:' + port + wsPath);
+    } finally {
+      await manager.close();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
 
-      let capturedEndpoint: string | undefined;
-      const browser: BrowserLike = {
-        connected: true,
-        contexts: () => [{pages: () => []}],
-        version: () => 'Chrome/144.0.0.0',
-        on: () => undefined,
-        pages: async () => [],
-        close: async () => undefined,
-      };
-      chromium.connectOverCDP = (async (endpoint: string) => {
-        capturedEndpoint = endpoint;
-        return browser as unknown as Awaited<
-          ReturnType<typeof chromium.connectOverCDP>
-        >;
-      }) as typeof chromium.connectOverCDP;
-
-      const connected = await (
-        manager as unknown as BrowserManagerLike
-      ).connectToRemoteBrowser();
-      assert.strictEqual(connected, browser);
-      assert.ok(
-        capturedEndpoint?.startsWith('ws://'),
-        `expected ws:// endpoint, got ${capturedEndpoint}`,
+  it('connectToRemoteBrowser preserves a custom HTTP WebSocket endpoint', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browsercli-'));
+    const server = http.createServer((_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/from-http',
+        }),
       );
-      assert.ok(
-        capturedEndpoint?.endsWith(wsPath),
-        `expected endpoint to end with ${wsPath}, got ${capturedEndpoint}`,
-      );
-      assert.ok(
-        capturedEndpoint?.includes(String(port)),
-        `expected endpoint to mention port ${port}, got ${capturedEndpoint}`,
+    });
+    await new Promise<void>(resolve =>
+      server.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const wsPath = '/devtools/browser/from-file';
+    fs.writeFileSync(
+      path.join(dir, 'DevToolsActivePort'),
+      String(port) + '\n' + wsPath + '\n',
+    );
+    const manager = new BrowserManager({
+      browserURL: 'http://127.0.0.1:' + port,
+      userDataDir: dir,
+    });
+    let captured: string | undefined;
+    chromium.connectOverCDP = (async (endpoint: string) => {
+      captured = endpoint;
+      return {contexts: () => [], on: () => undefined} as never;
+    }) as typeof chromium.connectOverCDP;
+    try {
+      await (manager as unknown as BrowserManagerLike).connectToRemoteBrowser();
+      assert.strictEqual(
+        captured,
+        'ws://127.0.0.1:1/devtools/browser/from-http',
       );
     } finally {
-      globalThis.fetch = originalFetch;
-      fs.readFileSync = originalReadFileSync;
+      await manager.close();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('connectToRemoteBrowser falls back from default 9222 to a live active port', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browsercli-'));
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>(resolve =>
+      server.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (server.address() as AddressInfo).port;
+    const wsPath = '/devtools/browser/from-file';
+    fs.writeFileSync(
+      path.join(dir, 'DevToolsActivePort'),
+      String(port) + '\n' + wsPath + '\n',
+    );
+    const manager = new BrowserManager({
+      browserURL: 'http://127.0.0.1:9222',
+      userDataDir: dir,
+    });
+    let captured: string | undefined;
+    chromium.connectOverCDP = (async (endpoint: string) => {
+      captured = endpoint;
+      return {contexts: () => [], on: () => undefined} as never;
+    }) as typeof chromium.connectOverCDP;
+    try {
+      await (manager as unknown as BrowserManagerLike).connectToRemoteBrowser();
+      assert.strictEqual(captured, 'ws://127.0.0.1:' + port + wsPath);
+    } finally {
+      await manager.close();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(dir, {recursive: true, force: true});
     }
   });
 
@@ -635,98 +644,6 @@ describe('browser.ts mocked', () => {
     }
   });
 
-  it('resolveAutoConnectTarget synthesises a ws endpoint from DevToolsActivePort on 404', async () => {
-    // resolveAutoConnectTarget 的兜底：当 discoverChromeDebugPort 拿到端口但
-    // /json/version 404 时，必须从 DevToolsActivePort 读出 wsPath 并返回。
-    const originalReadFileSync = fs.readFileSync;
-    const port = 9333;
-    const wsPath = '/devtools/browser/resolved-uuid';
-    fs.readFileSync = ((p: fs.PathOrFileDescriptor) => {
-      if (String(p).endsWith('DevToolsActivePort')) {
-        return `${port}\n${wsPath}\n`;
-      }
-      throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'});
-    }) as typeof fs.readFileSync;
-
-    try {
-      const result = await resolveAutoConnectTarget({
-        candidates: [`http://127.0.0.1:${port}`],
-        fetchImpl: async () =>
-          ({
-            ok: false,
-            status: 404,
-            statusText: 'Not Found',
-            json: async () => ({}),
-          }) as Response,
-      });
-
-      // candidates 模式下走 probeCandidates：fetch 404 → 返回 undefined。
-      // 验证在没有 candidates 的"自动发现"路径上，readDevToolsActivePort 兜底生效。
-      assert.strictEqual(result, undefined);
-
-      // 直接验证导出 readDevToolsActivePort 自身在 stub 后的行为。
-      const {readDevToolsActivePort} =
-        await import('../../../src/modules/browser/browser-discovery.js');
-      const active = readDevToolsActivePort();
-      assert.deepStrictEqual(active, {port, wsPath});
-    } finally {
-      fs.readFileSync = originalReadFileSync;
-    }
-  });
-
-  it('connectToRemoteBrowser handles unadorned host:port without protocol', async () => {
-    // 场景：用户从 chrome://inspect/#remote-debugging 直接复制 "127.0.0.1:53687"
-    const originalFetch = globalThis.fetch;
-    const originalReadFileSync = fs.readFileSync;
-    const wsPath = '/devtools/browser/abc-inspect-uuid';
-    const port = 53687;
-    globalThis.fetch = (async () => ({
-      ok: false,
-      status: 404,
-      statusText: 'Not Found',
-      json: async () => ({}),
-    })) as unknown as typeof fetch;
-    fs.readFileSync = ((p: fs.PathOrFileDescriptor) => {
-      if (String(p).endsWith('DevToolsActivePort')) {
-        return `${port}\n${wsPath}\n`;
-      }
-      throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'});
-    }) as typeof fs.readFileSync;
-
-    try {
-      const manager = new BrowserManager({
-        browserURL: `127.0.0.1:${port}`, // 无 http:// 前缀
-        isolated: true,
-        headless: true,
-      });
-
-      let capturedEndpoint: string | undefined;
-      const browser: BrowserLike = {
-        connected: true,
-        contexts: () => [{pages: () => []}],
-        version: () => 'Chrome/152.0.0.0',
-        on: () => undefined,
-        pages: async () => [],
-        close: async () => undefined,
-      };
-      chromium.connectOverCDP = (async (endpoint: string) => {
-        capturedEndpoint = endpoint;
-        return browser as unknown as Awaited<
-          ReturnType<typeof chromium.connectOverCDP>
-        >;
-      }) as typeof chromium.connectOverCDP;
-
-      const connected = await (
-        manager as unknown as BrowserManagerLike
-      ).connectToRemoteBrowser();
-      assert.strictEqual(connected, browser);
-      assert.strictEqual(capturedEndpoint, `ws://127.0.0.1:${port}${wsPath}`);
-    } finally {
-      globalThis.fetch = originalFetch;
-      fs.readFileSync = originalReadFileSync;
-    }
-  });
-
   it('connectToRemoteBrowser does not leak uncaughtException listener on failure', async () => {
     // 场景：连接反复失败，不应产生 EventEmitter memory leak
     const beforeListeners = process.listenerCount('uncaughtException');
@@ -761,60 +678,6 @@ describe('browser.ts mocked', () => {
     }
   });
 
-  it('connectToRemoteBrowser falls back to DevToolsActivePort when 9222 is connection-refused', async () => {
-    // 场景：配置了默认的 9222，但 Chrome 在 chrome://inspect/#remote-debugging 分配了动态端口
-    const originalFetch = globalThis.fetch;
-    const originalReadFileSync = fs.readFileSync;
-    const activePort = 53687;
-    const wsPath = '/devtools/browser/dynamic-port-uuid';
-
-    globalThis.fetch = (async () => {
-      throw new Error('connect ECONNREFUSED 127.0.0.1:9222');
-    }) as unknown as typeof fetch;
-
-    fs.readFileSync = ((p: fs.PathOrFileDescriptor) => {
-      if (String(p).endsWith('DevToolsActivePort')) {
-        return `${activePort}\n${wsPath}\n`;
-      }
-      throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'});
-    }) as typeof fs.readFileSync;
-
-    try {
-      const manager = new BrowserManager({
-        browserURL: 'http://127.0.0.1:9222',
-        isolated: true,
-        headless: true,
-      });
-
-      let capturedEndpoint: string | undefined;
-      const browser: BrowserLike = {
-        connected: true,
-        contexts: () => [{pages: () => []}],
-        version: () => 'Chrome/152.0.0.0',
-        on: () => undefined,
-        pages: async () => [],
-        close: async () => undefined,
-      };
-      chromium.connectOverCDP = (async (endpoint: string) => {
-        capturedEndpoint = endpoint;
-        return browser as unknown as Awaited<
-          ReturnType<typeof chromium.connectOverCDP>
-        >;
-      }) as typeof chromium.connectOverCDP;
-
-      const connected = await (
-        manager as unknown as BrowserManagerLike
-      ).connectToRemoteBrowser();
-      assert.strictEqual(connected, browser);
-      assert.strictEqual(
-        capturedEndpoint,
-        `ws://127.0.0.1:${activePort}${wsPath}`,
-      );
-    } finally {
-      globalThis.fetch = originalFetch;
-      fs.readFileSync = originalReadFileSync;
-    }
-  });
   it('does NOT fall back to a stale DevToolsActivePort when the configured port differs', async () => {
     // 回归：配置了 browserURL=127.0.0.1:19222，但本机 DevToolsActivePort 里残留着
     // 一个早已关闭的端口（例如上一次运行留下的 53687）。旧实现在

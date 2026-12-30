@@ -27,12 +27,7 @@ import {
   launchBrowserProcess as spawnBrowserProcess,
   waitForBrowserReady,
 } from './browser-detect.js';
-import {
-  findActiveDevToolsPort,
-  getDevToolsActivePortPaths,
-  readDevToolsActivePort,
-  resolveAutoConnectTarget,
-} from './browser-discovery.js';
+import {resolveBrowserEndpoint} from './browser-discovery.js';
 import {
   resolveEngine,
   resolveLaunchChannel,
@@ -52,13 +47,6 @@ import {setupCloak} from './cloak.js';
  * @see AGENTS.md — 反检测分层架构
  */
 
-// Re-export for backward compatibility
-export {
-  resolveAutoConnectTarget,
-  findActiveDevToolsPort,
-  readDevToolsActivePort,
-  getDevToolsActivePortPaths,
-};
 export type {BrowserManagerConfig, Channel};
 
 export function isPatchrightDetachedFrameError(error: unknown): boolean {
@@ -168,16 +156,6 @@ function wrapAlreadyRunningError(
     );
   }
   return null;
-}
-
-function normalizeBrowserUrl(url?: string): string | undefined {
-  if (!url) return undefined;
-  const trimmed = url.trim();
-  if (!trimmed) return undefined;
-  if (/^https?:\/\//i.test(trimmed) || /^wss?:\/\//i.test(trimmed)) {
-    return trimmed;
-  }
-  return `http://${trimmed}`;
 }
 
 /**
@@ -386,170 +364,14 @@ export class BrowserManager {
   }
 
   private async resolveConnectEndpoint(): Promise<string | undefined> {
-    if (this.config.wsEndpoint) {
-      const ws = normalizeBrowserUrl(this.config.wsEndpoint);
-      if (ws) return ws.startsWith('http') ? ws.replace(/^http/, 'ws') : ws;
-    }
-    if (this.config.autoConnect) {
-      const active = await findActiveDevToolsPort({
-        userDataDir: this.config.userDataDir,
-      });
-      if (active) {
-        logger.debug(
-          `[resolveConnectEndpoint] autoConnect 发现活跃 DevTools 端口: ${active.port}`,
-        );
-        return `ws://127.0.0.1:${active.port}${active.wsPath}`;
-      }
-      const autoTarget = await resolveAutoConnectTarget({
-        userDataDir: this.config.userDataDir,
-      });
-      if (autoTarget?.wsEndpoint) return autoTarget.wsEndpoint;
-      if (autoTarget?.browserURL) {
-        const fb = await this.buildDevToolsActivePortFallback(
-          autoTarget.browserURL,
-        );
-        return fb || autoTarget.browserURL;
-      }
-    }
-    const versionInfo = await this.fetchVersionInfo();
-    if (versionInfo.webSocketDebuggerUrl) {
-      return versionInfo.webSocketDebuggerUrl;
-    }
-    const rawUrl = this.config.browserURL || this.config.remoteDebuggingUrl;
-    const fallback = await this.buildDevToolsActivePortFallback(rawUrl);
-    if (fallback) {
-      return fallback;
-    }
-    return normalizeBrowserUrl(rawUrl);
-  }
-
-  private async fetchVersionInfo(): Promise<{
-    webSocketDebuggerUrl?: string;
-    Browser?: string;
-    'Protocol-Version'?: string;
-  }> {
-    const rawUrl = this.config.browserURL || this.config.remoteDebuggingUrl;
-    const browserURL = normalizeBrowserUrl(rawUrl);
-    if (!browserURL) {
-      return {};
-    }
-
-    if (/^wss?:\/\//i.test(browserURL)) {
-      return {webSocketDebuggerUrl: browserURL};
-    }
-
-    // 显式配置的端口（非 9222 默认）代表用户的明确意图，不得被
-    // DevToolsActivePort 里的残留端口顶替。9222 与"未写端口"仍视为自动发现。
-    const explicitPort = (() => {
-      try {
-        const parsed = new URL(browserURL);
-        return parsed.port ? Number(parsed.port) : 0;
-      } catch {
-        return 0;
-      }
-    })();
-    const hasExplicitPort = explicitPort > 0 && explicitPort !== 9222;
-
-    try {
-      const response = await fetch(`${browserURL}/json/version`);
-      if (!response.ok) {
-        logger.debug(
-          'Warning: /json/version returned non-OK status:',
-          response.status,
-        );
-        // Chrome 144+/147+ 在 Way 1（chrome://inspect/#remote-debugging）
-        // 模式下禁用了 HTTP /json/* 发现端点——它仍把端口与 ws path 写到
-        // DevToolsActivePort。读文件兜底合成 ws:// 端点，让 Playwright
-        // 不再做二次 /json/version 探测。这是 Way 1 模式能跑通 cdp 的关键。
-        const fallback = await this.buildDevToolsActivePortFallback(browserURL);
-        if (fallback) {
-          logger.debug(
-            `[fetchVersionInfo] falling back to DevToolsActivePort wsPath: ${fallback}`,
-          );
-          return {webSocketDebuggerUrl: fallback};
-        }
-        return {};
-      }
-      const versionInfo = (await response.json()) as {
-        Browser?: string;
-        'Protocol-Version'?: string;
-        webSocketDebuggerUrl?: string;
-      };
-      logger.debug('Browser version info:', {
-        browser: versionInfo.Browser,
-        protocolVersion: versionInfo['Protocol-Version'],
-      });
-      return versionInfo;
-    } catch (err) {
-      logger.debug('Warning: Could not fetch browser version:', err);
-      const fallback = await this.buildDevToolsActivePortFallback(browserURL);
-      if (fallback) {
-        logger.debug(
-          `[fetchVersionInfo] falling back to DevToolsActivePort wsPath after error: ${fallback}`,
-        );
-        return {webSocketDebuggerUrl: fallback};
-      }
-      // 如果配置的端口连接失败（如历史动态端口已变），且本地存在有效的 DevToolsActivePort，优雅回退到当前活动的 ws 端点。
-      //
-      // 仅限于「没有显式配置端口」的情形（自动发现）。用户显式给了
-      // browserURL/remoteDebuggingUrl 时绝不回退：那些 profile 文件里的端口
-      // 常常是上一次运行留下的残留值，跟着它走会把连接导向一个
-      // 已经关闭的端点，报出与被配置端口毫无关系的 ECONNREFUSED，而用户配置
-      // 的端口根本没被尝试过。
-      if (!hasExplicitPort) {
-        const activeFallback = await this.buildDevToolsActivePortFallback();
-        if (activeFallback) {
-          logger.debug(
-            `[fetchVersionInfo] configured URL unreachable, falling back to active DevToolsActivePort wsPath: ${activeFallback}`,
-          );
-          return {webSocketDebuggerUrl: activeFallback};
-        }
-      }
-      return {};
-    }
-  }
-
-  /**
-   * Build a `ws://127.0.0.1:<port><wsPath>` endpoint from the local Chrome
-   * profile's `DevToolsActivePort` file.
-   */
-  private async buildDevToolsActivePortFallback(
-    browserURL?: string,
-  ): Promise<string | null> {
-    let urlPort = 0;
-    if (browserURL) {
-      const normalized = normalizeBrowserUrl(browserURL);
-      if (normalized) {
-        try {
-          const parsed = new URL(normalized);
-          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-            urlPort = parsed.port ? Number(parsed.port) : 9222;
-          }
-        } catch {
-          urlPort = 0;
-        }
-      }
-    }
-
-    // 优先通过 TCP 探活查找精确匹配 urlPort（或任意活跃端口，当未指定具体端口时）
-    const active = await findActiveDevToolsPort({
+    const target = await resolveBrowserEndpoint({
+      wsEndpoint: this.config.wsEndpoint,
+      browserURL: this.config.browserURL,
+      remoteDebuggingUrl: this.config.remoteDebuggingUrl,
+      autoConnect: this.config.autoConnect,
       userDataDir: this.config.userDataDir,
-      expectedPort: urlPort > 0 ? urlPort : undefined,
     });
-    if (active && active.port && active.wsPath) {
-      return `ws://127.0.0.1:${active.port}${active.wsPath}`;
-    }
-
-    // 测试模式或离线兜底：使用 readDevToolsActivePort
-    const staticActive = readDevToolsActivePort(
-      this.config.userDataDir,
-      urlPort > 0 ? urlPort : undefined,
-    );
-    if (staticActive && staticActive.port && staticActive.wsPath) {
-      return `ws://127.0.0.1:${staticActive.port}${staticActive.wsPath}`;
-    }
-
-    return null;
+    return target?.endpoint;
   }
 
   private async configureRemoteViewport(): Promise<void> {

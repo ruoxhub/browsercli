@@ -5,10 +5,6 @@
  */
 
 export {
-  resolveAutoConnectTarget,
-  findActiveDevToolsPort,
-  readDevToolsActivePort,
-  getDevToolsActivePortPaths,
   launch,
   BrowserManager,
   isPatchrightDetachedFrameError,
@@ -27,3 +23,11 @@ export type {
   ScriptFailure,
   TargetSummary,
 } from './BrowserTargetInspector.js';
+
+export {resolveBrowserEndpoint, checkPort} from './browser-discovery.js';
+export type {
+  BrowserEndpointInput,
+  BrowserEndpointDeps,
+  BrowserEndpointTarget,
+  BrowserVersionInfo,
+} from './browser-discovery.js';

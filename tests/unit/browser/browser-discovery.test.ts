@@ -1,100 +1,122 @@
 /**
  * @license
- * Copyright 2026 Google LLC
+ * Copyright 2025 Google LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 import assert from 'node:assert';
 import fs from 'node:fs';
+import http from 'node:http';
+import type net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import {afterEach, describe, it} from 'node:test';
 
 import {
-  findActiveDevToolsPort,
   getDevToolsActivePortPaths,
-  readDevToolsActivePort,
-} from '../../../src/modules/browser/index.js';
+  resolveBrowserEndpoint,
+} from '../../../src/modules/browser/browser-discovery.js';
 
-describe('browser-discovery DevToolsActivePort probing', () => {
-  const originalReadFileSync = fs.readFileSync;
-
-  afterEach(() => {
-    fs.readFileSync = originalReadFileSync;
+describe('resolveBrowserEndpoint', () => {
+  const servers: Array<http.Server | net.Server> = [];
+  afterEach(async () => {
+    await Promise.all(
+      servers
+        .splice(0)
+        .map(
+          server => new Promise<void>(resolve => server.close(() => resolve())),
+        ),
+    );
   });
-
-  it('getDevToolsActivePortPaths respects custom userDataDir', () => {
-    const customDir = 'C:\\custom\\profile';
-    const paths = getDevToolsActivePortPaths(customDir);
-    assert.strictEqual(paths.length, 1);
-    assert.ok(paths[0].includes('DevToolsActivePort'));
-    assert.ok(paths[0].startsWith(customDir));
-  });
-
-  it('findActiveDevToolsPort filters by expectedPort and ignores non-matching files', async () => {
-    const files: Record<string, string> = {
-      'C:\\mock\\Chrome\\DevToolsActivePort':
-        '53687\n/devtools/browser/dead-uuid\n',
-      'C:\\mock\\Ego\\DevToolsActivePort':
-        '9222\n/devtools/browser/live-uuid\n',
-    };
-
-    fs.readFileSync = ((filePath: fs.PathOrFileDescriptor) => {
-      const p = String(filePath);
-      for (const [_key, _val] of Object.entries(files)) {
-        if (p.endsWith('DevToolsActivePort')) {
-          if (p.includes('Chrome'))
-            return files['C:\\mock\\Chrome\\DevToolsActivePort'];
-          if (
-            p.includes('Ego') ||
-            p.includes('Citro Labs') ||
-            p.includes('ego')
-          )
-            return files['C:\\mock\\Ego\\DevToolsActivePort'];
-        }
-      }
-      throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'});
-    }) as typeof fs.readFileSync;
-
-    // 不做 TCP 探活时，匹配 expectedPort=9222
-    const result = await findActiveDevToolsPort({
-      expectedPort: 9222,
-      checkLiveness: false,
+  it('normalizes explicit WebSocket endpoints and rejects malformed URLs', async () => {
+    const normalized = await resolveBrowserEndpoint({
+      wsEndpoint: '  ws://127.0.0.1:9222/devtools/browser/abc/  ',
     });
-
-    assert.ok(result);
-    assert.strictEqual(result.port, 9222);
-    assert.strictEqual(result.wsPath, '/devtools/browser/live-uuid');
+    assert.strictEqual(
+      normalized?.endpoint,
+      'ws://127.0.0.1:9222/devtools/browser/abc',
+    );
+    assert.strictEqual(
+      await resolveBrowserEndpoint({browserURL: 'http://[bad'}),
+      undefined,
+    );
   });
 
-  it('readDevToolsActivePort supports expectedPort filtering', () => {
-    fs.readFileSync = ((filePath: fs.PathOrFileDescriptor) => {
-      const p = String(filePath);
-      if (p.includes('Citro Labs') || p.includes('ego')) {
-        return '9222\n/devtools/browser/ego-uuid\n';
-      }
-      if (p.includes('Google') || p.includes('Chrome')) {
-        return '53687\n/devtools/browser/stale-uuid\n';
-      }
-      throw Object.assign(new Error('ENOENT'), {code: 'ENOENT'});
-    }) as typeof fs.readFileSync;
-
-    const matched = readDevToolsActivePort(undefined, 9222);
-    assert.ok(matched);
-    assert.strictEqual(matched.port, 9222);
-    assert.strictEqual(matched.wsPath, '/devtools/browser/ego-uuid');
+  it('preserves the HTTP webSocketDebuggerUrl', async () => {
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 200;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/from-http',
+        }),
+      );
+    });
+    servers.push(server);
+    await new Promise<void>(resolve =>
+      server.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (server.address() as net.AddressInfo).port;
+    const result = await resolveBrowserEndpoint({
+      candidates: ['http://127.0.0.1:' + port],
+    });
+    assert.strictEqual(result?.source, 'http-version');
+    assert.strictEqual(
+      result?.endpoint,
+      'ws://127.0.0.1:1/devtools/browser/from-http',
+    );
+  });
+  it('rejects an unreachable DevToolsActivePort record', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browsercli-'));
+    fs.writeFileSync(
+      path.join(dir, 'DevToolsActivePort'),
+      '9\\n/devtools/browser/stale\\n',
+    );
+    const result = await resolveBrowserEndpoint({
+      browserURL: 'http://127.0.0.1:19222',
+      userDataDir: dir,
+    });
+    assert.strictEqual(result?.source, 'browser-url-fallback');
+    fs.rmSync(dir, {recursive: true, force: true});
+  });
+  it('reuses a live DevToolsActivePort wsPath after HTTP 404', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browsercli-'));
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    servers.push(server);
+    await new Promise<void>(resolve =>
+      server.listen(0, '127.0.0.1', () => resolve()),
+    );
+    const port = (server.address() as net.AddressInfo).port;
+    fs.writeFileSync(
+      path.join(dir, 'DevToolsActivePort'),
+      String(port) + '\n/devtools/browser/from-file\n',
+    );
+    const result = await resolveBrowserEndpoint({
+      browserURL: 'http://127.0.0.1:' + port,
+      userDataDir: dir,
+    });
+    assert.strictEqual(result?.source, 'devtools-active-port');
+    assert.strictEqual(
+      result?.wsEndpoint,
+      'ws://127.0.0.1:' + port + '/devtools/browser/from-file',
+    );
   });
 
-  it('maps Windows LOCALAPPDATA to the WSL mount on Linux', t => {
-    if (process.platform !== 'linux') return;
+  it('maps Windows LOCALAPPDATA to WSL paths', () => {
     const original = process.env.LOCALAPPDATA;
-    t.after(() => {
+    process.env.LOCALAPPDATA = 'D:\\\\Users\\\\test-user\\\\AppData\\\\Local';
+    try {
+      assert.ok(
+        getDevToolsActivePortPaths().includes(
+          '/mnt/d/Users/test-user/AppData/Local/Google/Chrome/User Data/DevToolsActivePort',
+        ),
+      );
+    } finally {
       if (original === undefined) delete process.env.LOCALAPPDATA;
       else process.env.LOCALAPPDATA = original;
-    });
-    process.env.LOCALAPPDATA = 'D:\\Users\\test-user\\AppData\\Local';
-    const paths = getDevToolsActivePortPaths();
-    assert.ok(
-      paths.includes(
-        '/mnt/d/Users/test-user/AppData/Local/Google/Chrome/User Data/DevToolsActivePort',
-      ),
-    );
+    }
   });
 });
