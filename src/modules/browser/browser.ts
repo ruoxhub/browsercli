@@ -343,13 +343,17 @@ export class BrowserManager {
 
       await this.configureRemoteViewport();
       this.logBrowserVersion();
+      // Mark the connection before installing the disconnect handler. Remote
+      // debugging proxies can close the WebSocket immediately after the CDP
+      // handshake. That first close must enter the recovery path instead of
+      // being treated as a connection that never completed.
+      this.wasConnected = true;
       this.setupCrashDetection();
 
       if (this.config.useStealthScripts) {
         await this.injectStealth();
       }
 
-      this.wasConnected = true;
       this.onReconnected?.(this.browser, this.context);
 
       return this.browser;

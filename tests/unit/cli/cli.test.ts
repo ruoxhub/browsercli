@@ -433,6 +433,8 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
     let server: net.Server;
     let socketPath: string;
     let connectBody: Record<string, unknown>;
+    let transientBrowserConnectFailures = 0;
+    let browserConnectAttempts = 0;
 
     before(async () => {
       socketPath = makePipePath(crypto.randomBytes(8).toString('hex'), session);
@@ -450,9 +452,26 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
                 method: string;
                 params?: {body: Record<string, unknown>};
               };
-              if (msg.method === 'browser.connect')
+              if (msg.method === 'browser.connect') {
                 connectBody = msg.params!.body;
+                browserConnectAttempts++;
+                if (browserConnectAttempts <= transientBrowserConnectFailures) {
+                  sock.write(
+                    `${JSON.stringify({
+                      id: msg.id,
+                      error: {
+                        code: 'BROWSER_CONNECT_FAILED',
+                        message:
+                          'failed to connect browser: browserType.connectOverCDP: Timeout 10000ms exceeded',
+                      },
+                    })}\n`,
+                  );
+                  idx = buf.indexOf('\n');
+                  continue;
+                }
+              }
               const result =
+                msg.method === 'browser.connect' ||
                 msg.method === 'browser.status'
                   ? {connected: true, mode: 'launch', pages: 2}
                   : msg.method === 'stop'
@@ -551,6 +570,59 @@ describe('yargs CLI entry (chrome-devtools style)', () => {
         fs.readFileSync(explicit, 'utf8'),
         '{"channel":"dev","headless":false}',
       );
+    });
+
+    it('retries a transient CDP handshake timeout during start', async () => {
+      const retrySession = `retry-${process.pid}`;
+      const entry = path.join(daemonDir, 'retry-start.cjs');
+      fs.writeFileSync(
+        entry,
+        `
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const name = process.argv[process.argv.indexOf('--session') + 1];
+        fs.writeFileSync(path.join(${JSON.stringify(daemonDir)}, name + '.session'), JSON.stringify({
+          name, version: ${JSON.stringify(CLI_VERSION)}, protocol: 1, timestamp: Date.now(),
+          socketPath: ${JSON.stringify(socketPath)}, pid: process.pid
+        }));
+        console.log('Daemon listening on ' + ${JSON.stringify(socketPath)});
+        process.on('SIGTERM', () => process.exit(0));
+        setInterval(() => {}, 1000);
+      `,
+      );
+      const previousEntry = process.env.BROWSERCLI_ENTRY;
+      transientBrowserConnectFailures = 2;
+      browserConnectAttempts = 0;
+      process.env.BROWSERCLI_ENTRY = entry;
+      const cap = createCapture();
+      try {
+        const code = await runCli(
+          [
+            '-s',
+            retrySession,
+            'start',
+            '--browser-url',
+            'http://127.0.0.1:9222',
+            '--json',
+          ],
+          {...cap.deps, daemonDir},
+        );
+        assert.equal(code, 0, cap.err.join('\n'));
+        assert.equal(browserConnectAttempts, 3);
+        assert.equal(JSON.parse(cap.out.join('\n')).browser.connected, true);
+      } finally {
+        if (previousEntry === undefined) {
+          delete process.env.BROWSERCLI_ENTRY;
+        } else {
+          process.env.BROWSERCLI_ENTRY = previousEntry;
+        }
+        transientBrowserConnectFailures = 0;
+        await runCli(['-s', retrySession, 'stop'], {
+          stdout: () => undefined,
+          stderr: () => undefined,
+          daemonDir,
+        });
+      }
     });
 
     it('status --json returns live session and browser status', async () => {

@@ -57,6 +57,7 @@ export interface SessionRegistryEntry {
 export interface ClientInfo {
   workspaceDir: string;
   workspaceDirHash: string;
+  socketDirHash?: string;
   daemonDir: string;
   version?: string;
 }
@@ -108,10 +109,20 @@ export function computeClientInfo(
 ): ClientInfo {
   if (!isWorkspaceIsolationEnabled()) {
     const baseDir = computeBaseDaemonDir();
+    const customDaemonDir =
+      process.env.BROWSERCLI_DAEMON_DIR ?? process.env.PROXYCLI_DAEMON_DIR;
+    const socketDirHash = customDaemonDir
+      ? crypto
+          .createHash('sha1')
+          .update(path.resolve(baseDir))
+          .digest('hex')
+          .slice(0, 16)
+      : 'global';
     return {
       version,
       workspaceDir: baseDir,
       workspaceDirHash: 'global',
+      socketDirHash,
       daemonDir: path.join(baseDir, 'global'),
     };
   }
@@ -122,10 +133,20 @@ export function computeClientInfo(
     .update(workspaceDir)
     .digest('hex')
     .slice(0, 16);
+  const customDaemonDir =
+    process.env.BROWSERCLI_DAEMON_DIR ?? process.env.PROXYCLI_DAEMON_DIR;
+  const socketDirHash = customDaemonDir
+    ? crypto
+        .createHash('sha1')
+        .update(`${path.resolve(computeBaseDaemonDir())}\0${workspaceDirHash}`)
+        .digest('hex')
+        .slice(0, 16)
+    : workspaceDirHash;
   return {
     version,
     workspaceDir,
     workspaceDirHash,
+    socketDirHash,
     daemonDir: path.join(computeBaseDaemonDir(), workspaceDirHash),
   };
 }

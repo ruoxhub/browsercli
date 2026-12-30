@@ -242,7 +242,10 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   };
   hookStore.events.on('sample', onSampleListener);
 
-  const socketPath = makePipePath(info.workspaceDirHash, plan.session);
+  const socketPath = makePipePath(
+    info.socketDirHash ?? info.workspaceDirHash,
+    plan.session,
+  );
   async function closeServer(): Promise<void> {
     state.idleController?.dispose();
     state.socketWatchdog?.dispose();

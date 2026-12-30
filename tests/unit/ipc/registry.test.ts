@@ -146,6 +146,27 @@ describe('computeClientInfo', () => {
       else process.env.BROWSERCLI_DAEMON_DIR = prev;
     }
   });
+
+  it('derives an isolated socket hash for a custom daemon directory', () => {
+    const root = tempDir();
+    const first = tempDir();
+    const second = tempDir();
+    const prev = process.env.BROWSERCLI_DAEMON_DIR;
+    try {
+      process.env.BROWSERCLI_DAEMON_DIR = first;
+      const firstInfo = computeClientInfo(root);
+      process.env.BROWSERCLI_DAEMON_DIR = second;
+      const secondInfo = computeClientInfo(root);
+      assert.notEqual(firstInfo.socketDirHash, 'global');
+      assert.notEqual(firstInfo.socketDirHash, secondInfo.socketDirHash);
+    } finally {
+      if (prev === undefined) delete process.env.BROWSERCLI_DAEMON_DIR;
+      else process.env.BROWSERCLI_DAEMON_DIR = prev;
+      fs.rmSync(root, {recursive: true, force: true});
+      fs.rmSync(first, {recursive: true, force: true});
+      fs.rmSync(second, {recursive: true, force: true});
+    }
+  });
 });
 
 describe('makePipePath', () => {

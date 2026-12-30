@@ -203,6 +203,37 @@ describe('browser.ts mocked', () => {
     }, /Failed to connect to remote browser: refused/);
   });
 
+  it('starts crash recovery when the remote socket closes during handler registration', async () => {
+    const manager = new BrowserManager({
+      browserURL: 'http://127.0.0.1:9222',
+      isolated: true,
+      headless: true,
+    }) as unknown as BrowserManagerLike & {
+      handleBrowserCrash(): Promise<void>;
+    };
+    let crashCount = 0;
+    manager.handleBrowserCrash = async () => {
+      crashCount += 1;
+    };
+
+    const browser: BrowserLike = {
+      connected: true,
+      on: (event, handler) => {
+        if (event === 'disconnected') (handler as () => void)();
+      },
+      pages: async () => [],
+      contexts: () => [{pages: () => []}],
+      version: () => 'Chrome/144.0.0.0',
+      close: async () => undefined,
+    };
+    chromium.connectOverCDP = async () =>
+      browser as unknown as Awaited<ReturnType<typeof chromium.connectOverCDP>>;
+
+    await manager.connectToRemoteBrowser();
+    assert.strictEqual(crashCount, 1);
+    await (manager as unknown as BrowserManager).close();
+  });
+
   it('connectToRemoteBrowser creates an isolated context when newContext is available', async () => {
     const manager = new BrowserManager({
       browserURL: 'http://127.0.0.1:9222',

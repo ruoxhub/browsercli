@@ -140,6 +140,16 @@ async function connectBrowserWithRetry(
             '[WORKER_BUSY] Worker 正在连接浏览器中，请留意 Chrome 授权弹窗或稍后运行 "browsercli status"。',
           );
         }
+        if (
+          err instanceof Error &&
+          /BROWSER_CONNECT_FAILED/.test(err.message) &&
+          /(?:timeout|timed out)/i.test(err.message)
+        ) {
+          if (Date.now() - startTime < 35_000) {
+            await new Promise(r => setTimeout(r, 1000));
+            continue;
+          }
+        }
         throw err;
       }
     }
