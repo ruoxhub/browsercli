@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
+import {buildDomSnapshot} from '../../helpers/domSnapshotFixture.js';
 import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
 import {
   createFakeCdpPage,
@@ -415,27 +416,20 @@ describe('PageSnapshotManager', () => {
 
   it('keeps VOM uids stable across snapshots for the same element', async () => {
     const manager = new PageSnapshotManager();
-    const page = {
-      evaluate: async () => ({
-        viewport: {width: 800, height: 600},
-        nodes: [
-          {
-            id: 1,
-            parentId: null,
-            tag: 'button',
-            role: 'button',
-            name: 'Save',
-            selector: '#save',
-            paintOrder: 1,
-            position: 'static',
-            pointerEvents: 'auto',
-            clickable: true,
-            referenceable: true,
-            rect: {x: 0, y: 0, w: 100, h: 40},
-          },
-        ],
-      }),
-    };
+    const session = createFakeCdpSession({
+      domSnapshot: buildDomSnapshot([
+        {backendNodeId: 1, tagName: 'body', bounds: [0, 0, 800, 600]},
+        {
+          backendNodeId: 40,
+          tagName: 'button',
+          parentIndex: 0,
+          attributes: {id: 'save'},
+          bounds: [0, 0, 100, 40],
+          text: 'Save',
+        },
+      ]),
+    });
+    const page = createFakeCdpPage(session);
 
     const first = await manager.capture(page as any, {mode: 'vom'});
     const firstUid = Array.from(first.idToNode.entries()).find(
@@ -528,30 +522,20 @@ describe('PageSnapshotManager', () => {
   it('binds VOM uids to real DOM nodes (backendNodeId) when CDP is available', async () => {
     const manager = new PageSnapshotManager();
     const session = createFakeCdpSession({
-      domTree: [{backendNodeId: 40}, {backendNodeId: 41}],
+      domSnapshot: buildDomSnapshot([
+        {backendNodeId: 1, tagName: 'body', bounds: [0, 0, 800, 600]},
+        {
+          backendNodeId: 40,
+          tagName: 'button',
+          parentIndex: 0,
+          attributes: {id: 'save'},
+          bounds: [0, 0, 100, 40],
+          text: 'Save',
+        },
+      ]),
       selectors: {40: '#save'},
     });
-    const page = createFakeCdpPage(session, {
-      evaluate: async () => ({
-        viewport: {width: 800, height: 600},
-        nodes: [
-          {
-            id: 1,
-            parentId: null,
-            tag: 'button',
-            role: 'button',
-            name: 'Save',
-            selector: '#save',
-            paintOrder: 1,
-            position: 'static',
-            pointerEvents: 'auto',
-            clickable: true,
-            referenceable: true,
-            rect: {x: 0, y: 0, w: 100, h: 40},
-          },
-        ],
-      }),
-    });
+    const page = createFakeCdpPage(session);
 
     const first = await manager.capture(page, {mode: 'vom'});
     const firstUid = Array.from(first.idToNode.entries()).find(
@@ -559,8 +543,8 @@ describe('PageSnapshotManager', () => {
     )?.[0];
     assert.ok(firstUid);
     assert.ok(
-      session.methods().includes('DOM.getDocument'),
-      'VOM binding resolves backendNodeIds from the DOM tree',
+      session.methods().includes('DOMSnapshot.captureSnapshot'),
+      'VOM binding reads backendNodeIds from the snapshot',
     );
 
     const second = await manager.capture(page, {mode: 'vom'});

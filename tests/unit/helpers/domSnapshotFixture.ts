@@ -13,6 +13,9 @@ export interface DomSnapshotSpec {
   parentIndex?: number;
   attributes?: Record<string, string>;
   text?: string;
+  bounds?: [number, number, number, number];
+  styles?: Record<string, string>;
+  paintOrder?: number;
 }
 
 /** 拼装 CDP `DOMSnapshot.captureSnapshot` 的列式返回，测试无需浏览器。 */
@@ -30,8 +33,14 @@ export function buildDomSnapshot(specs: DomSnapshotSpec[]): RawSnapshot {
   const backendNodeId: number[] = [];
   const parentIndex: number[] = [];
   const attributes: number[][] = [];
-  for (const spec of specs) {
-    nodeType.push(spec.nodeType ?? (spec.text !== undefined ? 3 : 1));
+  const textValueIndex: number[] = [];
+  const textValueValues: number[] = [];
+  const layoutNodeIndex: number[] = [];
+  const bounds: number[][] = [];
+  const styles: number[][] = [];
+  const paintOrders: number[] = [];
+  for (const [index, spec] of specs.entries()) {
+    nodeType.push(spec.nodeType ?? (spec.tagName ? 1 : 3));
     nodeName.push(intern((spec.tagName ?? '#text').toUpperCase()));
     nodeValue.push(intern(spec.text ?? ''));
     backendNodeId.push(spec.backendNodeId);
@@ -41,6 +50,38 @@ export function buildDomSnapshot(specs: DomSnapshotSpec[]): RawSnapshot {
       flat.push(intern(k), intern(v));
     }
     attributes.push(flat);
+    if (spec.text !== undefined && spec.tagName) {
+      textValueIndex.push(index);
+      textValueValues.push(intern(spec.text));
+    }
+    if (spec.bounds) {
+      layoutNodeIndex.push(index);
+      bounds.push([...spec.bounds]);
+      styles.push(
+        [
+          'display',
+          'visibility',
+          'opacity',
+          'cursor',
+          'position',
+          'pointer-events',
+        ].map(k =>
+          intern(
+            spec.styles?.[k] ??
+              (k === 'display'
+                ? 'block'
+                : k === 'visibility'
+                  ? 'visible'
+                  : k === 'opacity'
+                    ? '1'
+                    : k === 'pointer-events'
+                      ? 'auto'
+                      : 'static'),
+          ),
+        ),
+      );
+      paintOrders.push(spec.paintOrder ?? index);
+    }
   }
   return {
     strings,
@@ -53,8 +94,9 @@ export function buildDomSnapshot(specs: DomSnapshotSpec[]): RawSnapshot {
           backendNodeId,
           parentIndex,
           attributes,
+          textValue: {index: textValueIndex, value: textValueValues},
         },
-        layout: {nodeIndex: [], bounds: [], styles: []},
+        layout: {nodeIndex: layoutNodeIndex, bounds, styles, paintOrders},
       },
     ],
   };

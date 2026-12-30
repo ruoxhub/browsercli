@@ -88,64 +88,41 @@ describe('takeSnapshot tool', () => {
   });
 
   it('captures vom mode and correctly prunes occluded layers', async () => {
-    const mockPage = {
-      evaluate: async () => ({
-        viewport: {width: 1000, height: 800},
-        nodes: [
-          {
-            id: 1,
-            parentId: null,
-            tag: 'div',
-            role: 'main',
-            name: 'Background Page',
-            paintOrder: 1,
-            position: 'static',
-            pointerEvents: 'auto',
-            clickable: false,
-            rect: {x: 0, y: 0, w: 1000, h: 800},
-          },
-          {
-            id: 2,
-            parentId: 1,
-            tag: 'button',
-            role: 'button',
-            name: 'Background Button',
-            paintOrder: 2,
-            position: 'static',
-            pointerEvents: 'auto',
-            clickable: true,
-            referenceable: true,
-            rect: {x: 50, y: 50, w: 100, h: 40},
-          },
-          {
-            id: 3,
-            parentId: null,
-            tag: 'div',
-            role: 'dialog',
-            modal: true,
-            name: 'Modal Dialog',
-            paintOrder: 10,
-            position: 'fixed',
-            pointerEvents: 'auto',
-            clickable: false,
-            rect: {x: 0, y: 0, w: 1000, h: 800},
-          },
-          {
-            id: 4,
-            parentId: 3,
-            tag: 'button',
-            role: 'button',
-            name: 'Modal Submit',
-            paintOrder: 11,
-            position: 'static',
-            pointerEvents: 'auto',
-            clickable: true,
-            referenceable: true,
-            rect: {x: 200, y: 200, w: 120, h: 40},
-          },
-        ],
-      }),
-    };
+    const domSnapshot = buildDomSnapshot([
+      {
+        backendNodeId: 1,
+        tagName: 'main',
+        bounds: [0, 0, 1000, 800],
+        paintOrder: 1,
+      },
+      {
+        backendNodeId: 2,
+        parentIndex: 0,
+        tagName: 'button',
+        bounds: [50, 50, 100, 40],
+        paintOrder: 2,
+        text: 'Background Button',
+        styles: {display: 'none'},
+      },
+      {
+        backendNodeId: 3,
+        tagName: 'dialog',
+        attributes: {'aria-modal': 'true'},
+        bounds: [0, 0, 1000, 800],
+        paintOrder: 10,
+        styles: {position: 'fixed'},
+      },
+      {
+        backendNodeId: 4,
+        parentIndex: 2,
+        tagName: 'button',
+        bounds: [200, 200, 120, 40],
+        paintOrder: 11,
+        text: 'Modal Submit',
+      },
+    ]);
+    const session = createFakeCdpSession({domSnapshot});
+    const mockPage = {context: () => ({newCDPSession: async () => session})};
 
     const targetPage = createTargetPage(mockPage);
     const output = captureResponse();
