@@ -311,7 +311,9 @@ function main() {
     }
   }
 
-  // 1b. Check Rule D2 (ADR-0008): src/tools/ and daemon entry must NOT bypass SessionContext via retired global singletons
+  // 1b. Check Rule D2 (ADR-0008): runtime layers must NOT bypass SessionContext
+  // via retired global singletons. Scan tools, worker, and domain modules so a
+  // newly introduced backdoor cannot hide outside the original tool-only scope.
   const RETIRED_SINGLETON_PATTERNS: ReadonlyArray<{
     name: string;
     regex: RegExp;
@@ -331,9 +333,7 @@ function main() {
   const hitSingletonAllowlist = new Set<string>();
   for (const file of files) {
     const norm = file.replace(/\\/g, '/');
-    if (!norm.startsWith('src/tools/') && norm !== 'src/worker/daemonMain.ts') {
-      continue;
-    }
+    if (!norm.startsWith('src/')) continue;
     const content = readFileSync(file, 'utf8');
     for (const pat of RETIRED_SINGLETON_PATTERNS) {
       if (!pat.regex.test(content)) continue;
@@ -362,7 +362,7 @@ function main() {
   );
 
   console.log(
-    '\n[Rule D2: No Retired Global Singletons in src/tools/ & daemonMain (ADR-0008)]',
+    '\n[Rule D2: No Retired Global Singletons in runtime layers (ADR-0008)]',
   );
   if (
     singletonViolations.length === 0 &&
