@@ -6,7 +6,11 @@
 import type {CDPSession, Locator, Page} from 'patchright';
 
 import {withCdpSession} from '../browser/cdpUtils.js';
-import {readSnapshotGraph, VOM_COMPUTED_STYLES} from '../dom/SnapshotReader.js';
+import {
+  readLayoutViewport,
+  readSnapshotGraph,
+  VOM_COMPUTED_STYLES,
+} from '../dom/SnapshotReader.js';
 import {renderVom, snapshotGraphToVomScene, type VomNode} from '../dom/vom.js';
 
 import {
@@ -350,7 +354,7 @@ async function detectOopifPlaceholders(
 
 export interface UidBinding {
   uid: string;
-  /** 绑定的 CDP backendDOMNodeId；VOM 绑定（无后端 ID）为 0。 */
+  /** 绑定的 CDP backendDOMNodeId。 */
   backendNodeId: number;
   role: string;
   name?: string;
@@ -741,20 +745,13 @@ export class PageSnapshotManager {
         this.resetGeneration(state);
       if (frameTree.loaderId !== undefined)
         state.lastLoaderId = frameTree.loaderId;
-      const [graph, metrics] = await Promise.all([
+      const [graph, viewport] = await Promise.all([
         readSnapshotGraph(client, {
           computedStyles: VOM_COMPUTED_STYLES,
           includePaintOrder: true,
         }),
-        client.send('Page.getLayoutMetrics').catch(() => undefined),
+        readLayoutViewport(client),
       ]);
-      const m = metrics as
-        | {cssContentSize?: {width?: number; height?: number}}
-        | undefined;
-      const viewport = {
-        width: m?.cssContentSize?.width ?? 1280,
-        height: m?.cssContentSize?.height ?? 720,
-      };
       scene = snapshotGraphToVomScene(graph, {
         viewport,
         rootFrameId: frameTree.mainFrameId,
@@ -792,7 +789,6 @@ export class PageSnapshotManager {
           role: raw?.role ?? ref.role ?? 'generic',
           ...((raw?.name ?? ref.name) ? {name: raw?.name ?? ref.name} : {}),
         },
-        undefined,
         ref.backendNodeId,
       );
       const snap: SnapshotNode = {
@@ -821,14 +817,12 @@ export class PageSnapshotManager {
   }
 
   /**
-   * VOM 节点绑定：以 `selector`（或 role+name）作为稳定键复用 uid，
-   * 使同一真实 DOM 节点跨快照保持同一 uid。
+   * AX 与 VOM 节点共用 backendNodeId 绑定，确保真实节点跨快照保持同一 uid。
    */
   private bindNodeUid(
     state: PageSnapshotState,
     revision: number,
     node: {role: string; name?: string},
-    _selector?: string,
     backendNodeId?: number,
   ): string {
     if (typeof backendNodeId === 'number' && backendNodeId > 0) {

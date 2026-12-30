@@ -130,7 +130,10 @@ function isSensitive(attrs: Record<string, string>): boolean {
   return SENSITIVE_AC.some(p => tokens.some(t => t.startsWith(p)));
 }
 
-export function parseSnapshot(raw: RawSnapshot): SnapshotNode[] {
+export function parseSnapshot(
+  raw: RawSnapshot,
+  computedStyleNames: readonly string[] = REQUIRED_COMPUTED_STYLES,
+): SnapshotNode[] {
   const strings = raw.strings ?? [],
     result: SnapshotNode[] = [];
   (raw.documents ?? []).forEach((doc, docIdx) => {
@@ -206,16 +209,10 @@ export function parseSnapshot(raw: RawSnapshot): SnapshotNode[] {
           : undefined;
       const computedStyles: Record<string, string> = {};
       if (st)
-        REQUIRED_COMPUTED_STYLES.forEach((n, p) => {
+        computedStyleNames.forEach((n, p) => {
           const v = str(st[p], strings);
           if (v) computedStyles[n] = v;
         });
-      if (st && st.length > REQUIRED_COMPUTED_STYLES.length) {
-        const position = str(st[4], strings);
-        const pointerEvents = str(st[5], strings);
-        if (position) computedStyles.position = position;
-        if (pointerEvents) computedStyles['pointer-events'] = pointerEvents;
-      }
       const sensitive =
         isSensitive(attributes) || (nodeType === 3 && hasSensitiveAncestor(i));
       if (sensitive) {
@@ -304,7 +301,10 @@ export interface SnapshotDomGraph {
   childrenByBackendNodeId: Map<number, number[]>;
 }
 
-export function parseSnapshotGraph(raw: RawSnapshot): SnapshotDomGraph {
+export function parseSnapshotGraph(
+  raw: RawSnapshot,
+  computedStyleNames: readonly string[] = REQUIRED_COMPUTED_STYLES,
+): SnapshotDomGraph {
   const nodes: SnapshotNode[] = [];
   const parentByBackendNodeId = new Map<number, number>();
   const childrenByBackendNodeId = new Map<number, number[]>();
@@ -329,7 +329,7 @@ export function parseSnapshotGraph(raw: RawSnapshot): SnapshotDomGraph {
     }
   });
   // 复用既有解析结果（节点字段与 flat 版本完全一致）
-  nodes.push(...parseSnapshot(raw));
+  nodes.push(...parseSnapshot(raw, computedStyleNames));
   return {nodes, parentByBackendNodeId, childrenByBackendNodeId};
 }
 
@@ -349,5 +349,25 @@ export async function readSnapshotGraph(
     computedStyles: [...(options.computedStyles ?? REQUIRED_COMPUTED_STYLES)],
     ...(options.includePaintOrder ? {includePaintOrder: true} : {}),
   });
-  return parseSnapshotGraph(raw as unknown as RawSnapshot);
+  return parseSnapshotGraph(
+    raw as unknown as RawSnapshot,
+    options.computedStyles ?? REQUIRED_COMPUTED_STYLES,
+  );
+}
+
+export async function readLayoutViewport(client: {
+  send: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+}): Promise<{width: number; height: number}> {
+  try {
+    const result = (await client.send('Page.getLayoutMetrics')) as {
+      layoutViewport?: {width?: number; height?: number};
+    };
+    const width = result.layoutViewport?.width;
+    const height = result.layoutViewport?.height;
+    if (typeof width === 'number' && typeof height === 'number')
+      return {width, height};
+  } catch {
+    // 降级到固定视口，保持无 layoutMetrics 能力的测试替身可用。
+  }
+  return {width: 1280, height: 720};
 }

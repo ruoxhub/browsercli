@@ -8,6 +8,7 @@ import {describe, it} from 'node:test';
 
 import {
   parseSnapshot,
+  readLayoutViewport,
   REQUIRED_COMPUTED_STYLES,
   type RawSnapshot,
 } from '../../../../src/modules/dom/SnapshotReader.js';
@@ -129,6 +130,53 @@ function buildSnapshot(
 const VISIBLE_STYLES = {display: 'block', visibility: 'visible', opacity: '1'};
 
 describe('parseSnapshot', () => {
+  it('maps computed styles by the requested order', () => {
+    const raw: RawSnapshot = {
+      strings: ['BUTTON', 'fixed', 'none'],
+      documents: [
+        {
+          nodes: {
+            nodeType: [1],
+            nodeName: [0],
+            backendNodeId: [8],
+            attributes: [[]],
+          },
+          layout: {
+            nodeIndex: [0],
+            bounds: [[0, 0, 10, 10]],
+            styles: [[1, 0, 2, 0, 0, 0]],
+          },
+        },
+      ],
+    };
+    const [node] = parseSnapshot(raw, [
+      'position',
+      'display',
+      'pointer-events',
+      'visibility',
+      'opacity',
+      'cursor',
+    ]);
+    assert.equal(node?.computedStyles.position, 'fixed');
+    assert.equal(node?.computedStyles['pointer-events'], 'none');
+  });
+
+  it('reads layoutViewport and falls back when unavailable', async () => {
+    assert.deepEqual(
+      await readLayoutViewport({
+        send: async () => ({layoutViewport: {width: 640, height: 480}}),
+      }),
+      {width: 640, height: 480},
+    );
+    assert.deepEqual(
+      await readLayoutViewport({
+        send: async () => {
+          throw new Error('missing');
+        },
+      }),
+      {width: 1280, height: 720},
+    );
+  });
   it('flattens element nodes with attributes and bounds', () => {
     const raw = buildSnapshot([
       {backendNodeId: 1, tagName: 'body'},
