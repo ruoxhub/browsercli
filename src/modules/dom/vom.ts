@@ -123,11 +123,12 @@ export function snapshotGraphToVomScene(
     const role = implicitRole(n.tagName, n.attributes);
     if (!role && !n.text && !n.isInteractive) continue;
     const sensitive = n.isSensitive === true;
-    const name = sensitive
-      ? n.hasInputValue
-        ? '•••'
-        : '[empty]'
-      : n.inputValue || n.text || n.attributes['aria-label'] || undefined;
+    let name: string | undefined;
+    if (sensitive) name = n.hasInputValue ? '•••' : '[empty]';
+    else
+      name = n.inputValue || n.text || n.attributes['aria-label'] || undefined;
+    let inputState: VomNode['inputState'];
+    if (sensitive) inputState = n.hasInputValue ? 'filled' : 'empty';
     nodes.push({
       id: n.backendNodeId,
       parentId: parentFor(n.backendNodeId),
@@ -147,11 +148,7 @@ export function snapshotGraphToVomScene(
       clickable: n.isInteractive,
       sensitive,
       modal: role === 'dialog' || n.attributes['aria-modal'] === 'true',
-      inputState: sensitive
-        ? n.hasInputValue
-          ? 'filled'
-          : 'empty'
-        : undefined,
+      inputState,
       checked: n.checked,
     });
   }
