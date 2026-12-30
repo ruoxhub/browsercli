@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {PageSnapshotManager} from '../../../../src/modules/snapshot/PageSnapshotManager.js';
-import {buildDomSnapshot} from '../../helpers/domSnapshotFixture.js';
 import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
+import {buildDomSnapshot} from '../../helpers/domSnapshotFixture.js';
 import {
   createFakeCdpPage,
   createFakeCdpSession,
