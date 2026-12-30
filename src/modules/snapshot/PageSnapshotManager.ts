@@ -6,8 +6,8 @@
 import type {CDPSession, Locator, Page} from 'patchright';
 
 import {withCdpSession} from '../browser/cdpUtils.js';
-import {readSnapshotGraph} from '../dom/SnapshotReader.js';
-import {renderVom, type VomNode} from '../dom/vom.js';
+import {readSnapshotGraph, VOM_COMPUTED_STYLES} from '../dom/SnapshotReader.js';
+import {renderVom, snapshotGraphToVomScene, type VomNode} from '../dom/vom.js';
 
 import {
   computeDelta,
@@ -19,10 +19,8 @@ import {
 } from './delta.js';
 import {deriveHints, findHintCandidates} from './hints.js';
 import {
-  countSelectorInIsolatedWorld,
   queryAxCandidates,
   readFrameTree,
-  resolveBackendNodeIdsByIndex,
   resolveFrameByCdpId,
   resolveNodeUniqueSelector,
   uidAmbiguousError,
@@ -108,27 +106,6 @@ export interface ExtendedSnapshotOptions extends SnapshotOptions {
   delta?: boolean;
   /** 指定比较基线 revision；缺省为页面最新 revision。 */
   since?: number;
-}
-
-export interface InPageVomRawNode {
-  id: number;
-  parentId: number | null;
-  tag: string;
-  role?: string;
-  name?: string;
-  value?: string;
-  text?: string;
-  placeholder?: string;
-  rect: {x: number; y: number; w: number; h: number} | null;
-  paintOrder: number;
-  position: string;
-  pointerEvents: string;
-  clickable: boolean;
-  modal?: boolean;
-  disabled?: boolean;
-  focused?: boolean;
-  referenceable?: boolean;
-  selector?: string;
 }
 
 interface CdpAXValue {
@@ -381,8 +358,6 @@ export interface UidBinding {
   firstRevision: number;
   /** 绑定产生时的导航代次：代次变化即失效。 */
   generation: number;
-  /** VOM 模式记录的稳定键选择器（隔离 world 校验唯一性）。 */
-  selector?: string;
   /** AX 节点所属 CDP frameId。 */
   frameId?: string;
 }
@@ -397,9 +372,6 @@ export interface PageSnapshotState {
   uidToBinding: Map<string, UidBinding>;
   /** 已被导航作废的 uid（有界，仅用于报「因导航失效」）。 */
   invalidatedUids: Set<string>;
-  /** VOM 稳定键 → uid。 */
-  vomKeys: Map<string, string>;
-  nextVomCounter: number;
   snapshot?: TextSnapshotResult;
   lastLoaderId?: string;
   /** 最近 3 个 revision 的节点集合（按 uid 索引，最新在末尾）。 */
@@ -428,8 +400,6 @@ const SNAPSHOT_STATE_DEFAULT = (): PageSnapshotState => ({
   bindings: new Map(),
   uidToBinding: new Map(),
   invalidatedUids: new Set(),
-  vomKeys: new Map(),
-  nextVomCounter: 0,
   revisions: [],
 });
 
@@ -494,8 +464,6 @@ export class PageSnapshotManager {
     state.revisions = [];
     state.bindings.clear();
     state.uidToBinding.clear();
-    state.vomKeys.clear();
-    state.nextVomCounter = 0;
     state.snapshot = undefined;
   }
 
@@ -752,133 +720,62 @@ export class PageSnapshotManager {
     const revision = state.revision + 1;
     state.revision = revision;
     const snapshotId = String(revision);
-    const evaluated = await page.evaluate(
-      (): {
-        viewport: {width: number; height: number};
-        nodes: InPageVomRawNode[];
-      } => {
-        const els = Array.from(document.querySelectorAll('*')),
-          elToId = new Map<Element, number>(),
-          rawNodes: InPageVomRawNode[] = [];
-        els.forEach((el, i) => elToId.set(el, i + 1));
-        for (const el of els) {
-          const style = window.getComputedStyle(el);
-          if (style.display === 'none' || style.visibility === 'hidden')
-            continue;
-          const bcr = el.getBoundingClientRect(),
-            w = Math.round(bcr.width),
-            h = Math.round(bcr.height);
-          const tag = el.tagName.toLowerCase(),
-            role = el.getAttribute('role') || undefined;
-          const name =
-            el.getAttribute('aria-label') ||
-            el.getAttribute('title') ||
-            el.getAttribute('placeholder') ||
-            (el instanceof HTMLInputElement || el instanceof HTMLButtonElement
-              ? el.value
-              : undefined) ||
-            undefined;
-          const isInput =
-            tag === 'input' || tag === 'textarea' || tag === 'select';
-          const isButton =
-            tag === 'button' ||
-            role === 'button' ||
-            (tag === 'input' &&
-              (el.getAttribute('type') === 'button' ||
-                el.getAttribute('type') === 'submit'));
-          const isLink = tag === 'a' && el.hasAttribute('href');
-          const clickable =
-            isButton ||
-            isLink ||
-            isInput ||
-            style.cursor === 'pointer' ||
-            el.hasAttribute('onclick');
-          const selector = el.id
-            ? `#${CSS.escape(el.id)}`
-            : name
-              ? `[aria-label="${CSS.escape(name)}"]`
-              : undefined;
-          const id = elToId.get(el)!;
-          rawNodes.push({
-            id,
-            parentId: el.parentElement
-              ? (elToId.get(el.parentElement) ?? null)
-              : null,
-            tag,
-            role: role ?? (isButton ? 'button' : isLink ? 'link' : undefined),
-            name:
-              name ??
-              (el.childElementCount === 0
-                ? el.textContent?.trim().slice(0, 80)
-                : undefined),
-            value:
-              isInput && el instanceof HTMLInputElement ? el.value : undefined,
-            text:
-              el.childElementCount === 0 ? el.textContent?.trim() : undefined,
-            rect:
-              w > 0 && h > 0
-                ? {x: Math.round(bcr.left), y: Math.round(bcr.top), w, h}
-                : null,
-            paintOrder: id,
-            position: style.position || 'static',
-            pointerEvents: style.pointerEvents || 'auto',
-            clickable,
-            modal:
-              tag === 'dialog' ||
-              role === 'dialog' ||
-              role === 'alertdialog' ||
-              el.getAttribute('aria-modal') === 'true',
-            disabled:
-              el.hasAttribute('disabled') ||
-              el.getAttribute('aria-disabled') === 'true',
-            focused: document.activeElement === el,
-            referenceable: clickable || isInput,
-            selector,
-          });
-        }
-        return {
-          viewport: {
-            width:
-              window.innerWidth || document.documentElement.clientWidth || 1280,
-            height:
-              window.innerHeight ||
-              document.documentElement.clientHeight ||
-              720,
-          },
-          nodes: rawNodes,
-        };
-      },
-    );
-    const rawById = new Map(evaluated.nodes.map(n => [n.id, n]));
-    const vomResult = renderVom(
-      {viewport: evaluated.viewport, nodes: evaluated.nodes as VomNode[]},
-      {maxDepth: options.maxDepth},
-    );
-    // VOM uid 绑定真实 DOM 节点：用隔离 world 把元素序号换成 backendNodeId
-    const backendByRawId = new Map<number, number>();
+    let scene: {viewport: {width: number; height: number}; nodes: VomNode[]} = {
+      viewport: {width: 1280, height: 720},
+      nodes: [],
+    };
     if (
-      typeof page.context === 'function' &&
-      typeof page.context()?.newCDPSession === 'function' &&
-      vomResult.refs.length > 0
+      typeof page.context !== 'function' ||
+      typeof page.context()?.newCDPSession !== 'function'
     ) {
-      await withCdpSession(page, async client => {
-        const byIndex = await resolveBackendNodeIdsByIndex(client);
-        for (const ref of vomResult.refs) {
-          // VOM 的元素序号是 1-based（`document.querySelectorAll('*')` 下标 + 1）
-          const backendNodeId = byIndex.get(ref.backendNodeId - 1);
-          if (backendNodeId !== undefined) {
-            backendByRawId.set(ref.backendNodeId, backendNodeId);
-          }
-        }
-      });
+      return this.buildVomResult(state, revision, snapshotId, scene, options);
     }
+    await withCdpSession(page, async client => {
+      const frameTree = await readFrameTree(client);
+      if (
+        frameTree.loaderId !== undefined &&
+        state.lastLoaderId !== undefined &&
+        frameTree.loaderId !== state.lastLoaderId &&
+        state.revision > 1
+      )
+        this.resetGeneration(state);
+      if (frameTree.loaderId !== undefined)
+        state.lastLoaderId = frameTree.loaderId;
+      const [graph, metrics] = await Promise.all([
+        readSnapshotGraph(client, {
+          computedStyles: VOM_COMPUTED_STYLES,
+          includePaintOrder: true,
+        }),
+        client.send('Page.getLayoutMetrics').catch(() => undefined),
+      ]);
+      const m = metrics as
+        | {cssContentSize?: {width?: number; height?: number}}
+        | undefined;
+      const viewport = {
+        width: m?.cssContentSize?.width ?? 1280,
+        height: m?.cssContentSize?.height ?? 720,
+      };
+      scene = snapshotGraphToVomScene(graph, {
+        viewport,
+        rootFrameId: frameTree.mainFrameId,
+      });
+    });
+    return this.buildVomResult(state, revision, snapshotId, scene, options);
+  }
+
+  private buildVomResult(
+    state: PageSnapshotState,
+    revision: number,
+    snapshotId: string,
+    scene: {viewport: {width: number; height: number}; nodes: VomNode[]},
+    options: SnapshotOptions,
+  ): TextSnapshotResult {
+    const vomResult = renderVom(scene, {maxDepth: options.maxDepth});
     const idToNode = new Map<string, SnapshotNode>();
-    const rootUid = this.bindVomNode(
-      state,
-      revision,
-      {role: 'WebArea', name: 'VOM Scene'},
-      undefined,
-    );
+    const rootUid = this.bindNodeUid(state, revision, {
+      role: 'WebArea',
+      name: 'VOM Scene',
+    });
     const root: SnapshotNode = {
       id: rootUid,
       role: 'WebArea',
@@ -887,17 +784,16 @@ export class PageSnapshotManager {
     };
     idToNode.set(rootUid, root);
     for (const ref of vomResult.refs) {
-      const raw = rawById.get(ref.backendNodeId);
-      const backendNodeId = backendByRawId.get(ref.backendNodeId);
-      const uid = this.bindVomNode(
+      const raw = scene.nodes.find(n => n.backendNodeId === ref.backendNodeId);
+      const uid = this.bindNodeUid(
         state,
         revision,
         {
           role: raw?.role ?? ref.role ?? 'generic',
           ...((raw?.name ?? ref.name) ? {name: raw?.name ?? ref.name} : {}),
         },
-        raw?.selector,
-        backendNodeId,
+        undefined,
+        ref.backendNodeId,
       );
       const snap: SnapshotNode = {
         id: uid,
@@ -919,12 +815,8 @@ export class PageSnapshotManager {
       formattedText: vomResult.text,
       nodeCount: idToNode.size,
     };
-    if (page && typeof page === 'object') {
-      // VOM 不参与 delta（spec #29 增量 2：仅 AX 模式支持 delta），但仍记录本次 revision，
-      // 保证 revision 序号与返回的 revision 一致（不会出现“序号跳过却没记录”）。
-      this.recordRevision(state, revision, root, 'vom');
-      state.snapshot = result;
-    }
+    this.recordRevision(state, revision, root, 'vom');
+    state.snapshot = result;
     return result;
   }
 
@@ -932,11 +824,11 @@ export class PageSnapshotManager {
    * VOM 节点绑定：以 `selector`（或 role+name）作为稳定键复用 uid，
    * 使同一真实 DOM 节点跨快照保持同一 uid。
    */
-  private bindVomNode(
+  private bindNodeUid(
     state: PageSnapshotState,
     revision: number,
     node: {role: string; name?: string},
-    selector?: string,
+    _selector?: string,
     backendNodeId?: number,
   ): string {
     if (typeof backendNodeId === 'number' && backendNodeId > 0) {
@@ -944,47 +836,27 @@ export class PageSnapshotManager {
       if (existing) {
         existing.role = node.role;
         if (node.name !== undefined) existing.name = node.name;
-        if (selector !== undefined) existing.selector = selector;
         return existing.uid;
       }
-      const uid = `${revision}_${state.nextVomCounter}`;
-      state.nextVomCounter += 1;
+      const uid = `${revision}_${state.bindings.size}`;
       const binding: UidBinding = {
         uid,
         backendNodeId,
         role: node.role,
         ...(node.name !== undefined ? {name: node.name} : {}),
-        ...(selector !== undefined ? {selector} : {}),
         firstRevision: revision,
         generation: state.navigationGeneration,
       };
       state.bindings.set(backendNodeId, binding);
       state.uidToBinding.set(uid, binding);
-      if (selector) state.vomKeys.set(`selector:${selector}`, uid);
       return uid;
     }
-    const key = selector
-      ? `selector:${selector}`
-      : `ax:${node.role}:${node.name ?? ''}`;
-    const existingUid = state.vomKeys.get(key);
-    if (existingUid) {
-      const existing = state.uidToBinding.get(existingUid);
-      if (existing) {
-        existing.role = node.role;
-        if (node.name !== undefined) existing.name = node.name;
-        if (selector !== undefined) existing.selector = selector;
-      }
-      return existingUid;
-    }
-    const uid = `${revision}_${state.nextVomCounter}`;
-    state.nextVomCounter += 1;
-    state.vomKeys.set(key, uid);
+    const uid = `${revision}_${state.bindings.size}`;
     const binding: UidBinding = {
       uid,
       backendNodeId: 0,
       role: node.role,
       ...(node.name !== undefined ? {name: node.name} : {}),
-      ...(selector !== undefined ? {selector} : {}),
       firstRevision: revision,
       generation: state.navigationGeneration,
     };
@@ -1043,15 +915,7 @@ export class PageSnapshotManager {
     ) {
       const backendNodeId = binding?.backendNodeId;
       const resolved = await withCdpSession(page, async client => {
-        // 1. VOM 绑定：先在隔离 world 校验记录的选择器仍唯一
-        if (binding?.selector) {
-          const count = await countSelectorInIsolatedWorld(
-            client,
-            binding.selector,
-          );
-          if (count === 1) return {locator: page.locator(binding.selector)};
-        }
-        // 2. AX 绑定：通过 backendNodeId 在隔离 world 计算当下唯一选择器
+        // 通过 backendNodeId 在隔离 world 计算当下唯一选择器
         if (typeof backendNodeId === 'number' && backendNodeId > 0) {
           const located = await locateBackendNode(
             client,
