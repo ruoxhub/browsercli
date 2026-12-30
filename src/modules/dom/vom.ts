@@ -92,6 +92,7 @@ const implicitRole = (
   if (t === 'textarea') return 'textbox';
   if (t === 'select') return 'combobox';
   if (t === 'button') return 'button';
+  if (t === 'dialog') return 'dialog';
   if (t === 'a' && attrs.href !== undefined) return 'link';
   if (t === 'input') {
     const type = (attrs.type ?? 'text').toLowerCase();
@@ -145,6 +146,7 @@ export function snapshotGraphToVomScene(
       cursor: n.computedStyles.cursor,
       clickable: n.isInteractive,
       sensitive,
+      modal: role === 'dialog' || n.attributes['aria-modal'] === 'true',
       inputState: sensitive
         ? n.hasInputValue
           ? 'filled'

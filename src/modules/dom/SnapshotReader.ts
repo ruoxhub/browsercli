@@ -210,6 +210,12 @@ export function parseSnapshot(raw: RawSnapshot): SnapshotNode[] {
           const v = str(st[p], strings);
           if (v) computedStyles[n] = v;
         });
+      if (st && st.length > REQUIRED_COMPUTED_STYLES.length) {
+        const position = str(st[4], strings);
+        const pointerEvents = str(st[5], strings);
+        if (position) computedStyles.position = position;
+        if (pointerEvents) computedStyles['pointer-events'] = pointerEvents;
+      }
       const sensitive =
         isSensitive(attributes) || (nodeType === 3 && hasSensitiveAncestor(i));
       if (sensitive) {
