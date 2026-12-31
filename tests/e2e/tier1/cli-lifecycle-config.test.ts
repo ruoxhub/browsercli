@@ -5,6 +5,7 @@
  */
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {after, before, describe, it} from 'node:test';
@@ -499,9 +500,26 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
         unisolatedCtx,
       );
       const unisoJson = unisoStart.json as {socketPath: string};
+      const expectedGlobalSocketHash = crypto
+        .createHash('sha1')
+        .update(path.resolve(unisolatedCtx.daemonDir))
+        .digest('hex')
+        .slice(0, 16);
       assert.ok(
-        unisoJson.socketPath.includes('browsercli-global-'),
-        `Expected global pipe/socket path, got ${unisoJson.socketPath}`,
+        fs.existsSync(
+          path.join(
+            unisolatedCtx.daemonDir,
+            'global',
+            `${unisolatedCtx.sessionName}.session`,
+          ),
+        ),
+        `Expected global session registry entry under ${path.join(unisolatedCtx.daemonDir, 'global')}`,
+      );
+      assert.ok(
+        unisoJson.socketPath.includes(
+          `browsercli-${expectedGlobalSocketHash}-`,
+        ),
+        `Expected custom-daemon global pipe/socket path with hash ${expectedGlobalSocketHash}, got ${unisoJson.socketPath}`,
       );
       await runCliJson(['stop'], unisolatedCtx);
     } finally {
