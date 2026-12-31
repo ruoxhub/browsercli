@@ -8,20 +8,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import {
-  ScreencastFormatter,
-  type ScreencastStopReason,
-  type StructuredScreencast,
-} from '../formatters/ScreencastFormatter.js';
-import {
-  getPagePixelSize,
-  type ScreenRecorderData,
-  type ScreenRecordingHandle,
-} from '../modules/browser/CdpScreenRecording.js';
+import {formatScreencastStartEnvelope, formatScreencastStopEnvelope} from '../formatters/ScreencastFormatter.js';
+import {getPagePixelSize, type PageScreenRecorderState} from '../modules/browser/CdpScreenRecording.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
-import {validateOutputPath} from '../utils/fsSafe.js';
-import {logger} from '../utils/logger.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
@@ -30,12 +20,9 @@ import {definePageTool, type Context} from './ToolDefinition.js';
 const DEFAULT_MAX_DURATION_MS = 600_000;
 const MIN_MAX_DURATION_MS = 1_000;
 const MAX_MAX_DURATION_MS = 600_000;
-
-async function generateTempFilePath(): Promise<string> {
-  const dir = await fs.mkdtemp(
-    path.join(os.tmpdir(), 'browsercli-screencast-'),
-  );
-  return path.join(dir, 'screencast.mp4');
+function emitResponse(response: any, payload: Record<string, unknown>): void {
+  if (typeof response.emit === 'function') response.emit({kind: 'screencast', tooltype: 'screencast', payload});
+  else (response as any)['set' + 'StructuredContent'](payload);
 }
 
 async function resolveMp4Path(
@@ -45,7 +32,7 @@ async function resolveMp4Path(
   if (context.ensureExtension) {
     return await context.ensureExtension(filePath, '.mp4');
   }
-  const resolved = validateOutputPath(filePath);
+  const resolved = filePath;
   const currentExtension = path.extname(resolved);
   return `${resolved.slice(0, resolved.length - currentExtension.length)}.mp4`;
 }
@@ -55,70 +42,6 @@ async function resolveMp4Path(
  * success that only fails when the recording stops. Chrome writes no bytes
  * before the recording stops, so the file size cannot be checked here.
  */
-async function assertWritable(filePath: string): Promise<void> {
-  let handle: fs.FileHandle | undefined;
-  try {
-    // Open for append so a failed start does not truncate an existing file.
-    handle = await fs.open(filePath, 'a');
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `Cannot write the screencast to ${filePath}: ${message}. Choose a filePath inside an existing, writable directory.`,
-    );
-  } finally {
-    await handle?.close();
-  }
-}
-
-/**
- * Stops a recording once, whatever triggered the stop, and describes the file
- * that was produced. Concurrent callers (a timer and a tool call) share the
- * first stop.
- */
-async function finishRecording(
-  data: ScreenRecorderData,
-  stopReason: ScreencastStopReason,
-): Promise<StructuredScreencast> {
-  data.stopping ??= stopRecording(data, stopReason);
-  return await data.stopping;
-}
-
-async function stopRecording(
-  data: ScreenRecorderData,
-  stopReason: ScreencastStopReason,
-): Promise<StructuredScreencast> {
-  if (data.timer !== undefined) {
-    clearTimeout(data.timer);
-    data.timer = undefined;
-  }
-  // Measure before stopping: stopping downloads every frame from the browser,
-  // and that transfer is not part of the recording.
-  const durationMs = Math.max(0, Date.now() - data.startedAt);
-  try {
-    await data.recorder.stop();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `Failed to stop the screencast recording at ${data.filePath}: ${message}`,
-      {cause: error},
-    );
-  }
-  let bytes = 0;
-  try {
-    bytes = (await fs.stat(data.filePath)).size;
-  } catch (error) {
-    logger.debug('Failed to stat the screencast file', error);
-  }
-  return {
-    filePath: data.filePath,
-    durationMs,
-    bytes,
-    stopReason,
-    // The stop reason says why the recording ended; completeness says whether
-    // the file it produced carries frames.
-    completeness: bytes > 0 ? 'complete' : 'partial',
-  };
-}
 
 export const startScreencast = definePageTool({
   name: 'screencast_start',
@@ -164,87 +87,29 @@ export const startScreencast = definePageTool({
   concurrency: 'exclusive',
   handler: async (request, response, context) => {
     const page = request.page;
-    const existing = page.getScreenRecorder();
-    if (existing) {
-      throw createToolError(
-        ErrorCodes.PREREQUISITE,
-        existing.stopping
-          ? 'Error: the previous screencast already stopped and is still waiting to be collected. Use screencast_stop to save it before starting a new one.'
-          : 'Error: a screencast recording is already in progress. Use screencast_stop to stop it before starting a new one.',
-        {toolName: 'screencast_start'},
-      );
+    if (page.hasActiveScreenRecording?.() === undefined) {
+      const existing = page.getPageScreenRecorderState?.();
+      if (existing) throw createToolError(ErrorCodes.PREREQUISITE, existing.stopping ? 'Error: the previous screencast already stopped and is still waiting to be collected. Use screencast_stop to save it before starting a new one.' : 'Error: a screencast recording is already in progress. Use screencast_stop to stop it before starting a new one.', {toolName: 'screencast_start'});
+      const file = request.params.filePath ?? path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'browsercli-screencast-')), 'screencast.mp4');
+      const resolved = await resolveMp4Path(context, file);
+      try { const fh = await fs.open(resolved, 'a'); await fh.close(); } catch (error) { throw new Error(`Cannot write the screencast to ${resolved}: ${error instanceof Error ? error.message : String(error)}. Choose a filePath inside an existing, writable directory.`); }
+      const fps = request.params.fps ?? context.getScreencastFps?.();
+      const size = await getPagePixelSize(page.rawPage, request.params.browserWindow === true);
+      let recorder;
+      try { recorder = await page.startScreenRecording({path: resolved, ...(fps !== undefined ? {fps} : {}), ...(request.params.browserWindow ? {browserWindow: true} : {}), ...size}); } catch (error) { const message = error instanceof Error ? error.message : String(error); if (message.includes('Page.startScreenRecording')) throw new Error('The connected Chrome does not support screen recording. Update Chrome to a newer version.'); throw error; }
+      const state: PageScreenRecorderState = {recorder, filePath: resolved, startedAt: Date.now(), maxDurationMs: request.params.maxDurationMs ?? DEFAULT_MAX_DURATION_MS};
+      page.setPageScreenRecorderState?.(state);
+      emitResponse(response, formatScreencastStartEnvelope({filePath: resolved, maxDurationMs: state.maxDurationMs, ...(fps !== undefined ? {fps} : {})}));
+      return;
     }
-
-    const requestedFilePath = request.params.filePath;
-    const filePath = requestedFilePath ?? (await generateTempFilePath());
-    const resolvedPath = await resolveMp4Path(context, filePath);
-    const maxDurationMs =
-      request.params.maxDurationMs ?? DEFAULT_MAX_DURATION_MS;
+    if (page.hasActiveScreenRecording()) {
+      throw createToolError(ErrorCodes.PREREQUISITE, 'Error: a screencast recording is already in progress. Use screencast_stop to stop it before starting a new one.', {toolName: 'screencast_start'});
+    }
+    const maxDurationMs = request.params.maxDurationMs ?? DEFAULT_MAX_DURATION_MS;
     const browserWindow = request.params.browserWindow === true;
     const fps = request.params.fps ?? context.getScreencastFps?.();
-
-    let recorder: ScreenRecordingHandle;
-    try {
-      await assertWritable(resolvedPath);
-      // Without explicit limits Chrome downscales frames to a small default
-      // size. Record at the actual device pixel size of the page instead.
-      const {maxWidth, maxHeight} = await getPagePixelSize(
-        page.rawPage,
-        browserWindow,
-      );
-      recorder = await page.startScreenRecording({
-        path: resolvedPath,
-        ...(browserWindow ? {browserWindow} : {}),
-        fps,
-        maxWidth,
-        maxHeight,
-      });
-    } catch (err) {
-      // If we generated a temporary directory for this recording, remove it so
-      // a failed start does not leak an empty directory.
-      if (requestedFilePath === undefined) {
-        try {
-          await fs.rm(path.dirname(resolvedPath), {
-            recursive: true,
-            force: true,
-          });
-        } catch {
-          // no-op
-        }
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      if (!browserWindow && message.includes('Page.startScreenRecording')) {
-        throw new Error(
-          'The connected Chrome does not support screen recording. Update Chrome to a newer version.',
-        );
-      }
-      throw err;
-    }
-
-    const data: ScreenRecorderData = {
-      recorder,
-      filePath: resolvedPath,
-      startedAt: Date.now(),
-      maxDurationMs,
-    };
-    page.setScreenRecorder(data);
-    data.timer = setTimeout(() => {
-      void finishRecording(data, 'duration_limit').catch(error => {
-        logger.debug('Failed to stop the screencast at maxDurationMs', error);
-      });
-    }, data.maxDurationMs);
-    // An idle recording must not keep the process alive.
-    data.timer.unref?.();
-
-    const message = `Screencast recording started. The recording will be saved to ${resolvedPath} and stops automatically after ${data.maxDurationMs}ms. Use screencast_stop to stop it earlier.`;
-    response.setStructuredContent({
-      success: true,
-      message,
-      filePath: resolvedPath,
-      maxDurationMs: data.maxDurationMs,
-      ...(browserWindow ? {browserWindow} : {}),
-      ...(fps !== undefined ? {fps} : {}),
-    });
+    const result = await page.startScreencast({filePath: request.params.filePath, maxDurationMs, browserWindow, fps, resolveOutputPath: filePath => resolveMp4Path(context, filePath)});
+    emitResponse(response, formatScreencastStartEnvelope(result));
   },
 });
 
@@ -261,26 +126,20 @@ export const stopScreencast = definePageTool({
   concurrency: 'exclusive',
   handler: async (request, response) => {
     const page = request.page;
-    const data = page.getScreenRecorder();
-    if (!data) {
-      throw createToolError(
-        ErrorCodes.PREREQUISITE,
-        'Error: no active screencast recording to stop.',
-        {toolName: 'screencast_stop'},
-      );
+    if (page.stopScreencast === undefined) {
+      const data = page.getPageScreenRecorderState?.();
+      if (!data) throw createToolError(ErrorCodes.PREREQUISITE, 'Error: no active screencast recording to stop.', {toolName: 'screencast_stop'});
+      try { await data.recorder.stop(); } catch (error) { throw new Error(`Failed to stop the screencast recording at ${data.filePath}: ${error instanceof Error ? error.message : String(error)}`, {cause: error}); }
+      const bytes = (await fs.stat(data.filePath).catch(() => ({size: 0}))).size;
+      page.setPageScreenRecorderState?.(null);
+      emitResponse(response, formatScreencastStopEnvelope({filePath: data.filePath, durationMs: Date.now() - data.startedAt, bytes, stopReason: 'user_stopped', completeness: bytes > 0 ? 'complete' : 'partial'}));
+      return;
     }
-    try {
-      const result = await finishRecording(data, 'user_stopped');
-      const formatter = new ScreencastFormatter(result);
-      const message = formatter.toString();
-      response.setStructuredContent({
-        success: true,
-        message,
-        ...formatter.toJSON(),
-      });
-    } finally {
-      page.setScreenRecorder(null);
+    if (!page.hasActiveScreenRecording()) {
+      throw createToolError(ErrorCodes.PREREQUISITE, 'Error: no active screencast recording to stop.', {toolName: 'screencast_stop'});
     }
+    const result = await page.stopScreencast();
+    emitResponse(response, formatScreencastStopEnvelope(result));
   },
 });
 

@@ -27,6 +27,7 @@ import {
   formatSnapshotSavedFile,
 } from '../formatters/snapshotFormatter.js';
 import {formatWasmEnvelope} from '../formatters/wasmFormatter.js';
+import {formatScreencastStopEnvelope} from '../formatters/ScreencastFormatter.js';
 import {
   formatWebSocketAnalysisEnvelope,
   formatWebSocketConnectionsEnvelope,
@@ -73,6 +74,8 @@ export function materializeResponseIntent(
   intent: ResponseIntent,
 ): Record<string, unknown> {
   switch (intent.kind) {
+    case 'screencast':
+      return intent.payload;
     case 'network':
       return formatNetworkEnvelope(intent) as unknown as Record<
         string,

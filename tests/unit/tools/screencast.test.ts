@@ -17,7 +17,7 @@ import sinon from 'sinon';
 import {
   isUnsupportedScreenRecordingError,
   startCdpScreenRecording,
-  type ScreenRecorderData,
+  type PageScreenRecorderState,
   type ScreenRecordingHandle,
   type ScreencastEncoder,
   type StartScreenRecordingOptions,
@@ -71,7 +71,7 @@ function createResponseMock() {
 }
 
 function createScreencastMocks(dir: string, defaultFps?: number) {
-  let activeRecorder: ScreenRecorderData | null = null;
+  let activeRecorder: PageScreenRecorderState | null = null;
   const stopStub = sinon.stub().resolves();
   const mockRecorder: ScreenRecordingHandle = {stop: stopStub};
   const filePath: `${string}.mp4` = `${path.join(dir, 'recording')}.mp4`;
@@ -84,18 +84,18 @@ function createScreencastMocks(dir: string, defaultFps?: number) {
     });
 
   const evaluate = sinon.stub().resolves({width: 800, height: 600, dpr: 2});
-  const getScreenRecorder = sinon.stub().callsFake(() => activeRecorder);
-  const setScreenRecorder = sinon
+  const getPageScreenRecorderState = sinon.stub().callsFake(() => activeRecorder);
+  const setPageScreenRecorderState = sinon
     .stub()
-    .callsFake((data: ScreenRecorderData | null) => {
+    .callsFake((data: PageScreenRecorderState | null) => {
       activeRecorder = data;
     });
 
   const page = {
     id: 'page-1',
     rawPage: {evaluate} as unknown as Page,
-    getScreenRecorder,
-    setScreenRecorder,
+    getPageScreenRecorderState,
+    setPageScreenRecorderState,
     startScreenRecording,
   } as unknown as ContextPage;
 
@@ -121,8 +121,8 @@ function createScreencastMocks(dir: string, defaultFps?: number) {
     stopStub,
     mockRecorder,
     startScreenRecording,
-    getScreenRecorder,
-    setScreenRecorder,
+    getPageScreenRecorderState,
+    setPageScreenRecorderState,
     ensureExtension,
     filePath,
     getActiveRecorder: () => activeRecorder,
@@ -161,7 +161,7 @@ describe('screencast tools', () => {
           maxWidth: 1600,
           maxHeight: 1200,
         });
-        sinon.assert.calledOnce(mocks.setScreenRecorder);
+        sinon.assert.calledOnce(mocks.setPageScreenRecorderState);
         const started = mocks.getActiveRecorder();
         assert.equal(started?.recorder, mocks.mockRecorder);
         assert.equal(started?.filePath, mocks.filePath);
@@ -218,7 +218,7 @@ describe('screencast tools', () => {
           maxHeight: 1200,
         });
         mocks.clearTimer();
-        mocks.page.setScreenRecorder(null);
+        mocks.page.setPageScreenRecorderState(null);
 
         mocks.startScreenRecording.resetHistory();
         await startScreencast.handler(
@@ -243,7 +243,7 @@ describe('screencast tools', () => {
     it('errors if a recording is already active', async () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now(),
@@ -265,7 +265,7 @@ describe('screencast tools', () => {
     it('asks to collect a recording that already stopped', async () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now(),
@@ -312,7 +312,7 @@ describe('screencast tools', () => {
       const attemptedPath = mocks.startScreenRecording.firstCall.args[0]?.path;
       assert.ok(attemptedPath);
       await assert.rejects(fs.access(path.dirname(attemptedPath)));
-      sinon.assert.notCalled(mocks.setScreenRecorder);
+      sinon.assert.notCalled(mocks.setPageScreenRecorderState);
     });
 
     it('reports an unwritable output path before starting', async () => {
@@ -341,7 +341,7 @@ describe('screencast tools', () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
       await fs.writeFile(mocks.filePath, Buffer.alloc(2048, 0x41));
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now() - 1_500,
@@ -376,7 +376,7 @@ describe('screencast tools', () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
       await fs.writeFile(mocks.filePath, Buffer.alloc(0));
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now() - 200,
@@ -417,7 +417,7 @@ describe('screencast tools', () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
       mocks.stopStub.rejects(new Error('stream broken'));
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now(),
@@ -563,7 +563,7 @@ describe('screencast tools', () => {
 
       const timer = setTimeout(() => undefined, 60_000);
       timer.unref?.();
-      bp.setScreenRecorder({
+      bp.setPageScreenRecorderState({
         recorder: {stop: stopStub},
         filePath: '/tmp/test.mp4',
         startedAt: Date.now(),
@@ -574,7 +574,7 @@ describe('screencast tools', () => {
       await bp.dispose();
 
       sinon.assert.calledOnce(stopStub);
-      assert.equal(bp.getScreenRecorder(), null);
+      assert.equal(bp.getPageScreenRecorderState(), null);
     });
   });
 

@@ -192,7 +192,7 @@ export class SessionContext {
         },
         clearConnection: () => {
           this.setBrowser(null);
-          this.clearContext();
+          this.clearContext('connection_lost');
         },
         onConnected: async () => {
           await this.init();
@@ -384,11 +384,11 @@ export class SessionContext {
     this.startCollectors(context);
   }
 
-  private clearContext(): void {
+  private clearContext(reason: 'page_disposed' | 'connection_lost' = 'page_disposed'): void {
     this.clearServiceWorkers();
     this._isolatedContexts.clear();
     this._context = null;
-    this.resetPageIdentityState();
+    this.resetPageIdentityState(reason);
   }
 
   getContext(): BrowserContext | null {
@@ -521,8 +521,7 @@ export class SessionContext {
    */
   hasActiveScreenRecording(): boolean {
     for (const bp of this._browserPagesById.values()) {
-      const sr = bp.getScreenRecorder();
-      if (sr && !sr.stopping) {
+      if (bp.hasActiveScreenRecording()) {
         return true;
       }
     }
@@ -986,9 +985,9 @@ export class SessionContext {
     return value >= 1 && value < this._nextPageId;
   }
 
-  private resetPageIdentityState(): void {
+  private resetPageIdentityState(reason: 'page_disposed' | 'connection_lost' = 'page_disposed'): void {
     for (const bp of this._browserPagesById.values()) {
-      void bp.dispose().catch(() => undefined);
+      void bp.dispose(reason).catch(() => undefined);
     }
     this._browserPages = new WeakMap();
     this._browserPagesById.clear();

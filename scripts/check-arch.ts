@@ -486,9 +486,7 @@ function main() {
   }
 
   // 1e. Check Rule D5: no src/modules/ -> src/formatters/ reverse dependency
-  const LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST = new Set<string>([
-    'src/modules/browser/CdpScreenRecording.ts -> src/formatters/ScreencastFormatter.ts',
-  ]);
+  const LEGACY_MODULES_TO_FORMATTERS_ALLOWLIST = new Set<string>();
   const modToFmtViolations: ImportEdge[] = [];
   const hitModToFmtAllowlist = new Set<string>();
   for (const edge of allEdges) {
@@ -540,6 +538,7 @@ function main() {
     'src/tools/wasm.ts',
     'src/tools/navigation.ts',
     'src/tools/script.ts',
+    'src/tools/screencast.ts',
   ];
   const directStructuredViolations: string[] = [];
   for (const relPath of DECLARATIVE_CORE_TOOLS) {

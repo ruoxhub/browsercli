@@ -7,7 +7,8 @@
 import type {CreatedPage} from '../modules/browser/BackgroundPage.js';
 import type {BrowserTargetInspector} from '../modules/browser/BrowserTargetInspector.js';
 import type {
-  ScreenRecorderData,
+  ScreencastResult,
+  PageScreenRecorderState,
   ScreenRecordingHandle,
   StartScreenRecordingOptions,
 } from '../modules/browser/CdpScreenRecording.js';
@@ -163,11 +164,14 @@ export interface ContextPage {
   getWebSocketConnections(includePreserved?: boolean): WebSocketData[];
   getWebSocketConnectionById(wsid: number): WebSocketData;
   getWebSocketStableId(ws: unknown): number;
-  getScreenRecorder(): ScreenRecorderData | null;
-  setScreenRecorder(data: ScreenRecorderData | null): void;
+  getPageScreenRecorderState(): PageScreenRecorderState | null;
+  setPageScreenRecorderState(data: PageScreenRecorderState | null): void;
   startScreenRecording(
     options: StartScreenRecordingOptions,
   ): Promise<ScreenRecordingHandle>;
+  hasActiveScreenRecording(): boolean;
+  startScreencast(options?: {filePath?: string; maxDurationMs?: number; fps?: number; browserWindow?: boolean; resolveOutputPath?: (filePath: string) => Promise<`${string}.mp4`>}): Promise<{filePath: string; maxDurationMs: number; browserWindow?: boolean; fps?: number}>;
+  stopScreencast(): Promise<ScreencastResult>;
 }
 
 export interface ToolAnnotations {
@@ -314,6 +318,7 @@ export interface HookDataIntentData {
 }
 
 export type ResponseIntent =
+  | {kind: 'screencast'; tooltype: string; payload: Record<string, unknown>}
   | {
       kind: 'network';
       tooltype: string;

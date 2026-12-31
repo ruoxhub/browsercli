@@ -28,9 +28,11 @@ import type {
 } from 'patchright';
 
 import {
+  PageScreenRecorder,
   startCdpScreenRecording,
-  type ScreenRecorderData,
+  type PageScreenRecorderState,
   type ScreenRecordingHandle,
+  type PageScreenRecorderDeps,
   type StartScreenRecordingOptions,
 } from '../modules/browser/CdpScreenRecording.js';
 import {getPersistentCdpSession} from '../modules/browser/cdpUtils.js';
@@ -108,6 +110,7 @@ export interface BrowserPageDeps {
   snapshotManager: PageSnapshotManager;
   healthTracker: PageHealthTracker;
   maxHookRecords?: number;
+  screenRecorderDeps?: PageScreenRecorderDeps;
 }
 
 export class BrowserPage implements ContextPage {
@@ -130,7 +133,8 @@ export class BrowserPage implements ContextPage {
   private debuggerManager?: DebuggerManager;
   private debuggerSession?: CDPSession;
   private readonly hookStore: HookStore<HookDataRecord>;
-  private screenRecorder: ScreenRecorderData | null = null;
+  private screenRecorder: PageScreenRecorderState | null = null;
+  private readonly pageScreenRecorder: PageScreenRecorder;
   private focusEmulationRequested = false;
   private disposed = false;
   /** 正在进行的主 frame 导航失效判定（异步读 loaderId），旧 uid 解析前需先等它落地。 */
@@ -149,6 +153,7 @@ export class BrowserPage implements ContextPage {
     this.snapshotManager = deps.snapshotManager;
     this.healthTracker = deps.healthTracker;
     this.hookStore = new HookStore<HookDataRecord>(deps.maxHookRecords ?? 1000);
+    this.pageScreenRecorder = new PageScreenRecorder(rawPage, deps.screenRecorderDeps);
 
     this.attachDialogListener();
     if (typeof rawPage.once === 'function') {
@@ -685,12 +690,24 @@ export class BrowserPage implements ContextPage {
 
   // ─── Screencast 管理 ────────────────────────────────
 
-  getScreenRecorder(): ScreenRecorderData | null {
+  getPageScreenRecorderState(): PageScreenRecorderState | null {
     return this.screenRecorder;
   }
 
-  setScreenRecorder(data: ScreenRecorderData | null): void {
+  setPageScreenRecorderState(data: PageScreenRecorderState | null): void {
     this.screenRecorder = data;
+  }
+
+  hasActiveScreenRecording(): boolean {
+    return this.pageScreenRecorder.isActive() || (this.screenRecorder !== null && this.screenRecorder.stopping === undefined);
+  }
+
+  async startScreencast(options: Parameters<PageScreenRecorder['start']>[0] = {}) {
+    return await this.pageScreenRecorder.start(options);
+  }
+
+  async stopScreencast() {
+    return await this.pageScreenRecorder.stop();
   }
 
   async startScreenRecording(
@@ -799,7 +816,7 @@ export class BrowserPage implements ContextPage {
 
   // ─── 统一释放 ───────────────────────────────────────
 
-  async dispose(): Promise<void> {
+  async dispose(reason: import('../modules/browser/CdpScreenRecording.js').PageDisposeReason = 'page_disposed'): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
 
@@ -822,6 +839,7 @@ export class BrowserPage implements ContextPage {
       }
       await recorder.stop().catch(() => undefined);
     }
+    await this.pageScreenRecorder.dispose(reason);
 
     if (this.networkMockManager) {
       await this.networkMockManager.dispose().catch(() => undefined);

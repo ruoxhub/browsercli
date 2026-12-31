@@ -4,23 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type ScreencastStopReason =
-  | 'user_stopped'
-  | 'duration_limit'
-  | 'page_disposed'
-  | 'connection_lost';
+import type {ScreencastResult, ScreencastStopReason} from '../modules/browser/CdpScreenRecording.js';
+export type {ScreencastResult, ScreencastStopReason};
 
-export interface StructuredScreencast {
-  filePath: string;
-  /**
-   * Wall-clock time between the recording starting and the stop being
-   * requested. The muxer does not report the exact video duration.
-   */
-  durationMs: number;
-  bytes: number;
-  stopReason: ScreencastStopReason;
-  completeness: 'complete' | 'partial';
-}
+export type StructuredScreencast = ScreencastResult;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) {
@@ -60,6 +47,15 @@ function formatScreencast(screencast: StructuredScreencast): string {
     );
   }
   return lines.join('\n');
+}
+
+export function formatScreencastStopEnvelope(screencast: StructuredScreencast) {
+  return {success: true, message: formatScreencast(screencast), ...screencast};
+}
+
+export function formatScreencastStartEnvelope(input: {filePath: string; maxDurationMs: number; browserWindow?: boolean; fps?: number}) {
+  const message = `Screencast recording started. The recording will be saved to ${input.filePath} and stops automatically after ${input.maxDurationMs}ms. Use screencast_stop to stop it earlier.`;
+  return {success: true, message, ...input};
 }
 
 export class ScreencastFormatter {

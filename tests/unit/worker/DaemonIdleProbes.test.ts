@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {WsHub, type MinimalWebSocket} from '../../../src/ipc/eventHub.js';
-import type {ScreenRecorderData} from '../../../src/modules/browser/CdpScreenRecording.js';
+import type {PageScreenRecorderState} from '../../../src/modules/browser/CdpScreenRecording.js';
 import {IdleTimeoutController} from '../../../src/worker/IdleTimeoutController.js';
 import {JobStore} from '../../../src/worker/JobStore.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
@@ -108,19 +108,19 @@ describe('SessionContext read-only idle exemption probes', () => {
 
     assert.equal(session.hasActiveScreenRecording(), false);
 
-    const recorder: ScreenRecorderData = {
+    const recorder: PageScreenRecorderState = {
       recorder: {stop: async () => undefined},
       filePath: '/tmp/rec.mp4',
       startedAt: Date.now(),
       maxDurationMs: 60_000,
     };
-    bp.setScreenRecorder(recorder);
+    bp.setPageScreenRecorderState(recorder);
     assert.equal(session.hasActiveScreenRecording(), true);
 
     recorder.stopping = Promise.resolve({} as never);
     assert.equal(session.hasActiveScreenRecording(), false);
 
-    bp.setScreenRecorder(null);
+    bp.setPageScreenRecorderState(null);
     assert.equal(session.hasActiveScreenRecording(), false);
   });
 
@@ -186,7 +186,7 @@ describe('SessionContext read-only idle exemption probes', () => {
     }
 
     // Exemption 4: active screen recording
-    bp.setScreenRecorder({
+    bp.setPageScreenRecorderState({
       recorder: {stop: async () => undefined},
       filePath: '/tmp/rec.mp4',
       startedAt: Date.now(),
@@ -194,7 +194,7 @@ describe('SessionContext read-only idle exemption probes', () => {
     });
     t.mock.timers.tick(1000);
     assert.equal(idleCount, 0);
-    bp.setScreenRecorder(null);
+    bp.setPageScreenRecorderState(null);
 
     // All clear: fires after next full cycle
     t.mock.timers.tick(1000);
