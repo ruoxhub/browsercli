@@ -92,7 +92,7 @@ function createFakePage(initialUrl: string) {
 }
 
 describe('pageId multi-tab routing across browsercli tools', () => {
-  it('assigns explicit scope to all 105 tools and exposes optional pageId on every page-scoped tool', async () => {
+  it('assigns explicit scope to all 107 tools and exposes optional pageId on every page-scoped tool', async () => {
     const manifest = loadStaticToolsManifest();
     assert.ok(manifest, 'tools-manifest.json must exist');
     const manifestByName = new Map(manifest.tools.map(t => [t.name, t]));
@@ -156,7 +156,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       }
     }
 
-    assert.equal(pageScopedCount, 80);
+    assert.equal(pageScopedCount, 82);
     assert.equal(browserScopedCount, 14);
     assert.equal(statelessCount, 11);
   });

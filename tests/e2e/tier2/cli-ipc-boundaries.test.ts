@@ -772,7 +772,7 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
     }
   });
 
-  it('F6 & F7: enforces workflow (54) vs full (90) gating and NDJSON IPC v1 boundaries (malformed NDJSON, UNKNOWN_METHOD, INVALID_CHANNEL, WORKER_BUSY, stop)', async () => {
+  it('F6 & F7: enforces workflow (64) vs full (107) gating and NDJSON IPC v1 boundaries (malformed NDJSON, UNKNOWN_METHOD, INVALID_CHANNEL, WORKER_BUSY, stop)', async () => {
     const wfSession = await startIsolatedBrowserSession('t2-ipc-wf', {
       profile: 'workflow',
       initialUrl: `${server.baseUrl}/`,
@@ -781,11 +781,11 @@ describe('Tier 2: CLI, Config, Dynamic Dispatch, Isolation & IPC v1 Boundaries (
     try {
       const ipc = await connectIpc(wfSession.socketPath);
       try {
-        // workflow profile = 54 tools; full-only tools absent
+        // workflow profile = 64 tools; full-only tools absent
         const listRes = await ipc.call<{
           tools: Array<{name: string; domain: string; profile: string}>;
         }>('tools.list');
-        assert.equal(listRes.tools.length, 62);
+        assert.equal(listRes.tools.length, 64);
         for (const fullOnly of [
           'reveal_in_devtools',
           'set_breakpoint',

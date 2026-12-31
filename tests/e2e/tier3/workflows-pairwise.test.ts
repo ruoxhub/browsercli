@@ -879,7 +879,7 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         'utf-8',
       ),
     ) as {count: number; tools: Array<{domain: string}>};
-    assert.equal(manifest.count, 105);
+    assert.equal(manifest.count, 107);
     assert.equal(new Set(manifest.tools.map(t => t.domain)).size, 21);
 
     const mcpMod = (await import(

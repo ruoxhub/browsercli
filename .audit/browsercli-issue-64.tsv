@@ -1,0 +1,13 @@
+stage	status	evidence
+start	DONE	Issue #64 and AGENTS.md reviewed
+plan	DONE	Safe subset limited to default-redacted data tools; no secret originals or stealth behavior
+implement	DONE	read_dom and extract_data registered as ToolCategory.DATA; generated manifest has 107 tools
+self-proof	DONE	typecheck, docs:generate, build, diff --check, check-format, and contract count updates executed
+retro	DONE	Full verify initially exposed stale 105-tool assertions; updated affected assertions to 107 total and 64 workflow/82 page-scoped
+handoff-verifier	DONE	Full verify passed locally; PR CI remains for coordinator review
+finish	DONE	Real Chromium e2e and stealth Runtime Spike deferred because safe boundary excludes them
+extract_data	IMPLEMENTED_SAFE	Visible table/list discovery and bounded rows, sensitive values are not exposed
+read_dom	IMPLEMENTED_SAFE	Bounded fields with unconditional redaction for password/token/credential markers
+shadow_oopif_obscured	BLOCKED	No cross-frame hit-testing added
+render_probe	BLOCKED	No isolated-world or anti-detection probe added
+includeSecrets	BLOCKED	Secret originals cannot be requested

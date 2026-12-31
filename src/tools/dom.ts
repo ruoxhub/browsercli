@@ -10,6 +10,7 @@ import {
   readSnapshot,
   type SnapshotNode,
 } from '../modules/dom/SnapshotReader.js';
+import {collectStructuredData} from '../modules/dom/structuredData.js';
 import {type Frame, zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 import {logger} from '../utils/logger.js';
@@ -409,6 +410,91 @@ export const queryDom = definePageTool({
   },
 });
 
+export const readDom = definePageTool({
+  name: 'read_dom',
+  description: '批量读取当前 Frame 的 DOM 字段。密码、令牌和凭证字段始终脱敏。',
+  annotations: {
+    title: '读取 DOM 字段',
+    category: ToolCategory.DATA,
+    readOnlyHint: true,
+  },
+  schema: {
+    selector: zod.string().describe('目标元素 CSS 选择器。'),
+    fields: zod
+      .array(
+        zod.object({
+          key: zod.string(),
+          selector: zod.string().optional(),
+          type: zod.enum(['text', 'attribute', 'checked', 'value', 'exists']),
+          attribute: zod.string().optional(),
+        }),
+      )
+      .min(1)
+      .max(50),
+    maxNodes: zod.number().int().positive().max(200).optional(),
+  },
+  handler: async (request, response) => {
+    const frame = request.page.getSelectedFrameOrNull();
+    if (!frame)
+      throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
+        toolName: 'read_dom',
+      });
+    const {selector, fields, maxNodes = 200} = request.params;
+    const result = await frame.evaluate(collectStructuredData as never, {
+      mode: 'fields',
+      selector,
+      fields,
+      maxNodes,
+    });
+    if (typeof result === 'object' && result !== null && 'ambiguous' in result)
+      throw createToolError(
+        ErrorCodes.ELEMENT_LOCATOR_AMBIGUOUS,
+        '字段匹配多个后代元素。',
+        {field: result.ambiguous},
+      );
+    response.setStructuredContent({
+      success: true,
+      message: 'DOM fields read',
+      tooltype: 'read_dom',
+      data: result,
+    });
+  },
+});
+
+export const extractData = definePageTool({
+  name: 'extract_data',
+  description: '提取可见 HTML/ARIA 表格或列表。敏感控件值始终脱敏。',
+  annotations: {
+    title: '提取结构化数据',
+    category: ToolCategory.DATA,
+    readOnlyHint: true,
+  },
+  schema: {
+    mode: zod.enum(['discover', 'table', 'list']).default('discover'),
+    selector: zod.string().optional(),
+    maxRows: zod.number().int().positive().max(500).optional(),
+  },
+  handler: async (request, response) => {
+    const frame = request.page.getSelectedFrameOrNull();
+    if (!frame)
+      throw createToolError(ErrorCodes.FRAME_REQUIRED, NO_ACTIVE_PAGE_MESSAGE, {
+        toolName: 'extract_data',
+      });
+    const {mode = 'discover', selector, maxRows = 500} = request.params;
+    const result = await frame.evaluate(collectStructuredData as never, {
+      mode,
+      selector,
+      maxRows,
+    });
+    response.setStructuredContent({
+      success: true,
+      message: 'Structured data extracted',
+      tooltype: 'extract_data',
+      data: result,
+    });
+  },
+});
+
 /** 注入代码：提取单个元素信息 */
 function queryOneCode(element: Element): ElementInfo {
   if (!element) {
@@ -739,6 +825,8 @@ export const manifest = {
   profile: 'workflow',
   tools: [
     {modulePath: './dom.js', handlerName: 'queryDom'},
+    {modulePath: './dom.js', handlerName: 'readDom'},
+    {modulePath: './dom.js', handlerName: 'extractData'},
     {modulePath: './dom.js', handlerName: 'getDomStructure'},
     {
       modulePath: './dom.js',

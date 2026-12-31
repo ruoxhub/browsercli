@@ -387,3 +387,7 @@ browsercli search_in_sources "x-sign" --scriptId <scriptId>     # 精确列号
 browsercli trace_function <fnName> --logStack                   # 或 set_breakpoint + get_paused_info
 browsercli get_hook_data --view summary                         # 对照入参与输出，进入纯算还原
 ```
+
+## Safe structured data tools
+
+`extract_data` discovers and reads visible HTML or ARIA tables and lists with bounded results. `read_dom` reads bounded DOM fields. Password, CSRF, token, secret, credential, API-key, and auth-marked values are always redacted. There is no `includeSecrets` option.

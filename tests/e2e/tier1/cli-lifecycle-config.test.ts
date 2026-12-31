@@ -112,7 +112,7 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
     await server.close();
   });
 
-  it('F1 & F30: verifies package binaries, tools-manifest.json parity (105 tools, 28 domains), and chrome-devtools-frontend runtime shims', async () => {
+  it('F1 & F30: verifies package binaries, tools-manifest.json parity (107 tools, 28 domains), and chrome-devtools-frontend runtime shims', async () => {
     const repoRoot = getRepoRoot();
     const pkg = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf-8'),
@@ -143,15 +143,15 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
     ) as ToolsManifest;
 
     assert.equal(manifest.version, 1);
-    assert.equal(manifest.count, 105);
-    assert.equal(manifest.tools.length, 105);
+    assert.equal(manifest.count, 107);
+    assert.equal(manifest.tools.length, 107);
 
     const domains = new Set(manifest.tools.map(t => t.domain));
     assert.equal(domains.size, 28);
 
     const workflowTools = manifest.tools.filter(t => t.profile === 'workflow');
     const fullTools = manifest.tools.filter(t => t.profile === 'full');
-    assert.equal(workflowTools.length, 62);
+    assert.equal(workflowTools.length, 64);
     assert.equal(fullTools.length, 43);
 
     const revealTool = manifest.tools.find(
