@@ -662,7 +662,6 @@ export class SessionContext {
     this._selectedPage = bp;
     this._detachedSelectedFrame = null;
     this._connection.getAdapter()?.setCurrentPage(page);
-    this._codeCollector?.setPageResolver?.(() => page);
   }
 
   async bringPageToFront(page: Page): Promise<void> {
@@ -824,7 +823,6 @@ export class SessionContext {
       maxSingleFileSize: 200 * 1024,
     };
     this._codeCollector = new CodeCollector(config, mgr);
-    this._codeCollector.setPageResolver?.(() => this.getSelectedPage());
     return this._codeCollector;
   }
 

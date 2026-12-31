@@ -163,124 +163,74 @@ export const collectCode = definePageTool({
       });
     }
 
-    const selectedPage = request.page?.rawPage;
-    if (selectedPage) {
-      collector.setPageResolver(() => selectedPage);
-    }
-
-    const shouldCollect =
-      returnMode !== 'summary' ||
-      collector.getCollectedFilesSummary().length === 0;
-
     try {
-      // 执行收集
-      if (shouldCollect) {
-        const collectResult = await collector.collect(
+      const existing = collector.getCollectedFilesSummary();
+      let data;
+      if (returnMode === 'summary' && existing.length > 0) {
+        data = {returnMode, summary: existing, count: existing.length};
+      } else if (typeof collector.collectAndProject === 'function') {
+        data = await collector.collectAndProject(
           params as CollectCodeOptions,
+          request.page?.rawPage,
         );
-        if (collectResult.error) {
-          const isNoPage = collectResult.error === 'NO_PAGE_CONTEXT';
-          throw createToolError(
-            isNoPage ? ErrorCodes.PAGE_REQUIRED : ErrorCodes.RUNTIME,
-            collectResult.message ?? collectResult.error,
-            {toolName: 'collect_code'},
-            {
-              recovery: isNoPage
-                ? {
-                    tool: 'select_page',
-                    command: 'browsercli select_page',
-                    reason: 'A page must be selected first',
-                  }
-                : {
-                    command: 'browsercli browser status',
-                    reason: 'Check browser connection',
-                  },
-            },
-          );
+      } else {
+        const collected = await collector.collect(params as CollectCodeOptions);
+        if (returnMode === 'top-priority') {
+          data = {
+            files: collected.files,
+            totalSize: collected.totalSize,
+            totalFiles: collected.files.length,
+          };
+        } else if (returnMode === 'summary') {
+          const summary = collector.getCollectedFilesSummary();
+          data = {summary, count: summary.length, returnMode};
+        } else {
+          data = {
+            returnMode,
+            files: collected.files,
+            count: collected.files.length,
+            totalSize: collected.totalSize,
+            truncated: false,
+            summaries: collected.summaries,
+          };
         }
       }
-
-      let data: CollectCodeData;
-      let message: string;
-
-      if (returnMode === 'summary') {
-        const summary =
-          collector.getCollectedFilesSummary() as FileSummaryEntry[];
-        data = {
-          summary,
-          count: summary.length,
-          returnMode,
-        };
-        message = `代码摘要收集完成，共 ${summary.length} 个文件`;
-      } else if (returnMode === 'pattern') {
-        const patternResult = collector.getFilesByPattern(
-          params.pattern ?? '.*',
-          params.limit,
-          params.maxTotalSize,
+      if (data.error) {
+        throw createToolError(
+          data.error === 'NO_PAGE_CONTEXT'
+            ? ErrorCodes.PAGE_REQUIRED
+            : ErrorCodes.RUNTIME,
+          data.message ?? data.error,
+          {toolName: 'collect_code'},
+          data.error === 'NO_PAGE_CONTEXT'
+            ? {
+                recovery: {
+                  tool: 'select_page',
+                  command: 'browsercli select_page',
+                  reason: 'A page must be selected first',
+                },
+              }
+            : undefined,
         );
-        data = {
-          files: patternResult.files.map(file => ({
-            url: file.url,
-            content: file.content,
-            size: file.size,
-            type: file.type,
-          })),
-          totalSize: patternResult.totalSize,
-          count: patternResult.returned,
-          truncated: patternResult.truncated,
-          returnMode,
-        };
-        message = `模式匹配完成：${patternResult.matched} 个匹配，返回 ${patternResult.returned} 个`;
-      } else if (returnMode === 'top-priority') {
-        const priorityFiles = collector.getTopPriorityFiles(
-          params.topN,
-          params.maxTotalSize,
-        );
-        data = {
-          files: priorityFiles.files.map(file => ({
-            url: file.url,
-            content: file.content,
-            size: file.size,
-            type: file.type,
-          })),
-          totalSize: priorityFiles.totalSize,
-          totalFiles:
-            (priorityFiles as {totalFiles?: number}).totalFiles ??
-            priorityFiles.files.length,
-        };
-        message = `高优先级文件收集完成，共 ${priorityFiles.files.length} 个`;
-      } else {
-        // full mode
-        const fullResult = await collector.collect(params);
-        data = {
-          files: fullResult.files.map(file => ({
-            url: file.url,
-            content: file.content,
-            size: file.size,
-            type: file.type,
-          })),
-          totalSize: fullResult.totalSize,
-          count: fullResult.files.length,
-          truncated:
-            fullResult.files.length >= (params.maxFileSize ?? Infinity),
-          returnMode,
-        };
-        message = `代码全量收集完成，共 ${fullResult.files.length} 个文件，总大小 ${(fullResult.totalSize / 1024).toFixed(2)} KB`;
       }
-
-      const result = {
+      const message =
+        returnMode === 'summary'
+          ? `代码摘要收集完成，共 ${data.count} 个文件`
+          : `代码收集完成，共 ${data.count} 个文件`;
+      response.emit({
+        kind: 'collector',
         success: true,
         message,
         tooltype: 'collect_code',
         data: data,
-      };
-      response.setStructuredContent(result);
+      });
     } catch (error) {
       if (error && typeof error === 'object' && 'code' in error) throw error;
       const errorMsg = error instanceof Error ? error.message : String(error);
       const isNoPage =
         errorMsg.includes('NO_PAGE_CONTEXT') ||
-        errorMsg.includes('pageResolver');
+        errorMsg.includes('pageResolver') ||
+        errorMsg.includes('页面上下文未就绪');
       throw createToolError(
         isNoPage ? ErrorCodes.PAGE_REQUIRED : ErrorCodes.RUNTIME,
         `代码收集失败：${errorMsg}`,

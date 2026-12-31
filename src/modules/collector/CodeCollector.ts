@@ -35,12 +35,12 @@ export class CodeCollector {
   private browser: Browser | null = null;
   private browserListenerAttached = false;
   private readonly userAgent: string;
+  private pageResolver?: () => Page | null | undefined;
   private cache = new CodeCache();
   private smartCollector = new SmartCodeCollector();
   private readonly fileRegistry: CollectedFileRegistry;
   private cdpSession: CDPSession | null = null;
   private cdpResponseHandler?: (params: any) => void;
-  private pageResolver?: () => Page | null | undefined;
 
   private get browserManager(): BrowserManager {
     return this.injectedBrowserManager;
@@ -60,6 +60,7 @@ export class CodeCollector {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   }
 
+  /** Legacy compatibility for callers that have not migrated to explicit pages. */
   setPageResolver(resolver?: () => Page | null | undefined): void {
     this.pageResolver = resolver;
   }
@@ -118,9 +119,13 @@ export class CodeCollector {
     }
   }
 
-  async collect(options: CollectCodeOptions): Promise<CollectCodeResult> {
+  async collect(
+    options: CollectCodeOptions,
+    explicitPage?: Page | null,
+  ): Promise<CollectCodeResult> {
     const startTime = Date.now();
-    if (!this.pageResolver?.()) {
+    const targetPage = explicitPage ?? this.pageResolver?.();
+    if (!targetPage) {
       return {
         files: [],
         dependencies: {nodes: [], edges: []},
@@ -136,7 +141,8 @@ export class CodeCollector {
     await this.init();
     if (!this.browser) throw new Error('Browser not initialized');
 
-    const page = await this.browserManager.newPage();
+    const page = targetPage ?? (await this.browserManager.newPage());
+    const temporaryPage = !targetPage;
     try {
       const timeoutValue = options.timeout || this.config.timeout;
       page.setDefaultTimeout(timeoutValue);
@@ -148,14 +154,19 @@ export class CodeCollector {
       await cdpUA.detach();
 
       const files = await this.collectAllScripts(page, options);
+      for (const file of files) this.fileRegistry.addFile(file.url, file);
       return await this.finalizeCollection(page, options, files, startTime);
     } finally {
       await this.detachCdpMonitor();
-      await page.close();
+      if (temporaryPage) await page.close();
     }
   }
 
-  private async attachCdpMonitor(page: Page, files: CodeFile[]): Promise<void> {
+  private async attachCdpMonitor(
+    page: Page,
+    files: CodeFile[],
+    options: CollectCodeOptions,
+  ): Promise<void> {
     const session = await page.context().newCDPSession(page);
     this.cdpSession = session;
     await session.send('Network.enable');
@@ -163,6 +174,7 @@ export class CodeCollector {
     this.cdpResponseHandler = async (params: any) => {
       const {response, requestId, type} = params;
       const url: string = response.url;
+      if (options.includeExternal === false) return;
       if (this.fileRegistry.hasReachedFileLimit(files.length)) return;
       if (
         type !== 'Script' &&
@@ -232,7 +244,7 @@ export class CodeCollector {
     options: CollectCodeOptions,
   ): Promise<CodeFile[]> {
     const files: CodeFile[] = [];
-    await this.attachCdpMonitor(page, files);
+    await this.attachCdpMonitor(page, files, options);
     await page.goto(options.url, {
       waitUntil: 'networkidle',
       timeout: options.timeout || this.config.timeout,
@@ -491,5 +503,103 @@ export class CodeCollector {
     options?: {caseSensitive?: boolean; isRegex?: boolean; urlFilter?: string},
   ) {
     return await this.cache.searchInCache(query, options);
+  }
+
+  async collectAndProject(
+    request: CollectCodeOptions & {
+      returnMode?: 'full' | 'summary' | 'pattern' | 'top-priority';
+      pattern?: string;
+      limit?: number;
+      topN?: number;
+    },
+    page?: Page | null,
+  ): Promise<any> {
+    const result = await this.collect(request, page);
+    if (result.error) return result;
+    const returnMode = request.returnMode ?? 'full';
+    const summaries = this.getCollectedFilesSummary();
+    if (returnMode === 'summary')
+      return {
+        returnMode,
+        summary: summaries,
+        count: summaries.length,
+        totalSize: result.totalSize,
+        truncated: false,
+        collectTime: result.collectTime,
+      };
+    if (returnMode === 'pattern') {
+      const matched = this.getFilesByPattern(
+        request.pattern ?? '.*',
+        request.limit,
+        request.maxTotalSize,
+      );
+      if (matched.error) throw new Error(matched.message);
+      return {
+        ...matched,
+        returnMode,
+        count: matched.returned,
+        collectTime: result.collectTime,
+      };
+    }
+    if (returnMode === 'top-priority') {
+      const top = this.getTopPriorityFiles(request.topN, request.maxTotalSize);
+      return {
+        ...top,
+        returnMode,
+        count: top.files.length,
+        collectTime: result.collectTime,
+        truncated: top.files.length < top.totalFiles,
+      };
+    }
+    return {
+      returnMode,
+      files: result.files,
+      summaries: result.summaries,
+      totalSize: result.totalSize,
+      count: result.files.length,
+      truncated: Boolean(result.files.some(f => f.metadata?.truncated)),
+      collectTime: result.collectTime,
+      dependencies: result.dependencies,
+    };
+  }
+
+  diffSnapshots(
+    previous: Array<{url: string; size: number; type: string}>,
+    current = this.getCollectedFilesSummary(),
+    includeUnchanged = false,
+  ) {
+    const prev = new Map(previous.map(item => [item.url, item]));
+    const now = new Map(current.map(item => [item.url, item]));
+    const added = current.filter(item => !prev.has(item.url));
+    const removed = previous.filter(item => !now.has(item.url));
+    const changed = current
+      .filter(item => {
+        const old = prev.get(item.url);
+        return old && old.size !== item.size;
+      })
+      .map(item => ({
+        url: item.url,
+        type: item.type,
+        previousSize: prev.get(item.url)!.size,
+        currentSize: item.size,
+        delta: item.size - prev.get(item.url)!.size,
+      }));
+    const unchanged = includeUnchanged
+      ? current.filter(item => {
+          const old = prev.get(item.url);
+          return old && old.size === item.size;
+        })
+      : undefined;
+    return {
+      previousCount: previous.length,
+      currentCount: current.length,
+      addedCount: added.length,
+      removedCount: removed.length,
+      changedCount: changed.length,
+      added,
+      removed,
+      changed,
+      ...(unchanged ? {unchanged} : {}),
+    };
   }
 }
