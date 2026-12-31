@@ -12,7 +12,7 @@ import {describe, it} from 'node:test';
 
 import {buildDaemonArgPlan} from '../../../src/ipc/daemonArgs.js';
 import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
-import type {ToolMeta} from '../../../src/tools/tools-meta.js';
+import type {ToolMeta} from '../../../src/tools/ToolManifest.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {
   seedConfig,
@@ -298,7 +298,6 @@ describe('subscribeToolInvokeEvents', () => {
       ({
         name,
         description: '',
-        schema: {},
         argSpecs: {},
         modulePath: fixtureModulePath,
         handlerName,

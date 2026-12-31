@@ -17,16 +17,15 @@ const BUILD_TOOLS_DIR = path.join(process.cwd(), 'build', 'src', 'tools');
 const MANIFEST_OUTPUT = path.join(BUILD_TOOLS_DIR, 'tools-manifest.json');
 
 export async function generateToolsManifestJson(): Promise<number> {
-  const toolsMetaUrl = pathToFileURL(
-    path.join(BUILD_TOOLS_DIR, 'tools-meta.js'),
+  const manifestUrl = pathToFileURL(
+    path.join(BUILD_TOOLS_DIR, 'ToolManifest.js'),
   ).href;
-  const toolsMetaMod = (await import(toolsMetaUrl)) as {
-    ensureToolsMeta: () => Promise<void>;
-    getAllToolsMeta: () => unknown[];
+  const manifestMod = (await import(manifestUrl)) as {
+    ToolManifest: {
+      fromStatic: (profile: 'full') => {list: () => readonly unknown[]};
+    };
   };
-
-  await toolsMetaMod.ensureToolsMeta();
-  const tools = toolsMetaMod.getAllToolsMeta();
+  const tools = manifestMod.ToolManifest.fromStatic('full').list();
   const payload = {
     version: 1,
     generatedAt: new Date().toISOString(),

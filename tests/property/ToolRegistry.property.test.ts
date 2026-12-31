@@ -8,7 +8,7 @@ import {describe, it} from 'node:test';
 
 import fc from 'fast-check';
 
-import {listRegisteredTools} from '../../src/tools/tools-meta.js';
+import {listRegisteredTools} from '../../src/tools/ToolManifest.js';
 
 describe('Property: listRegisteredTools profile filtering', () => {
   it('satisfies monotonicity and profile limits', () => {

@@ -10,7 +10,7 @@ import {describe, it} from 'node:test';
 
 describe('no dynamic tool import fallback', () => {
   for (const relPath of [
-    'src/tools/tools-meta.ts',
+    'src/tools/ToolManifest.ts',
     'src/worker/ToolExecutor.ts',
   ]) {
     it(`${relPath} contains no runtime import() fallback`, () => {

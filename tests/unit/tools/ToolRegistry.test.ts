@@ -7,7 +7,7 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import type {DomainManifest} from '../../../src/tools/manifest.js';
-import {listRegisteredTools} from '../../../src/tools/tools-meta.js';
+import {listRegisteredTools} from '../../../src/tools/ToolManifest.js';
 
 describe('listRegisteredTools', () => {
   it('lists tools from manifests', () => {

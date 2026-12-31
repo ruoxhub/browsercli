@@ -26,7 +26,7 @@ import {
   type AnyToolDefinition,
   type Response,
 } from '../tools/ToolDefinition.js';
-import type {ToolMeta} from '../tools/tools-meta.js';
+import type {ToolMeta} from '../types/tool-manifest.js';
 import {createToolError, ErrorCodes, ToolError} from '../utils/errors.js';
 
 import type {BrowserPage} from './BrowserPage.js';

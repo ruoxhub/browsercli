@@ -143,14 +143,6 @@
       "count": 1
     }
   },
-  "tests/unit/tools/tool-arg-validator.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "import/order": {
-      "count": 1
-    }
-  },
   "tests/unit/tools/tool-consolidation-adr0011.test.ts": {
     "import/order": {
       "count": 5
@@ -161,20 +153,9 @@
       "count": 2
     }
   },
-  "tests/unit/worker/PageIdRouting.test.ts": {
-    "import/order": {
-      "count": 2
-    }
-  },
   "tests/unit/worker/PipelineConcurrencyAndAliases.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "import/order": {
-      "count": 2
     }
   },
   "tests/unit/worker/ToolContextProvider.test.ts": {
@@ -185,9 +166,6 @@
   "tests/unit/worker/ToolExecutor.test.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "import/order": {
-      "count": 2
     }
   },
   "tests/unit/worker/fixtures/toolAdapterFixtures.ts": {

@@ -4,10 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  createFakeBrowserPage,
-  createFakeFrame,
-} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -32,11 +28,8 @@ import {
   defineStatelessTool,
   type AnyToolDefinition,
 } from '../../../src/tools/ToolDefinition.js';
-import {
-  ensureToolsMeta,
-  getToolMeta,
-  type ToolMeta,
-} from '../../../src/tools/tools-meta.js';
+import {ToolManifest} from '../../../src/tools/ToolManifest.js';
+import {type ToolMeta} from '../../../src/tools/ToolManifest.js';
 import {
   createToolError,
   ErrorCodes,
@@ -45,6 +38,10 @@ import {
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 import {ToolResultRecorder} from '../../../src/worker/ToolResponse.js';
+import {
+  createFakeBrowserPage,
+  createFakeFrame,
+} from '../helpers/fakeBrowserFixtures.js';
 
 import {
   defineToolFixture,
@@ -468,10 +465,9 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
   });
 
   it('rejects validation errors as ToolError VALIDATION', async () => {
-    await ensureToolsMeta();
     const session = new SessionContext();
     const executor = new ToolExecutor({session});
-    const meta = getToolMeta('get_hook_data');
+    const meta = ToolManifest.default().get('get_hook_data');
     assert.ok(meta, 'missing meta for get_hook_data');
 
     await assert.rejects(
@@ -619,7 +615,7 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     const runTool = async (
       toolName: 'get_hook_data' | 'list_created_hooks' | 'remove_hook',
     ): Promise<ResolvePayload> => {
-      const meta = getToolMeta(toolName);
+      const meta = ToolManifest.default().get(toolName);
       assert.ok(meta, `missing meta for ${toolName}`);
 
       return (await executor.execute(meta!, {

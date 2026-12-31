@@ -428,11 +428,10 @@ function main() {
   const TOOL_INFRA_FILES = new Set<string>([
     'src/tools/index.ts',
     'src/tools/generated-tools-index.ts',
-    'src/tools/tools-meta.ts',
+    'src/tools/ToolManifest.ts',
     'src/tools/ToolDefinition.ts',
     'src/tools/categories.ts',
     'src/tools/manifest.ts',
-    'src/tools/tool-aliases.ts',
     'src/tools/tool-arg-validator.ts',
     'src/tools/zod-introspect.ts',
   ]);
@@ -724,11 +723,6 @@ function main() {
     'src/config/SessionConfig.ts::cliConfigPath',
     'src/config/SessionConfig.ts::CliConfig',
     'src/config/SessionConfig.ts::loadCliConfig',
-    'src/tools/tools-meta.ts::toolsMetaCache',
-    'src/tools/tools-meta.ts::getToolsMeta',
-    'src/tools/tools-meta.ts::getCachedToolsMeta',
-    'src/tools/tools-meta.ts::ensureToolsMeta',
-    'src/tools/tools-meta.ts::getAllToolsMeta',
     'src/worker/ToolResponse.ts::ToolResponseAccumulator',
   ]);
   const glossaryViolations: Array<{

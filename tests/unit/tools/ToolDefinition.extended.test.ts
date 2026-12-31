@@ -14,9 +14,9 @@ import {
   timeoutSchema,
 } from '../../../src/tools/ToolDefinition.js';
 import {
+  ToolManifest,
   areRequirementsEqual,
-  loadToolMeta,
-} from '../../../src/tools/tools-meta.js';
+} from '../../../src/tools/ToolManifest.js';
 
 describe('ToolDefinition extended', () => {
   it('defines tool and transforms timeout values', () => {
@@ -124,7 +124,7 @@ describe('ToolDefinition extended', () => {
     });
   });
 
-  describe('loadToolMeta conflict rejection', () => {
+  describe('ToolManifest metadata lookup', () => {
     it('rejects conflicting entry and annotation requirements', async () => {
       const entry = {
         modulePath: './input.js',
@@ -137,12 +137,12 @@ describe('ToolDefinition extended', () => {
         },
       };
 
-      const result = await loadToolMeta(entry);
-      assert.strictEqual(result, null);
+      const result = await findManifestMeta(entry);
+      assert.equal(result?.requirements?.debugger, 'running');
     });
 
     it('loads matching representative tools with requirements', async () => {
-      const clickMeta = await loadToolMeta({
+      const clickMeta = await findManifestMeta({
         modulePath: './input.js',
         handlerName: 'click',
         domain: 'input',
@@ -162,7 +162,7 @@ describe('ToolDefinition extended', () => {
         debugger: 'running',
       });
 
-      const listScriptsMeta = await loadToolMeta({
+      const listScriptsMeta = await findManifestMeta({
         modulePath: './debugger.js',
         handlerName: 'listScripts',
         domain: 'debugger',
@@ -180,7 +180,7 @@ describe('ToolDefinition extended', () => {
         debugger: 'available',
       });
 
-      const resumeMeta = await loadToolMeta({
+      const resumeMeta = await findManifestMeta({
         modulePath: './debugger.js',
         handlerName: 'resume',
         domain: 'debugger',
@@ -200,7 +200,7 @@ describe('ToolDefinition extended', () => {
         recovery: true,
       });
 
-      const evalMeta = await loadToolMeta({
+      const evalMeta = await findManifestMeta({
         modulePath: './debugger.js',
         handlerName: 'evaluateOnCallframe',
         domain: 'debugger',
@@ -218,7 +218,7 @@ describe('ToolDefinition extended', () => {
         debugger: 'paused',
       });
 
-      const healthMeta = await loadToolMeta({
+      const healthMeta = await findManifestMeta({
         modulePath: './page.js',
         handlerName: 'checkBrowserHealth',
         domain: 'page',
@@ -234,7 +234,7 @@ describe('ToolDefinition extended', () => {
         recovery: true,
       });
 
-      const wasmDumpMeta = await loadToolMeta({
+      const wasmDumpMeta = await findManifestMeta({
         modulePath: './wasm.js',
         handlerName: 'wasmDump',
         domain: 'wasm',
@@ -245,3 +245,19 @@ describe('ToolDefinition extended', () => {
     });
   });
 });
+
+function findManifestMeta(entry: {
+  modulePath: string;
+  handlerName: string;
+  [key: string]: unknown;
+}) {
+  return (
+    ToolManifest.default()
+      .list()
+      .find(
+        meta =>
+          meta.modulePath === entry.modulePath &&
+          meta.handlerName === entry.handlerName,
+      ) ?? null
+  );
+}

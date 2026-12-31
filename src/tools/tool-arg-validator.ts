@@ -10,8 +10,36 @@ import type {
   ToolArgSpec,
   ToolArgSpecMap,
 } from '../types/tool-manifest.js';
+import {coerceToolArgValue} from '../utils/toolArgCoercion.js';
 
-import {suggestSimilarKeys} from './tool-aliases.js';
+function levenshtein(a: string, b: string): number {
+  const dp = Array.from({length: a.length + 1}, (_, i) => [i]);
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+  return dp[a.length][b.length];
+}
+function suggestSimilarKeys(
+  input: string,
+  candidates: readonly string[],
+  limit = 3,
+): string[] {
+  const threshold = Math.max(3, Math.floor(input.length / 2));
+  return candidates
+    .map(key => ({
+      key,
+      dist: levenshtein(input.toLowerCase(), key.toLowerCase()),
+    }))
+    .filter(item => item.dist <= threshold)
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, limit)
+    .map(item => item.key);
+}
 
 export interface ValidationSuccess {
   ok: true;
@@ -55,38 +83,10 @@ function normalizeRawArgs(
   return {ok: true, value: normalized};
 }
 
-function coerceNumber(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-
-  const parsed = Number(value);
-  if (value.trim() !== '' && !isNaN(parsed) && Number.isFinite(parsed)) {
-    return parsed;
-  }
-
-  return value;
-}
-
 /**
  * 与 coerceNumber 对称：当 string 类型参数收到一个数字（纯远程 CLI 会把
  * 纯数字 ID 自动推断为 number），归一化为字符串，避免误报类型错误。
  */
-function coerceString(value: unknown): unknown {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-
-  return value;
-}
-
-function coerceBoolean(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-
-  const normalized = value.toLowerCase();
-  if (normalized === 'true') return true;
-  if (normalized === 'false') return false;
-
-  return value;
-}
 
 function typeError(toolName: string, key: string, expected: string): string {
   return `${toolName} 的参数 ${key} 必须是${expected}`;
@@ -98,15 +98,30 @@ function validateType(
   spec: ToolArgSpec,
   value: unknown,
 ): TypeValidationResult {
+  const coerced = coerceToolArgValue(value, spec);
+  if (!coerced.ok) {
+    const labels: Record<string, string> = {
+      string: '字符串',
+      number: '数字',
+      boolean: '布尔值',
+      'string[]': '字符串数组',
+      object: 'JSON 对象',
+      json: 'JSON 对象或数组',
+    };
+    return {
+      ok: false,
+      error: typeError(toolName, key, labels[spec.type] ?? spec.type),
+    };
+  }
+  value = coerced.value;
   switch (spec.type) {
     case 'string': {
-      const strValue = coerceString(value);
-      return typeof strValue === 'string'
-        ? {ok: true, value: strValue}
+      return typeof value === 'string'
+        ? {ok: true, value}
         : {ok: false, error: typeError(toolName, key, '字符串')};
     }
     case 'number': {
-      const numValue = coerceNumber(value);
+      const numValue = value;
       if (typeof numValue !== 'number' || !Number.isFinite(numValue)) {
         return {ok: false, error: typeError(toolName, key, '数字')};
       }
@@ -144,9 +159,8 @@ function validateType(
       return {ok: true, value: numValue};
     }
     case 'boolean': {
-      const boolValue = coerceBoolean(value);
-      return typeof boolValue === 'boolean'
-        ? {ok: true, value: boolValue}
+      return typeof value === 'boolean'
+        ? {ok: true, value}
         : {ok: false, error: typeError(toolName, key, '布尔值')};
     }
     case 'string[]':

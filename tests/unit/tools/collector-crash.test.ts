@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {collectCode} from '../../../src/tools/collector.js';
-import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
+import {ToolManifest} from '../../../src/tools/ToolManifest.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
@@ -16,7 +16,6 @@ import {ToolResponseAccumulator} from '../../../src/worker/ToolResponse.js';
 
 describe('collect_code without a selected page', () => {
   it('returns an existing file summary offline', async t => {
-    await ensureToolsMeta();
     const session = new SessionContext();
     const summary = [
       {url: 'https://example.test/app.js', size: 42, type: 'external'},
@@ -27,10 +26,13 @@ describe('collect_code without a selected page', () => {
       () => summary,
     );
     const executor = new ToolExecutor({session});
-    const result = (await executor.execute(getToolMeta('collect_code')!, {
-      url: 'https://example.test/',
-      returnMode: 'summary',
-    })) as {structuredContent: {data: unknown}};
+    const result = (await executor.execute(
+      ToolManifest.default().get('collect_code')!,
+      {
+        url: 'https://example.test/',
+        returnMode: 'summary',
+      },
+    )) as {structuredContent: {data: unknown}};
     assert.deepEqual(result.structuredContent.data, {
       summary,
       count: 1,
@@ -60,8 +62,7 @@ describe('collect_code without a selected page', () => {
     const session = new SessionContext();
     assert.equal(session.toToolContext().getSelectedPage(), null);
 
-    await ensureToolsMeta();
-    const meta = getToolMeta('collect_code');
+    const meta = ToolManifest.default().get('collect_code');
     assert.ok(meta, 'collect_code metadata should exist');
 
     const executor = new ToolExecutor({session});

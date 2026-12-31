@@ -11,10 +11,10 @@ import {GENERATED_DOMAIN_MANIFESTS} from '../../../src/tools/generated-tools-ind
 import type {ToolRuntimeRequirements} from '../../../src/tools/ToolDefinition.js';
 import {
   areRequirementsEqual,
+  ToolManifest,
   listRegisteredTools,
-  loadToolMeta,
   type ToolMeta,
-} from '../../../src/tools/tools-meta.js';
+} from '../../../src/tools/ToolManifest.js';
 
 const fullEntries = listRegisteredTools(GENERATED_DOMAIN_MANIFESTS, 'full');
 
@@ -68,7 +68,7 @@ describe('all-tools contract (Layer 1)', () => {
     const failures: string[] = [];
     const metas: ToolMeta[] = [];
     for (const entry of fullEntries) {
-      const meta = await loadToolMeta(entry);
+      const meta = await findManifestMeta(entry);
       if (meta === null) {
         failures.push(`${entry.domain}:${entry.handlerName}`);
       } else {
@@ -96,7 +96,7 @@ describe('all-tools contract (Layer 1)', () => {
   it('assigns a unique tool name to every registered entry', async () => {
     const names = new Map<string, string>();
     for (const entry of fullEntries) {
-      const meta = await loadToolMeta(entry);
+      const meta = await findManifestMeta(entry);
       assert.ok(meta, `${entry.domain}:${entry.handlerName} failed to load`);
       if (names.has(meta.name)) {
         assert.fail(
@@ -110,7 +110,7 @@ describe('all-tools contract (Layer 1)', () => {
   it('preserves requirements through Registry -> ToolMeta serialization', async () => {
     for (const entry of fullEntries) {
       if (!entry.requirements) continue;
-      const meta = await loadToolMeta(entry);
+      const meta = await findManifestMeta(entry);
       assert.ok(meta, `${entry.domain}:${entry.handlerName} failed to load`);
       assert.ok(
         areRequirementsEqual(meta.requirements, entry.requirements),
@@ -121,7 +121,7 @@ describe('all-tools contract (Layer 1)', () => {
 
   it('every ToolMeta carries a modulePath + handlerName resolvable to a defineTool', async () => {
     for (const entry of fullEntries) {
-      const meta = await loadToolMeta(entry);
+      const meta = await findManifestMeta(entry);
       assert.ok(meta, `${entry.domain}:${entry.handlerName} failed to load`);
       assert.ok(meta.modulePath, meta.name);
       assert.ok(meta.handlerName, meta.name);
@@ -152,7 +152,7 @@ describe('all-tools contract (Layer 1)', () => {
     const domEntries = fullEntries.filter(e => e.domain === 'dom');
     const domToolNames = new Set<string>();
     for (const entry of domEntries) {
-      const meta = await loadToolMeta(entry);
+      const meta = await findManifestMeta(entry);
       if (meta) domToolNames.add(meta.name);
     }
     assert.ok(
@@ -175,7 +175,7 @@ describe('all-tools contract (Layer 1)', () => {
 
     const argNames = new Map<string, Set<string>>();
     for (const entry of fullEntries) {
-      const meta = await loadToolMeta(entry);
+      const meta = await findManifestMeta(entry);
       if (!meta) continue;
       argNames.set(meta.name, new Set(Object.keys(meta.argSpecs ?? {})));
     }
@@ -236,7 +236,7 @@ describe('all-tools contract (Layer 1)', () => {
       const entries = listRegisteredTools(GENERATED_DOMAIN_MANIFESTS, profile);
       const names = new Set<string>();
       for (const entry of entries) {
-        const meta = await loadToolMeta(entry);
+        const meta = await findManifestMeta(entry);
         if (meta) names.add(meta.name);
       }
       for (const pruned of PRUNED_TOOLS) {
@@ -263,3 +263,15 @@ describe('all-tools contract (Layer 1)', () => {
     }
   });
 });
+
+function findManifestMeta(entry: {modulePath: string; handlerName: string}) {
+  return (
+    ToolManifest.default()
+      .list()
+      .find(
+        meta =>
+          meta.modulePath === entry.modulePath &&
+          meta.handlerName === entry.handlerName,
+      ) ?? null
+  );
+}

@@ -18,7 +18,7 @@ import {
   definePageTool,
   defineStatelessTool,
 } from '../../../src/tools/ToolDefinition.js';
-import type {ToolMeta} from '../../../src/tools/tools-meta.js';
+import type {ToolMeta} from '../../../src/tools/ToolManifest.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
 import {ToolResponseAccumulator} from '../../../src/worker/ToolResponse.js';
@@ -69,7 +69,6 @@ describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {
     const meta: ToolMeta = {
       name: 'inspect_page_probe',
       description: 'Probe',
-      schema: {},
       argSpecs: {},
       modulePath: './probe.js',
       handlerName: 'inspectPageTool',

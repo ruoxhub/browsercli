@@ -11,9 +11,9 @@ import {GENERATED_DOMAIN_MANIFESTS} from '../../../../src/tools/generated-tools-
 import {manifest as screenshotManifest} from '../../../../src/tools/screenshot.js';
 import {takeScreenshot} from '../../../../src/tools/screenshot.js';
 import {
+  ToolManifest,
   listRegisteredTools,
-  loadToolMeta,
-} from '../../../../src/tools/tools-meta.js';
+} from '../../../../src/tools/ToolManifest.js';
 import {ToolError} from '../../../../src/utils/errors.js';
 
 function captureResponse() {
@@ -157,8 +157,20 @@ describe('screenshot domain', () => {
         1,
         `screenshot domain must expose exactly 1 tool in ${profile} profile`,
       );
-      const meta = await loadToolMeta(screenshotTools[0]);
+      const meta = await findManifestMeta(screenshotTools[0]);
       assert.equal(meta?.name, 'take_screenshot');
     }
   });
 });
+
+function findManifestMeta(entry: {modulePath: string; handlerName: string}) {
+  return (
+    ToolManifest.default()
+      .list()
+      .find(
+        meta =>
+          meta.modulePath === entry.modulePath &&
+          meta.handlerName === entry.handlerName,
+      ) ?? null
+  );
+}

@@ -18,7 +18,7 @@ import {
   SessionConfig,
   SessionConfigError,
 } from '../config/SessionConfig.js';
-import type {ToolMeta} from '../tools/tools-meta.js';
+import type {ToolMeta} from '../types/tool-manifest.js';
 import type {ToolRecovery} from '../utils/errors.js';
 import type {JobStore} from '../worker/JobStore.js';
 import type {SessionContext} from '../worker/SessionContext.js';

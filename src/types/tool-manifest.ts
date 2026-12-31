@@ -7,7 +7,7 @@
 /**
  * 共享工具清单类型（L0 零依赖）。
  *
- * 守护进程（tools-meta / zod-introspect / ToolExecutor）与远程 CLI 共同引用此模块，
+ * 守护进程（ToolManifest / zod-introspect / ToolExecutor）与远程 CLI 共同引用此模块，
  * 避免 CLI 侧维护漂移的类型镜像。本文件只能包含纯类型声明，不得 import 任何模块。
  */
 
@@ -118,8 +118,6 @@ export interface ToolMeta {
   name: string;
   aliases?: string[];
   description: string;
-  /** 简化类型映射 (key → 'string'|'number'|'boolean'|'string[]') */
-  schema: Record<string, string>;
   /** 丰富的参数规格（含 required / enum / defaultValue / description） */
   argSpecs: ToolArgSpecMap;
   modulePath: string;

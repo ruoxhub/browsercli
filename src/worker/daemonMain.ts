@@ -33,11 +33,7 @@ import {
 } from '../ipc/registry.js';
 import {PROTOCOL_VERSION} from '../ipc/socketConnection.js';
 import {SocketWatchdog} from '../ipc/socketWatchdog.js';
-import {
-  ensureToolsMeta,
-  getAllToolsMeta,
-  getToolMeta,
-} from '../tools/tools-meta.js';
+import {ToolManifest} from '../tools/ToolManifest.js';
 
 import {IdleTimeoutController} from './IdleTimeoutController.js';
 import {JobStore} from './JobStore.js';
@@ -219,9 +215,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   await session.init();
 
   const toolExecutor = new ToolExecutor({session});
-  await ensureToolsMeta().catch(err =>
-    console.warn('[Daemon] ensureToolsMeta 失败:', err),
-  );
+  const toolManifest = ToolManifest.default();
 
   const jobStore = new JobStore();
   const wsHub = new WsHub();
@@ -293,8 +287,8 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
       toolExecutor,
       jobStore,
       wsHub,
-      listToolsMeta: getAllToolsMeta,
-      getToolMeta,
+      listToolsMeta: () => [...toolManifest.list()],
+      getToolMeta: name => toolManifest.get(name),
       onStop: () => gracefulShutdown('stop'),
       onActivity: () => state.idleController?.touch(),
     },
