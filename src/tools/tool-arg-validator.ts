@@ -16,12 +16,30 @@ import {coerceToolArgValue} from '../utils/toolArgCoercion.js';
 function levenshtein(a: string, b: string): number {
   const dp = Array.from({length: a.length + 1}, (_, i) => [i]);
   for (let j = 0; j <= b.length; j++) dp[0][j] = j;
-  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
   return dp[a.length][b.length];
 }
-function suggestSimilarKeys(input: string, candidates: readonly string[], limit = 3): string[] {
+function suggestSimilarKeys(
+  input: string,
+  candidates: readonly string[],
+  limit = 3,
+): string[] {
   const threshold = Math.max(3, Math.floor(input.length / 2));
-  return candidates.map(key => ({key, dist: levenshtein(input.toLowerCase(), key.toLowerCase())})).filter(item => item.dist <= threshold).sort((a, b) => a.dist - b.dist).slice(0, limit).map(item => item.key);
+  return candidates
+    .map(key => ({
+      key,
+      dist: levenshtein(input.toLowerCase(), key.toLowerCase()),
+    }))
+    .filter(item => item.dist <= threshold)
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, limit)
+    .map(item => item.key);
 }
 
 export interface ValidationSuccess {
@@ -89,7 +107,20 @@ function validateType(
   value: unknown,
 ): TypeValidationResult {
   const coerced = coerceToolArgValue(value, spec);
-  if (!coerced.ok) return {ok: false, error: typeError(toolName, key, spec.type)};
+  if (!coerced.ok) {
+    const labels: Record<string, string> = {
+      string: '字符串',
+      number: '数字',
+      boolean: '布尔值',
+      'string[]': '字符串数组',
+      object: 'JSON 对象',
+      json: 'JSON 对象或数组',
+    };
+    return {
+      ok: false,
+      error: typeError(toolName, key, labels[spec.type] ?? spec.type),
+    };
+  }
   value = coerced.value;
   switch (spec.type) {
     case 'string': {

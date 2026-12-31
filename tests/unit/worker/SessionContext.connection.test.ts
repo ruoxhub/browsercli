@@ -15,7 +15,7 @@ import {
   defineStatelessTool,
   type AnyToolDefinition,
 } from '../../../src/tools/ToolDefinition.js';
-import type {ToolMeta} from '../../../src/tools/tools-meta.js';
+import type {ToolMeta} from '../../../src/tools/ToolManifest.js';
 import type {BrowserManagerConfig} from '../../../src/types/browser.js';
 import {
   getBrowserConnectionMode,

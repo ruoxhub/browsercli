@@ -9,7 +9,7 @@ import {describe, it} from 'node:test';
 
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../src/tools/generated-tools-index.js';
 import type {DomainManifest} from '../../../src/tools/manifest.js';
-import {listRegisteredTools} from '../../../src/tools/tools-meta.js';
+import {listRegisteredTools} from '../../../src/tools/ToolManifest.js';
 
 const manifests: readonly DomainManifest[] = GENERATED_DOMAIN_MANIFESTS;
 

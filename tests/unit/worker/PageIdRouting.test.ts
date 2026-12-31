@@ -21,10 +21,10 @@ import {
   isPageToolDefinition,
 } from '../../../src/tools/ToolDefinition.js';
 import {
-  ensureToolsMeta,
-  getToolMeta,
+  ensureManifest,
+  getManifestMeta,
   type ToolMeta,
-} from '../../../src/tools/tools-meta.js';
+} from '../../../src/tools/ToolManifest.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {PageHealthTracker} from '../../../src/worker/context/PageHealthTracker.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
@@ -96,7 +96,7 @@ function createFakePage(initialUrl: string) {
 
 describe('pageId multi-tab routing across browsercli tools', () => {
   it('assigns explicit scope to all 105 tools and exposes optional pageId on every page-scoped tool', async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
     const manifest = loadStaticToolsManifest();
     assert.ok(manifest, 'tools-manifest.json must exist');
     const manifestByName = new Map(manifest.tools.map(t => [t.name, t]));
@@ -166,7 +166,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
   });
 
   it('routes navigate_page, resize_page, list_frames, and select_frame via pageId without switching selectedPage', async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
     const session = new SessionContext();
     const pageA = createFakePage('https://a.example/');
     const pageB = createFakePage('https://b.example/');
@@ -180,7 +180,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     const executor = new ToolExecutor({session});
 
     // 1. navigate_page targeting page 2 using numeric pageId (2)
-    const navMeta = getToolMeta('navigate_page')!;
+    const navMeta = getManifestMeta('navigate_page')!;
     const navRes = (await executor.execute(navMeta, {
       url: 'https://b-next.example/',
       pageId: 2,
@@ -192,7 +192,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     assert.equal(session.getSelectedPage(), pageA as unknown as Page);
 
     // 2. resize_page targeting page 2 using legacy "page-2" prefix (backward compatible)
-    const resizeMeta = getToolMeta('resize_page')!;
+    const resizeMeta = getManifestMeta('resize_page')!;
     await executor.execute(resizeMeta, {
       width: 1440,
       height: 900,
@@ -203,8 +203,8 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     assert.equal(session.getSelectedPage(), pageA as unknown as Page);
 
     // 3. select_frame on page-2 does not mutate page-1's selected frame
-    const selectFrameMeta = getToolMeta('select_frame')!;
-    const listFramesMeta = getToolMeta('list_frames')!;
+    const selectFrameMeta = getManifestMeta('select_frame')!;
+    const listFramesMeta = getManifestMeta('list_frames')!;
     await executor.execute(selectFrameMeta, {frameIdx: 1, pageId: pageBId});
 
     const framesA = (await executor.execute(listFramesMeta, {
@@ -233,7 +233,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
   });
 
   it('routes list_network_requests and clear_network_requests via pageId using targetPage-bound NetworkServices', async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
     const session = new SessionContext();
     const pageA = createFakePage('https://a.example/');
     const pageB = createFakePage('https://b.example/');
@@ -243,7 +243,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     const pageBId = session.getPageId(pageB as unknown as Page);
     const executor = new ToolExecutor({session});
 
-    const listNetMeta = getToolMeta('list_network_requests')!;
+    const listNetMeta = getManifestMeta('list_network_requests')!;
     const listRes = (await executor.execute(listNetMeta, {
       pageId: pageBId,
     })) as {
@@ -258,7 +258,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     assert.equal(listRes.structuredContent.data.targetPageIdx, 1);
     assert.equal(session.getSelectedPage(), pageA as unknown as Page);
 
-    const clearNetMeta = getToolMeta('clear_network_requests')!;
+    const clearNetMeta = getManifestMeta('clear_network_requests')!;
     const clearRes = (await executor.execute(clearNetMeta, {
       pageId: pageBId,
     })) as {
@@ -427,7 +427,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
   });
 
   it('rejects page tools with PAGE_REQUIRED when a connected browser has no pages', async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
     const {session} = await createConnectedSession();
     const executor = new ToolExecutor({session});
     const calls = {
@@ -443,7 +443,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     };
     for (const [name, params] of Object.entries(calls)) {
       await assert.rejects(
-        executor.execute(getToolMeta(name)!, params),
+        executor.execute(getManifestMeta(name)!, params),
         {
           code: ErrorCodes.PAGE_REQUIRED,
         },
@@ -453,12 +453,12 @@ describe('pageId multi-tab routing across browsercli tools', () => {
   });
 
   it('rejects unknown/closed pageId with PAGE_NOT_FOUND and preserves offline fallback for requirePage=false tools', async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
     const session = new SessionContext();
     const executor = new ToolExecutor({session});
 
     // Hybrid tool create_hook works offline when pageId is omitted
-    const createHookMeta = getToolMeta('create_hook')!;
+    const createHookMeta = getManifestMeta('create_hook')!;
     const hookRes = (await executor.execute(createHookMeta, {
       type: 'fetch',
     })) as {structuredContent: {success: boolean; data: {hookId: string}}};
@@ -467,7 +467,9 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     const hookId = hookRes.structuredContent.data.hookId;
     assert.ok(hookId);
     for (const name of ['get_hook_data', 'list_created_hooks', 'remove_hook']) {
-      const result = (await executor.execute(getToolMeta(name)!, {hookId})) as {
+      const result = (await executor.execute(getManifestMeta(name)!, {
+        hookId,
+      })) as {
         structuredContent: {success: boolean};
       };
       assert.equal(result.structuredContent.success, true, name);
@@ -484,7 +486,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     );
 
     // Passing an unknown pageId to select_page (browser tool) goes through select_page's own NOT_FOUND error
-    const selectPageMeta = getToolMeta('select_page')!;
+    const selectPageMeta = getManifestMeta('select_page')!;
     await assert.rejects(
       executor.execute(selectPageMeta, {pageId: 'page-999'}),
       (err: unknown) =>

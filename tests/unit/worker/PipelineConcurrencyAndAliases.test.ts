@@ -19,11 +19,11 @@ import {
   type AnyToolDefinition,
 } from '../../../src/tools/ToolDefinition.js';
 import {
-  ensureToolsMeta,
-  getToolMeta,
-  getToolMetaAsync,
+  ensureManifest,
+  getManifestMeta,
+  getManifestMetaAsync,
   type ToolMeta,
-} from '../../../src/tools/tools-meta.js';
+} from '../../../src/tools/ToolManifest.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
@@ -167,24 +167,24 @@ describe('ToolExecutor concurrency, dialog blocking & tool aliases', () => {
     ]);
   });
 
-  it('indexes chrome-devtools-mcp compatible debugger aliases in tools-meta', async () => {
-    await ensureToolsMeta();
-    assert.equal(getToolMeta('debugger_pause')?.name, 'pause');
-    assert.equal(getToolMeta('debugger_resume')?.name, 'resume');
+  it('indexes chrome-devtools-mcp compatible debugger aliases in ToolManifest', async () => {
+    await ensureManifest();
+    assert.equal(getManifestMeta('debugger_pause')?.name, 'pause');
+    assert.equal(getManifestMeta('debugger_resume')?.name, 'resume');
     assert.equal(
-      getToolMeta('debugger_evaluate')?.name,
+      getManifestMeta('debugger_evaluate')?.name,
       'evaluate_on_callframe',
     );
     assert.equal(
-      getToolMeta('debugger_get_paused_state')?.name,
+      getManifestMeta('debugger_get_paused_state')?.name,
       'get_paused_info',
     );
     assert.equal(
-      getToolMeta('debugger_get_object_properties')?.name,
+      getManifestMeta('debugger_get_object_properties')?.name,
       'inspect_object',
     );
     assert.equal(
-      (await getToolMetaAsync('debugger_set_breakpoint'))?.name,
+      (await getManifestMetaAsync('debugger_set_breakpoint'))?.name,
       'set_breakpoint',
     );
   });

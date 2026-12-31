@@ -10,8 +10,8 @@ import {revealInDevtools} from '../../../../src/tools/dom.js';
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../../src/tools/generated-tools-index.js';
 import {
   listRegisteredTools,
-  loadToolMeta,
-} from '../../../../src/tools/tools-meta.js';
+  loadManifestMeta,
+} from '../../../../src/tools/ToolManifest.js';
 
 function capture() {
   const lines: string[] = [];
@@ -59,7 +59,7 @@ describe('devtools dissolution & reveal_in_devtools in dom', () => {
     assert.ok(inFull, 'revealInDevtools must exist in full profile');
     assert.equal(inFull.domain, 'dom');
 
-    const meta = await loadToolMeta(inFull);
+    const meta = await loadManifestMeta(inFull);
     assert.equal(meta.name, 'reveal_in_devtools');
     assert.ok('selector' in meta.argSpecs);
     assert.ok('durationMs' in meta.argSpecs);

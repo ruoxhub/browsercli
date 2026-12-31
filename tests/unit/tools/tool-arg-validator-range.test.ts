@@ -8,7 +8,10 @@ import {before, describe, it} from 'node:test';
 
 import {zod} from '../../../src/third_party/index.js';
 import {validateToolInput} from '../../../src/tools/tool-arg-validator.js';
-import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
+import {
+  ensureManifest,
+  getManifestMeta,
+} from '../../../src/tools/ToolManifest.js';
 import {extractArgSpecsFromSchema} from '../../../src/tools/zod-introspect.js';
 
 function validateTool(
@@ -17,7 +20,7 @@ function validateTool(
   schema?: zod.ZodRawShape,
 ) {
   return validateToolInput(
-    {toolName, argSpecs: getToolMeta(toolName)?.argSpecs, schema},
+    {toolName, argSpecs: getManifestMeta(toolName)?.argSpecs, schema},
     rawArgs,
   );
 }
@@ -44,11 +47,11 @@ describe('ToolArgSpec range extraction', () => {
 
 describe('validateToolInput numeric range enforcement (resize_page)', () => {
   before(async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
   });
 
   it('resize_page meta carries the range from its schema', () => {
-    const meta = getToolMeta('resize_page');
+    const meta = getManifestMeta('resize_page');
     assert.ok(meta, 'resize_page meta 应存在');
     const width = meta!.argSpecs.width;
     assert.ok(width?.range, 'width range 应被提取');

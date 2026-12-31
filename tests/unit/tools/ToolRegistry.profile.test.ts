@@ -8,7 +8,7 @@ import assert from 'node:assert';
 import {describe, it} from 'node:test';
 
 import type {DomainManifest} from '../../../src/tools/manifest.js';
-import {listRegisteredTools} from '../../../src/tools/tools-meta.js';
+import {listRegisteredTools} from '../../../src/tools/ToolManifest.js';
 import {manifest as wasmManifest} from '../../../src/tools/wasm.js';
 
 describe('listRegisteredTools profile filtering', () => {

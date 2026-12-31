@@ -9,7 +9,10 @@ import {before, describe, it} from 'node:test';
 
 import {validateToolInput} from '../../../src/tools/tool-arg-validator.js';
 import {zod} from '../../../src/third_party/index.js';
-import {ensureToolsMeta, getToolMeta} from '../../../src/tools/tools-meta.js';
+import {
+  ensureManifest,
+  getManifestMeta,
+} from '../../../src/tools/ToolManifest.js';
 
 function validateTool(
   toolName: string,
@@ -17,20 +20,20 @@ function validateTool(
   schema?: zod.ZodRawShape,
 ) {
   return validateToolInput(
-    {toolName, argSpecs: getToolMeta(toolName)?.argSpecs, schema},
+    {toolName, argSpecs: getManifestMeta(toolName)?.argSpecs, schema},
     rawArgs,
   );
 }
 
 describe('validateToolInput numeric string-id coercion', () => {
   before(async () => {
-    // getToolMeta (sync) 依赖 ensureToolsMeta 预热的缓存；未初始化时
+    // getManifestMeta (sync) 依赖 ensureManifest 预热的缓存；未初始化时
     // 会回退到空 argSpecs 导致校验被跳过。
-    await ensureToolsMeta();
+    await ensureManifest();
   });
 
   it('get_script_source 的 scriptId 在 meta 中为 string 类型', () => {
-    const meta = getToolMeta('get_script_source');
+    const meta = getManifestMeta('get_script_source');
     assert.ok(meta, 'get_script_source meta 应存在');
     assert.equal(meta!.argSpecs.scriptId?.type, 'string');
   });
@@ -53,7 +56,7 @@ describe('validateToolInput numeric string-id coercion', () => {
 
 describe('validateToolInput browsercli regression contracts', () => {
   before(async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
   });
 
   it('applies the default occurrence for set_breakpoint_on_text', () => {
@@ -70,7 +73,7 @@ describe('validateToolInput browsercli regression contracts', () => {
 
 describe('validateToolInput strict parameter validation and alias removal', () => {
   before(async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
   });
 
   it('rejects former alias --depth for get_dom_structure and suggests maxDepth', () => {

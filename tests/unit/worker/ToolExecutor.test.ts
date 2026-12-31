@@ -33,10 +33,10 @@ import {
   type AnyToolDefinition,
 } from '../../../src/tools/ToolDefinition.js';
 import {
-  ensureToolsMeta,
-  getToolMeta,
+  ensureManifest,
+  getManifestMeta,
   type ToolMeta,
-} from '../../../src/tools/tools-meta.js';
+} from '../../../src/tools/ToolManifest.js';
 import {
   createToolError,
   ErrorCodes,
@@ -468,10 +468,10 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
   });
 
   it('rejects validation errors as ToolError VALIDATION', async () => {
-    await ensureToolsMeta();
+    await ensureManifest();
     const session = new SessionContext();
     const executor = new ToolExecutor({session});
-    const meta = getToolMeta('get_hook_data');
+    const meta = getManifestMeta('get_hook_data');
     assert.ok(meta, 'missing meta for get_hook_data');
 
     await assert.rejects(
@@ -619,7 +619,7 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     const runTool = async (
       toolName: 'get_hook_data' | 'list_created_hooks' | 'remove_hook',
     ): Promise<ResolvePayload> => {
-      const meta = getToolMeta(toolName);
+      const meta = getManifestMeta(toolName);
       assert.ok(meta, `missing meta for ${toolName}`);
 
       return (await executor.execute(meta!, {

@@ -12,8 +12,8 @@ import {manifest as screenshotManifest} from '../../../../src/tools/screenshot.j
 import {takeScreenshot} from '../../../../src/tools/screenshot.js';
 import {
   listRegisteredTools,
-  loadToolMeta,
-} from '../../../../src/tools/tools-meta.js';
+  loadManifestMeta,
+} from '../../../../src/tools/ToolManifest.js';
 import {ToolError} from '../../../../src/utils/errors.js';
 
 function captureResponse() {
@@ -157,7 +157,7 @@ describe('screenshot domain', () => {
         1,
         `screenshot domain must expose exactly 1 tool in ${profile} profile`,
       );
-      const meta = await loadToolMeta(screenshotTools[0]);
+      const meta = await loadManifestMeta(screenshotTools[0]);
       assert.equal(meta?.name, 'take_screenshot');
     }
   });

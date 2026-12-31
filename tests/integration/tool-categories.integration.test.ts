@@ -10,9 +10,9 @@ import {describe, it} from 'node:test';
 import {GENERATED_DOMAIN_MANIFESTS} from '../../src/tools/generated-tools-index.js';
 import {
   listRegisteredTools,
-  loadToolMeta,
+  loadManifestMeta,
   type ToolMeta,
-} from '../../src/tools/tools-meta.js';
+} from '../../src/tools/ToolManifest.js';
 
 const fullProfileTools = listRegisteredTools(
   GENERATED_DOMAIN_MANIFESTS,
@@ -39,7 +39,7 @@ describe('tool-categories (Layer 2)', () => {
 
       const metas: ToolMeta[] = [];
       for (const entry of tools) {
-        const meta = await loadToolMeta(entry);
+        const meta = await loadManifestMeta(entry);
         assert.ok(
           meta,
           `${manifest.name}:${entry.handlerName} failed to load (conflict / missing export / not defineTool)`,

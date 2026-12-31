@@ -27,7 +27,7 @@ import {
 } from '../../../src/ipc/socketConnection.js';
 import {ToolCategory} from '../../../src/tools/categories.js';
 import {defineStatelessTool} from '../../../src/tools/ToolDefinition.js';
-import type {ToolMeta} from '../../../src/tools/tools-meta.js';
+import type {ToolMeta} from '../../../src/tools/ToolManifest.js';
 import type {BrowserManagerConfig} from '../../../src/types/browser.js';
 import {createToolError, ErrorCodes} from '../../../src/utils/errors.js';
 import {JobStore} from '../../../src/worker/JobStore.js';
