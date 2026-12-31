@@ -68,7 +68,12 @@ export function coerceToolArgValue(
       return {ok: false, reason: 'expected_boolean'};
     }
     case 'string[]': {
-      const value = typeof raw === 'string' ? parseJson(raw) : raw;
+      const value =
+        typeof raw === 'string'
+          ? parseJson(raw)
+          : Array.isArray(raw) && raw.length === 1 && typeof raw[0] === 'string'
+            ? (parseJson(raw[0]) ?? raw)
+            : raw;
       return Array.isArray(value) &&
         value.every(item => typeof item === 'string')
         ? {ok: true, value}
