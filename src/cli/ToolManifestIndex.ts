@@ -42,7 +42,7 @@ export class ToolManifestIndex {
   }
   resolve(
     requestedName: string,
-    _rawFlags: Record<string, unknown>,
+    rawFlags: Record<string, unknown>,
   ): ToolResolveResult {
     const replacement = resolveDeprecatedHint(requestedName);
     if (replacement)
@@ -53,6 +53,31 @@ export class ToolManifestIndex {
     );
     if (tool) return {kind: 'matched', tool};
     const candidates = this.tools.filter(t => t.name.includes(normalized));
+    if (candidates.length === 1) {
+      return {kind: 'matched', tool: candidates[0]};
+    }
+    if (candidates.length > 1) {
+      const provided = Object.keys(rawFlags).filter(
+        key => key !== '_' && key !== '$0',
+      );
+      const scored = candidates
+        .map(tool => ({
+          tool,
+          hits: provided.filter(key =>
+            Object.hasOwn(
+              tool.argSpecs ?? {},
+              key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()),
+            ),
+          ).length,
+        }))
+        .sort((a, b) => b.hits - a.hits);
+      if (
+        scored[0].hits > 0 &&
+        (scored.length === 1 || scored[0].hits > scored[1].hits)
+      ) {
+        return {kind: 'matched', tool: scored[0].tool};
+      }
+    }
     return {
       kind: 'not_found',
       suggestions: candidates.slice(0, 5).map(t => t.name),
