@@ -28,13 +28,17 @@ import {
 
 import {applyPositionalArgs} from './cliCommands.js';
 import type {DaemonLike} from './daemonClient.js';
-import {resolveDeprecatedToolHint} from './deprecatedHints.js';
+import {resolveDeprecatedHint} from './deprecatedHints.js';
 import {
   formatToolResponse,
   isOutputFormat,
   type OutputFormat,
 } from './formatResponse.js';
-import {loadStaticToolsManifest} from './tools-manifest-loader.js';
+import {
+  TOOL_CONTROL_FLAG_NAMES,
+  type ToolControlFlags,
+} from './toolControlFlags.js';
+import {ToolManifestIndex} from './ToolManifestIndex.js';
 
 export class CliError extends Error {
   constructor(
@@ -57,33 +61,7 @@ export const WATCH_CHANNELS = [
   'log',
 ];
 
-export const TOOL_CONTROL_FLAGS: ReadonlySet<string> = new Set([
-  '_',
-  '$0',
-  's',
-  'session',
-  'file',
-  'data',
-  'stdin',
-  'watch',
-  'json',
-  'toon',
-  'output-format',
-  'outputFormat',
-  'help',
-  'h',
-  'version',
-]);
-
-export interface ToolControlFlags {
-  file?: string;
-  data?: string;
-  stdin?: boolean;
-  watch?: boolean;
-  json?: boolean;
-  toon?: boolean;
-  outputFormat?: string;
-}
+export const TOOL_CONTROL_FLAGS: ReadonlySet<string> = TOOL_CONTROL_FLAG_NAMES;
 
 export interface InvokeToolInput {
   toolName: string;
@@ -94,6 +72,8 @@ export interface InvokeToolInput {
   connect: () => Promise<DaemonLike>;
   onStream?: (line: string) => void;
   onWarn?: (line: string) => void;
+  manifestIndex?: ToolManifestIndex;
+  manifestIsInjected?: boolean;
 }
 
 export interface InvokeToolOutput {
@@ -411,6 +391,8 @@ export async function invokeTool(
     connect,
     onStream,
     onWarn,
+    manifestIndex,
+    manifestIsInjected = false,
   } = input;
   if (!toolName) {
     throw new CliError('缺少工具名称', 'VALIDATION_ERROR', [
@@ -418,7 +400,7 @@ export async function invokeTool(
     ]);
   }
 
-  const deprecatedReplacement = resolveDeprecatedToolHint(toolName);
+  const deprecatedReplacement = resolveDeprecatedHint(toolName);
   if (deprecatedReplacement) {
     throw new CliError(
       `工具 '${toolName}' 已废弃，请改用 '${deprecatedReplacement}'。`,
@@ -429,8 +411,25 @@ export async function invokeTool(
 
   const format = resolveOutputFormat(controlFlags, defaultOutputFormat);
 
-  const staticTools = loadStaticToolsManifest()?.tools ?? [];
-  let candidate = matchToolCandidate(staticTools, toolName, rawFlags);
+  const index = manifestIndex ?? ToolManifestIndex.fromDepsOrStatic();
+  const staticTools = [...index.list()];
+  const resolved = index.resolve(toolName, rawFlags);
+  if (resolved.kind === 'deprecated') {
+    throw new CliError(
+      '命令已废弃，请改用 ' + resolved.replacement,
+      'COMMAND_DEPRECATED',
+      [resolved.replacement],
+    );
+  }
+  let candidate = resolved.kind === 'matched' ? resolved.tool : undefined;
+
+  if (!candidate && manifestIsInjected) {
+    throw new CliError(
+      '未知工具：' + toolName,
+      'UNKNOWN_TOOL',
+      resolved.kind === 'not_found' ? resolved.suggestions : undefined,
+    );
+  }
 
   const client = await connect();
   try {

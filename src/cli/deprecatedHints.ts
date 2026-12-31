@@ -52,9 +52,16 @@ export const DEPRECATED_HINTS: Readonly<Record<string, string>> = (() => {
 /**
  * 查询 `call <tool>` 入口传入的工具名是否已废弃（同时兼容 snake_case 与 kebab-case）。
  */
-export function resolveDeprecatedToolHint(
+export function resolveDeprecatedHint(
   requestedName: string,
 ): string | undefined {
   const normalized = requestedName.replaceAll('-', '_');
-  return DEPRECATED_TOOLS[requestedName] ?? DEPRECATED_TOOLS[normalized];
+  return (
+    DEPRECATED_COMMANDS[requestedName] ??
+    DEPRECATED_TOOLS[requestedName] ??
+    DEPRECATED_COMMANDS[normalized] ??
+    DEPRECATED_TOOLS[normalized]
+  );
 }
+
+export const resolveDeprecatedToolHint = resolveDeprecatedHint;

@@ -64,20 +64,8 @@ export interface CommandArgSpec {
 /**
  * 所有工具命令通用的 CLI 控制/全局选项，供 `shieldLiteralArgs` 跳过已知选项与值。
  */
-export const GLOBAL_CLI_OPTIONS: ReadonlyMap<string, OptionKind> = new Map([
-  ['s', 'value'],
-  ['session', 'value'],
-  ['outputFormat', 'value'],
-  ['json', 'boolean'],
-  ['toon', 'boolean'],
-  ['data', 'value'],
-  ['file', 'value'],
-  ['stdin', 'boolean'],
-  ['watch', 'boolean'],
-  ['help', 'boolean'],
-  ['h', 'boolean'],
-  ['version', 'boolean'],
-]);
+export {GLOBAL_CLI_OPTIONS} from './toolControlFlags.js';
+import {GLOBAL_CLI_OPTIONS} from './toolControlFlags.js';
 
 const SNAPSHOT_UID_RE = /^\d+_\d+$/;
 const NUMBER_RE = /^-?\d+(\.\d+)?$/;
@@ -211,7 +199,7 @@ const OVERRIDE_SLOT_BUILDERS: Readonly<Record<string, OverrideSlotBuilder>> = {
   ],
   click_at: argSpecs => [
     {
-      name: 'x',
+      name: 'target',
       target: {kind: 'clickAtX'},
       type: 'string',
       required: false,
@@ -317,7 +305,7 @@ export function buildCommandPatterns(
  * 判断槽位名是否属于虚拟位置槽位（非 argSpecs 真实键，调用工具前需剥离）。
  */
 export function isSyntheticPositionalSlot(slot: PositionalSlot): boolean {
-  return slot.target.kind !== 'arg' && slot.target.kind !== 'clickAtX';
+  return slot.target.kind !== 'arg';
 }
 
 /**
@@ -563,20 +551,6 @@ export function applyPositionalArgs(
   argSpecs: ToolArgSpecMap = {},
   coerce: (raw: unknown, spec?: ToolArgSpec) => unknown,
 ): void {
-  // 特殊规整：`click_at <uid|selector>` 在 yargs 直接填充 `x` 为非数字字符串时，转为 uid/selector
-  if (
-    toolName === 'click_at' &&
-    typeof toolArgs.x === 'string' &&
-    !NUMBER_RE.test(toolArgs.x) &&
-    toolArgs.y === undefined &&
-    toolArgs.uid === undefined &&
-    toolArgs.selector === undefined
-  ) {
-    const rawTarget = toolArgs.x;
-    delete toolArgs.x;
-    assignElementTarget(toolArgs, rawTarget, 'uid', 'selector');
-  }
-
   // `evaluate_script` 兼容多段位置参数拼接（例如 `evaluate-script -- "() => --x" "--json"`）
   if (
     positionals.length > 0 &&

@@ -12,6 +12,7 @@ import {describe, it} from 'node:test';
 
 import type {DaemonEvent, DaemonLike} from '../../../src/cli/daemonClient.js';
 import {formatToolResponseAsMarkdown} from '../../../src/cli/formatResponse.js';
+import {ToolManifestIndex} from '../../../src/cli/ToolManifestIndex.js';
 import type {ToolMeta} from '../../../src/types/tool-manifest.js';
 import {
   buildToolArgs,
@@ -156,6 +157,27 @@ describe('toolInvoke', () => {
         }),
       (err: unknown) => err instanceof CliError && err.code === 'UNKNOWN_TOOL',
     );
+  });
+
+  it('does not query tools.list for an injected manifest when the tool is unknown', async () => {
+    const daemon = new FakeDaemon(SAMPLE_TOOLS, {hello: 'world'});
+    let connected = false;
+    await assert.rejects(
+      async () =>
+        invokeTool({
+          toolName: 'missing_injected',
+          rawFlags: {},
+          manifestIndex: new ToolManifestIndex(SAMPLE_TOOLS),
+          manifestIsInjected: true,
+          connect: async () => {
+            connected = true;
+            return daemon;
+          },
+        }),
+      (err: unknown) => err instanceof CliError && err.code === 'UNKNOWN_TOOL',
+    );
+    assert.equal(connected, false);
+    assert.deepEqual(daemon.calls, []);
   });
 
   it('rejects TOOL_FAILURE when structuredContent.success is false or isError is true', async () => {
