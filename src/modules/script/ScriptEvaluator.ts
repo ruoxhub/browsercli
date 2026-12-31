@@ -18,14 +18,19 @@ import type {
   Frame,
   JSHandle,
   Locator,
-  Page,
 } from '../../third_party/index.js';
 import {createToolError, ErrorCodes, ToolError} from '../../utils/errors.js';
 import {withTimeout} from '../../utils/withTimeout.js';
 import {
+  evaluateInCdpContext,
+  resolveFrameId,
+} from '../debugger/evaluateInPageRuntime.js';
+import {
   type ExecutionContextInfo,
   selectExecutionContext,
 } from '../debugger/ExecutionContext.js';
+
+import {checkScriptSyntaxBalance} from './syntaxBalance.js';
 
 export const DEFAULT_SCRIPT_TIMEOUT = 30000;
 
@@ -84,47 +89,6 @@ function getUnknownErrorMessage(error: unknown): string {
 /**
  * 把选中的 Frame 解析成 CDP 的 frameId。
  */
-export async function resolveSelectedFrameId(
-  frame: Frame | null,
-): Promise<string | undefined> {
-  if (!frame) return undefined;
-
-  let page: Page;
-  try {
-    page = frame.page();
-  } catch {
-    return undefined;
-  }
-
-  const frames = page.frames();
-  const index = frames.indexOf(frame);
-  if (index < 0) return undefined;
-
-  try {
-    const client = await page.context().newCDPSession(page);
-    try {
-      const {frameTree} = (await client.send('Page.getFrameTree')) as {
-        frameTree?: {frame?: {id?: string}; childFrames?: unknown[]};
-      };
-      const ordered: Array<{id?: string}> = [];
-      const walk = (node?: {
-        frame?: {id?: string};
-        childFrames?: Array<typeof node>;
-      }): void => {
-        if (!node) return;
-        ordered.push(node.frame ?? {});
-        for (const child of node.childFrames ?? []) walk(child);
-      };
-      walk(frameTree as never);
-      return ordered[index]?.id;
-    } finally {
-      await client.detach().catch(() => undefined);
-    }
-  } catch {
-    return undefined;
-  }
-}
-
 export function describeContextSelectionFailure(
   executionContexts: ExecutionContextInfo[],
   desiredContext: DesiredContext,
@@ -171,15 +135,6 @@ export function describeContextSelectionFailure(
   }
 
   return `脚本执行失败：无法选择 ${desiredContext} 执行上下文`;
-}
-
-function getRuntimeEvaluateErrorMessage(result: RuntimeEvaluateResult): string {
-  return (
-    result.exceptionDetails?.exception?.description ||
-    result.exceptionDetails?.text ||
-    result.result.description ||
-    'Runtime.evaluate failed'
-  );
 }
 
 export function getIsolationHint(
@@ -259,26 +214,34 @@ async function evaluateScriptInExecutionContext(
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   signal?.throwIfAborted();
-  const runtimeResult = (await withTimeout(
-    client.send('Runtime.evaluate', {
-      expression: buildContextEvaluationExpression(functionCode, format),
-      contextId: executionContext.id,
-      returnByValue: true,
-      awaitPromise: true,
-    }),
-    timeoutMs,
-    'Script execution timed out',
-    signal,
-  )) as RuntimeEvaluateResult;
+  const runtimeResult = {
+    result: {
+      value: await evaluateInCdpContext<string>(
+        client,
+        buildContextEvaluationExpression(functionCode, format),
+        {
+          contextId: executionContext.id,
+          timeoutMs,
+          timeoutMessage: 'Script execution timed out',
+          signal,
+        },
+      ),
+    },
+  } as RuntimeEvaluateResult;
 
   if (runtimeResult.exceptionDetails) {
-    throw new Error(getRuntimeEvaluateErrorMessage(runtimeResult));
+    throw new Error(
+      runtimeResult.exceptionDetails.exception?.description ||
+        runtimeResult.exceptionDetails.text ||
+        runtimeResult.result.description ||
+        'Runtime.evaluate failed',
+    );
   }
 
   return runtimeResult.result.value;
 }
 
-export async function evaluateScriptFn(
+async function evaluateFrameScript(
   frame: Frame,
   functionCode: string,
   timeoutMs = DEFAULT_SCRIPT_TIMEOUT,
@@ -351,7 +314,7 @@ export async function evaluateScriptFn(
       result as string | undefined,
     );
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error) throw error;
+    if (error instanceof ToolError) throw error;
     throw createToolError(
       ErrorCodes.RUNTIME,
       `脚本执行失败：${getUnknownErrorMessage(error)}`,
@@ -376,7 +339,7 @@ export interface ScriptEvaluationRequest {
   timeoutMs: number;
 }
 
-export async function runOnDebuggerContext(
+async function evaluateWithDebugger(
   ctx: ScriptPageServices,
   request: ScriptEvaluationRequest,
   saveFile?: ScriptSaveFileFn,
@@ -391,8 +354,9 @@ export async function runOnDebuggerContext(
     const debuggerContext = await ctx.ensureDebugger();
     const executionContexts = debuggerContext.getExecutionContexts();
     const selectedFrame = ctx.getSelectedFrameOrNull();
+    const client = debuggerContext.getClient();
     const selectedFrameId = selectedFrame
-      ? await resolveSelectedFrameId(selectedFrame)
+      ? await resolveFrameId(selectedFrame, client ?? undefined)
       : undefined;
     const effectiveFrameId = request.explicitFrameId ?? selectedFrameId;
     const executionContext = selectExecutionContext(executionContexts, {
@@ -414,7 +378,6 @@ export async function runOnDebuggerContext(
       );
     }
 
-    const client = debuggerContext.getClient();
     if (!client) {
       throw createToolError(
         ErrorCodes.RUNTIME,
@@ -439,7 +402,7 @@ export async function runOnDebuggerContext(
       });
       return {outcome: 'handled', output};
     } catch (error) {
-      if (error instanceof ToolError || request.signal?.aborted) throw error;
+      if (request.signal?.aborted) throw error;
       const raw = getUnknownErrorMessage(error);
       const isolationHint = getIsolationHint(
         request.functionCode,
@@ -453,7 +416,7 @@ export async function runOnDebuggerContext(
       );
     }
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error) throw error;
+    if (error instanceof ToolError) throw error;
     throw createToolError(
       ErrorCodes.RUNTIME,
       `脚本执行失败：${getUnknownErrorMessage(error)}`,
@@ -462,7 +425,7 @@ export async function runOnDebuggerContext(
   }
 }
 
-export async function runOnFrame(
+async function evaluateWithFrame(
   ctx: ScriptPageServices,
   request: ScriptEvaluationRequest,
   saveFile?: ScriptSaveFileFn,
@@ -501,7 +464,7 @@ export async function runOnFrame(
       }
     }
 
-    const result = await evaluateScriptFn(
+    const result = await evaluateFrameScript(
       frame,
       request.functionCode,
       request.timeoutMs,
@@ -597,4 +560,64 @@ export async function resolveScriptSource(
       {toolName: 'evaluate_script', sourcePath},
     );
   }
+}
+
+export interface EvaluatePageScriptOptions {
+  signal?: AbortSignal;
+  saveFile?: ScriptSaveFileFn;
+  wrapExecution?: (
+    run: (signal?: AbortSignal) => Promise<void>,
+  ) => Promise<void>;
+}
+
+export async function evaluatePageScript(
+  page: ScriptPageServices,
+  request: ScriptEvaluationRequest & {
+    function?: unknown;
+    sourcePath?: string;
+    waitForStableDom?: boolean;
+  },
+  options: EvaluatePageScriptOptions = {},
+): Promise<ScriptStructuredResult> {
+  if (request.format === 'script' && request.uidArgs?.length) {
+    throw createToolError(
+      ErrorCodes.VALIDATION,
+      'args cannot be used when format is "script".',
+      {toolName: 'evaluate_script'},
+    );
+  }
+  const functionCode = await resolveScriptSource(
+    request.function ?? request.functionCode,
+    request.sourcePath,
+  );
+  const syntaxIssue = checkScriptSyntaxBalance(functionCode);
+  if (syntaxIssue)
+    throw createToolError(
+      ErrorCodes.VALIDATION,
+      `脚本未送入页面执行：${syntaxIssue.reason}。请先补全 function 体后再调用 evaluate_script，不要逐字符重试。CLI 中的复杂或多行脚本请改用 --file <script.js> 或 --sourcePath <path>，或通过 --stdin 传入 JSON 参数。`,
+      {toolName: 'evaluate_script'},
+    );
+  let output: ScriptStructuredResult | undefined;
+  const run = async (signal?: AbortSignal): Promise<void> => {
+    const effective = {
+      ...request,
+      functionCode,
+      signal: signal ?? options.signal,
+    };
+    if (!effective.uidArgs?.length && page.ensureDebugger) {
+      const outcome = await evaluateWithDebugger(
+        page,
+        effective,
+        options.saveFile,
+      );
+      if (outcome.outcome === 'handled') {
+        output = outcome.output;
+        return;
+      }
+    }
+    output = await evaluateWithFrame(page, effective, options.saveFile);
+  };
+  if (options.wrapExecution) await options.wrapExecution(run);
+  else await run(options.signal);
+  return output as ScriptStructuredResult;
 }
