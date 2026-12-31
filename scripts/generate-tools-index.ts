@@ -35,43 +35,6 @@ const DOMAIN_DESCRIPTIONS: Record<string, string> = {
   wasm: 'WebAssembly reverse engineering tools.',
 };
 
-function extractRegistryBlock(source: string, sourcePath: string): string {
-  const marker = 'const TOOL_REGISTRY';
-  const start = source.indexOf(marker);
-  if (start === -1) {
-    throw new Error(`Cannot find ${marker} in ${sourcePath}`);
-  }
-
-  const assignment = source.indexOf('=', start);
-  if (assignment === -1) {
-    throw new Error(`Cannot find registry assignment in ${sourcePath}`);
-  }
-
-  const arrayStart = source.indexOf('[', assignment);
-  if (arrayStart === -1) {
-    throw new Error(`Cannot find registry array start in ${sourcePath}`);
-  }
-
-  let depth = 0;
-  for (let i = arrayStart; i < source.length; i++) {
-    const char = source[i];
-    if (char === '[') depth++;
-    if (char === ']') {
-      depth--;
-      if (depth === 0) {
-        return source.slice(arrayStart, i + 1);
-      }
-    }
-  }
-
-  throw new Error(`Cannot find registry array end in ${sourcePath}`);
-}
-
-function parseRegistryEntries(source: string, sourcePath: string): ToolEntry[] {
-  const registryBlock = extractRegistryBlock(source, sourcePath);
-  return parseToolEntries(registryBlock);
-}
-
 function parseToolEntries(source: string): ToolEntry[] {
   const entryPattern =
     /modulePath:\s*'([^']+)'\s*,\s*handlerName:\s*'([^']+)'(?:\s*,\s*profile:\s*'([^']+)')?/g;
@@ -90,28 +53,6 @@ function parseToolEntries(source: string): ToolEntry[] {
   }
 
   return entries;
-}
-
-function getDomainName(entry: ToolEntry): string {
-  const normalized = entry.modulePath.replace(/^\.\//, '');
-  const [domain] = normalized.split('/');
-  if (!domain) {
-    throw new Error(`Cannot infer domain for ${entry.modulePath}`);
-  }
-  return domain;
-}
-
-function groupEntriesByDomain(entries: ToolEntry[]): Map<string, ToolEntry[]> {
-  const grouped = new Map<string, ToolEntry[]>();
-
-  for (const entry of entries) {
-    const domain = getDomainName(entry);
-    const domainEntries = grouped.get(domain) ?? [];
-    domainEntries.push(entry);
-    grouped.set(domain, domainEntries);
-  }
-
-  return grouped;
 }
 
 interface LoadedDomainManifest {
@@ -375,17 +316,6 @@ async function readDomainManifests(): Promise<LoadedDomainManifest[]> {
 async function main(): Promise<void> {
   let manifests = await readDomainManifests();
 
-  if (manifests.length === 0) {
-    const toolsMetaPath = path.join(REPO_ROOT, 'src/cli/tools-meta.ts');
-    const source = await readFile(toolsMetaPath, 'utf8');
-    const entries = parseRegistryEntries(source, toolsMetaPath);
-    const grouped = groupEntriesByDomain(entries);
-    const written = await writeDomainManifests(grouped);
-    manifests = written.map(manifest => ({
-      manifest,
-      importPath: `./${manifest.name}/manifest.js`,
-    }));
-  }
 
   await writeFile(
     GENERATED_INDEX_PATH,
