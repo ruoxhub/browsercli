@@ -396,6 +396,13 @@ export type ResponseIntent =
       data?: unknown;
       logFormat?: string;
       result?: string;
+    }
+  | {
+      kind: 'collector';
+      tooltype: string;
+      success: boolean;
+      message: string;
+      data?: unknown;
     };
 
 export interface Response {

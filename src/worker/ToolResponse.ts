@@ -12,6 +12,7 @@ import {
   SessionConfig,
   type ResolvedToolResultRecordingConfig,
 } from '../config/SessionConfig.js';
+import {formatCollectorEnvelope} from '../formatters/collectorFormatter.js';
 import {formatConsoleEnvelope} from '../formatters/consoleFormatter.js';
 import {formatDebuggerEnvelope} from '../formatters/debuggerFormatter.js';
 import {buildToolEnvelope} from '../formatters/envelopeFormatter.js';
@@ -100,6 +101,11 @@ export function materializeResponseIntent(
       break;
     case 'console':
       return formatConsoleEnvelope(intent) as unknown as Record<
+        string,
+        unknown
+      >;
+    case 'collector':
+      return formatCollectorEnvelope(intent) as unknown as Record<
         string,
         unknown
       >;

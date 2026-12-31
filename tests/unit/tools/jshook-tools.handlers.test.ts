@@ -56,9 +56,7 @@ interface RuntimeHarness {
     getFilesByPattern: RuntimeMethod;
     getCollectedFilesSummary: RuntimeMethod;
     getTopPriorityFiles: RuntimeMethod;
-    getActivePage: RuntimeMethod;
     getStatus: RuntimeMethod;
-    setPageResolver: RuntimeMethod;
   };
   hookManager: {
     create: RuntimeMethod;
@@ -218,9 +216,7 @@ const createMockRuntime = (): RuntimeHarness => {
       getFilesByPattern: () => undefined,
       getCollectedFilesSummary: () => [],
       getTopPriorityFiles: () => ({files: [], totalSize: 0, totalFiles: 0}),
-      getActivePage: async () => defaultMockPage,
       getStatus: async () => ({running: false, pagesCount: 0}),
-      setPageResolver: () => undefined,
     },
     hookManager,
     browserManager: {
@@ -431,19 +427,6 @@ describe('jshook tools handlers', () => {
       restored: false,
       browserCleaned: false,
     })) as RuntimeMethod;
-
-    const activePage = {
-      setUserAgent: async () => undefined,
-      url: () => 'https://example.com/dashboard',
-      title: async () => 'Dashboard',
-      evaluate: async () => 2,
-      isClosed: () => false,
-      once: () => undefined,
-      on: () => undefined,
-      off: () => undefined,
-      removeListener: () => undefined,
-    };
-    runtime.collector.getActivePage = async () => activePage;
 
     const res = makeResponse();
 
