@@ -179,26 +179,3 @@ export function extractArgSpecsFromSchema(
 
   return result;
 }
-
-/**
- * 从 schema 中提取简化的类型映射 (Record<string, string>)
- */
-export function extractSchemaTypeMap(
-  schema: zod.ZodRawShape,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-
-  for (const [key, field] of Object.entries(schema)) {
-    const {inner} = unwrapOptional(field as zod.ZodTypeAny);
-    const resolved = resolveSimpleType(inner);
-    if (resolved) {
-      result[key] = resolved;
-    } else if (inner instanceof zod.ZodArray) {
-      result[key] = 'unknown[]';
-    } else {
-      result[key] = 'unknown';
-    }
-  }
-
-  return result;
-}

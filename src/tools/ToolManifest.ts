@@ -3,10 +3,7 @@ import {
   STATIC_TOOL_HANDLERS,
 } from './generated-tools-index.js';
 import type {AnyToolDefinition} from './ToolDefinition.js';
-import {
-  extractArgSpecsFromSchema,
-  extractSchemaTypeMap,
-} from './zod-introspect.js';
+import {extractArgSpecsFromSchema} from './zod-introspect.js';
 import type {
   DomainManifest,
   ToolMeta,
@@ -111,7 +108,7 @@ export class ToolManifest {
           name: def.name,
           ...(def.aliases?.length ? {aliases: [...def.aliases]} : {}),
           description: def.description,
-          schema: extractSchemaTypeMap(def.schema),
+          schema: {},
           argSpecs: extractArgSpecsFromSchema(def.schema),
           modulePath: entry.modulePath,
           handlerName: entry.handlerName,
