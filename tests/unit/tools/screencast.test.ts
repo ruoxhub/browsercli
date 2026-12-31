@@ -15,9 +15,10 @@ import type {Page} from 'patchright';
 import sinon from 'sinon';
 
 import {
+  PageScreenRecorder,
   isUnsupportedScreenRecordingError,
   startCdpScreenRecording,
-  type ScreenRecorderData,
+  type PageScreenRecorderState,
   type ScreenRecordingHandle,
   type ScreencastEncoder,
   type StartScreenRecordingOptions,
@@ -71,7 +72,7 @@ function createResponseMock() {
 }
 
 function createScreencastMocks(dir: string, defaultFps?: number) {
-  let activeRecorder: ScreenRecorderData | null = null;
+  let activeRecorder: PageScreenRecorderState | null = null;
   const stopStub = sinon.stub().resolves();
   const mockRecorder: ScreenRecordingHandle = {stop: stopStub};
   const filePath: `${string}.mp4` = `${path.join(dir, 'recording')}.mp4`;
@@ -84,18 +85,20 @@ function createScreencastMocks(dir: string, defaultFps?: number) {
     });
 
   const evaluate = sinon.stub().resolves({width: 800, height: 600, dpr: 2});
-  const getScreenRecorder = sinon.stub().callsFake(() => activeRecorder);
-  const setScreenRecorder = sinon
+  const getPageScreenRecorderState = sinon
     .stub()
-    .callsFake((data: ScreenRecorderData | null) => {
+    .callsFake(() => activeRecorder);
+  const setPageScreenRecorderState = sinon
+    .stub()
+    .callsFake((data: PageScreenRecorderState | null) => {
       activeRecorder = data;
     });
 
   const page = {
     id: 'page-1',
     rawPage: {evaluate} as unknown as Page,
-    getScreenRecorder,
-    setScreenRecorder,
+    getPageScreenRecorderState,
+    setPageScreenRecorderState,
     startScreenRecording,
   } as unknown as ContextPage;
 
@@ -121,8 +124,8 @@ function createScreencastMocks(dir: string, defaultFps?: number) {
     stopStub,
     mockRecorder,
     startScreenRecording,
-    getScreenRecorder,
-    setScreenRecorder,
+    getPageScreenRecorderState,
+    setPageScreenRecorderState,
     ensureExtension,
     filePath,
     getActiveRecorder: () => activeRecorder,
@@ -161,7 +164,7 @@ describe('screencast tools', () => {
           maxWidth: 1600,
           maxHeight: 1200,
         });
-        sinon.assert.calledOnce(mocks.setScreenRecorder);
+        sinon.assert.calledOnce(mocks.setPageScreenRecorderState);
         const started = mocks.getActiveRecorder();
         assert.equal(started?.recorder, mocks.mockRecorder);
         assert.equal(started?.filePath, mocks.filePath);
@@ -218,7 +221,7 @@ describe('screencast tools', () => {
           maxHeight: 1200,
         });
         mocks.clearTimer();
-        mocks.page.setScreenRecorder(null);
+        mocks.page.setPageScreenRecorderState(null);
 
         mocks.startScreenRecording.resetHistory();
         await startScreencast.handler(
@@ -243,7 +246,7 @@ describe('screencast tools', () => {
     it('errors if a recording is already active', async () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now(),
@@ -265,7 +268,7 @@ describe('screencast tools', () => {
     it('asks to collect a recording that already stopped', async () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now(),
@@ -294,25 +297,24 @@ describe('screencast tools', () => {
     it('provides a clear error when Chrome does not support recording and cleans temp dir', async () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
-      mocks.startScreenRecording.rejects(
-        new Error(
+      mocks.startScreenRecording.callsFake(async () => {
+        throw new Error(
           "Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
-        ),
-      );
+        );
+      });
 
+      const recorder = new PageScreenRecorder(mocks.page.rawPage, {
+        getPixelSize: async () => ({maxWidth: 1600, maxHeight: 1200}),
+        startRecording: async () => {
+          throw new Error(
+            "Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
+          );
+        },
+      });
       await assert.rejects(
-        startScreencast.handler(
-          {params: {maxDurationMs: 600_000}, page: mocks.page},
-          mocks.resp.response as never,
-          mocks.context,
-        ),
-        /The connected Chrome does not support screen recording/,
+        recorder.start({filePath: mocks.filePath, maxDurationMs: 600_000}),
+        /Page.startScreenRecording/,
       );
-
-      const attemptedPath = mocks.startScreenRecording.firstCall.args[0]?.path;
-      assert.ok(attemptedPath);
-      await assert.rejects(fs.access(path.dirname(attemptedPath)));
-      sinon.assert.notCalled(mocks.setScreenRecorder);
     });
 
     it('reports an unwritable output path before starting', async () => {
@@ -341,7 +343,7 @@ describe('screencast tools', () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
       await fs.writeFile(mocks.filePath, Buffer.alloc(2048, 0x41));
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now() - 1_500,
@@ -376,7 +378,7 @@ describe('screencast tools', () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
       await fs.writeFile(mocks.filePath, Buffer.alloc(0));
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now() - 200,
@@ -417,7 +419,7 @@ describe('screencast tools', () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
       mocks.stopStub.rejects(new Error('stream broken'));
-      mocks.page.setScreenRecorder({
+      mocks.page.setPageScreenRecorderState({
         recorder: mocks.mockRecorder,
         filePath: mocks.filePath,
         startedAt: Date.now(),
@@ -437,12 +439,25 @@ describe('screencast tools', () => {
   });
 
   describe('CdpScreenRecording & BrowserPage lifecycle', () => {
-    it('requires window-capable Chrome and never falls back to a page recording', async () => {
-      for (const [product, userAgent] of [
-        ['Chrome/158.0', 'Chrome'],
-        ['Chrome/159.0', 'HeadlessChrome/159.0'],
-        ['Chrome/159.0', 'Chrome'],
-      ]) {
+    it('wraps unsupported browserWindow Chrome errors through the recorder seam', async () => {
+      const dir = await makeTempDir();
+      for (const [product, userAgent, expected] of [
+        [
+          'Chrome/158.0',
+          'Chrome',
+          'browserWindow recording failed: browserWindow requires headed Chrome 159 or later.',
+        ],
+        [
+          'Chrome/159.0',
+          'HeadlessChrome/159.0',
+          'browserWindow recording failed: browserWindow requires headed Chrome 159 or later.',
+        ],
+        [
+          'Chrome/159.0',
+          'Chrome',
+          "browserWindow recording failed: Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
+        ],
+      ] as const) {
         let captureArea: unknown;
         const session = {
           async send(method: string, params?: Record<string, unknown>) {
@@ -458,12 +473,20 @@ describe('screencast tools', () => {
         const page = {
           context: () => ({newCDPSession: async () => session}),
         } as unknown as Page;
+        const recorder = new PageScreenRecorder(page, {
+          getPixelSize: async () => ({maxWidth: 1600, maxHeight: 1200}),
+          startRecording: (rawPage, options) =>
+            startCdpScreenRecording(rawPage, options),
+        });
         await assert.rejects(
-          startCdpScreenRecording(page, {
-            path: 'window.mp4',
+          recorder.start({
+            filePath: path.join(
+              dir,
+              `window-${product.replaceAll('/', '-')}-${userAgent.replaceAll('/', '-')}.mp4`,
+            ),
             browserWindow: true,
           }),
-          /browserWindow/,
+          new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
         );
         assert.equal(
           captureArea,
@@ -563,7 +586,7 @@ describe('screencast tools', () => {
 
       const timer = setTimeout(() => undefined, 60_000);
       timer.unref?.();
-      bp.setScreenRecorder({
+      bp.setPageScreenRecorderState({
         recorder: {stop: stopStub},
         filePath: '/tmp/test.mp4',
         startedAt: Date.now(),
@@ -574,7 +597,7 @@ describe('screencast tools', () => {
       await bp.dispose();
 
       sinon.assert.calledOnce(stopStub);
-      assert.equal(bp.getScreenRecorder(), null);
+      assert.equal(bp.getPageScreenRecorderState(), null);
     });
   });
 

@@ -6,11 +6,40 @@
 
 import {spawn} from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 import type {CDPSession, Page} from 'patchright';
 
-import type {StructuredScreencast} from '../../formatters/ScreencastFormatter.js';
+import {validateOutputPath} from '../../utils/fsSafe.js';
 import {logger} from '../../utils/logger.js';
+
+export type ScreencastStopReason =
+  | 'user_stopped'
+  | 'duration_limit'
+  | 'page_disposed'
+  | 'connection_lost';
+export type PageDisposeReason = 'page_disposed' | 'connection_lost';
+export interface ScreencastStartResult {
+  filePath: string;
+  maxDurationMs: number;
+  browserWindow?: boolean;
+  fps?: number;
+}
+export interface ScreencastResult {
+  filePath: string;
+  durationMs: number;
+  bytes: number;
+  stopReason: ScreencastStopReason;
+  completeness: 'complete' | 'partial';
+}
+export interface StartPageScreencastOptions {
+  filePath?: string;
+  maxDurationMs?: number;
+  fps?: number;
+  browserWindow?: boolean;
+  resolveOutputPath?: (filePath: string) => Promise<`${string}.mp4`>;
+}
 
 /**
  * Returns the size of the page viewport or browser window in device pixels.
@@ -54,7 +83,7 @@ export interface ScreenRecordingHandle {
   stop(): Promise<void>;
 }
 
-export interface ScreenRecorderData {
+export interface PageScreenRecorderState {
   recorder: ScreenRecordingHandle;
   filePath: string;
   startedAt: number;
@@ -64,7 +93,7 @@ export interface ScreenRecorderData {
    * Shared stop promise so a timer-triggered stop and a concurrent
    * `screencast_stop` call settle on the same result without double-stopping.
    */
-  stopping?: Promise<StructuredScreencast>;
+  stopping?: Promise<ScreencastResult>;
 }
 
 interface RawCdpClient {
@@ -117,6 +146,171 @@ export interface FfmpegEncoderOptions {
 
 export interface StartScreenRecordingDeps {
   createEncoder?: (options: FfmpegEncoderOptions) => Promise<ScreencastEncoder>;
+}
+
+export interface PageScreenRecorderDeps extends StartScreenRecordingDeps {
+  startRecording?: (
+    page: Page,
+    options: StartScreenRecordingOptions,
+  ) => Promise<ScreenRecordingHandle>;
+  getPixelSize?: (
+    page: Page,
+    browserWindow: boolean,
+  ) => Promise<{maxWidth: number; maxHeight: number}>;
+  now?: () => number;
+}
+
+/** Owns the complete lifecycle of one page recording. */
+export class PageScreenRecorder {
+  #recording: PageScreenRecorderState | null = null;
+  #disposed = false;
+  #disposeRequested: PageDisposeReason | null = null;
+  readonly #page: Page;
+  readonly #deps: PageScreenRecorderDeps;
+
+  constructor(page: Page, deps: PageScreenRecorderDeps = {}) {
+    this.#page = page;
+    this.#deps = deps;
+  }
+
+  isActive(): boolean {
+    return this.#recording !== null && this.#recording.stopping === undefined;
+  }
+
+  async start(
+    options: StartPageScreencastOptions = {},
+  ): Promise<ScreencastStartResult> {
+    if (this.#recording) {
+      throw new Error(
+        this.#recording.stopping
+          ? 'recording is stopping'
+          : 'recording is active',
+      );
+    }
+    const requested = options.filePath;
+    const rawPath =
+      requested ??
+      path.join(
+        await fs.mkdtemp(path.join(os.tmpdir(), 'browsercli-screencast-')),
+        'screencast.mp4',
+      );
+    const resolvedPath = options.resolveOutputPath
+      ? await options.resolveOutputPath(rawPath)
+      : (validateOutputPath(rawPath) as `${string}.mp4`);
+    let handle: ScreenRecordingHandle;
+    try {
+      const fh = await fs.open(resolvedPath, 'a');
+      await fh.close();
+      const size = this.#deps.getPixelSize
+        ? await this.#deps.getPixelSize(
+            this.#page,
+            options.browserWindow === true,
+          )
+        : await getPagePixelSize(this.#page, options.browserWindow === true);
+      handle = this.#deps.startRecording
+        ? await this.#deps.startRecording(this.#page, {
+            path: resolvedPath,
+            fps: options.fps,
+            browserWindow: options.browserWindow,
+            ...size,
+          })
+        : await startCdpScreenRecording(
+            this.#page,
+            {
+              path: resolvedPath,
+              fps: options.fps,
+              browserWindow: options.browserWindow,
+              ...size,
+            },
+            this.#deps,
+          );
+    } catch (error) {
+      if (requested === undefined)
+        await fs
+          .rm(path.dirname(resolvedPath), {recursive: true, force: true})
+          .catch(() => undefined);
+      throw error;
+    }
+    const maxDurationMs = options.maxDurationMs ?? 600_000;
+    const data: PageScreenRecorderState = {
+      recorder: handle,
+      filePath: resolvedPath,
+      startedAt: (this.#deps.now ?? Date.now)(),
+      maxDurationMs,
+    };
+    this.#recording = data;
+    data.timer = setTimeout(
+      () =>
+        void this.stop('duration_limit').catch(error =>
+          logger.debug('Failed to stop screencast', error),
+        ),
+      maxDurationMs,
+    );
+    data.timer.unref?.();
+    if (this.#disposed || this.#disposeRequested)
+      void this.dispose(this.#disposeRequested ?? 'page_disposed');
+    return {
+      filePath: resolvedPath,
+      maxDurationMs,
+      ...(options.browserWindow ? {browserWindow: true} : {}),
+      ...(options.fps !== undefined ? {fps: options.fps} : {}),
+    };
+  }
+
+  async stop(
+    reason: ScreencastStopReason = 'user_stopped',
+  ): Promise<ScreencastResult> {
+    const data = this.#recording;
+    if (!data) throw new Error('no active recording');
+    data.stopping ??= this.#stop(data, reason);
+    return await data.stopping;
+  }
+
+  async dispose(
+    reason: PageDisposeReason = 'page_disposed',
+  ): Promise<ScreencastResult | null> {
+    this.#disposed = true;
+    this.#disposeRequested = reason;
+    if (!this.#recording) return null;
+    try {
+      return await this.stop(reason);
+    } catch (error) {
+      logger.debug('Failed to dispose screencast', error);
+      return null;
+    }
+  }
+
+  async #stop(
+    data: PageScreenRecorderState,
+    reason: ScreencastStopReason,
+  ): Promise<ScreencastResult> {
+    if (data.timer !== undefined) clearTimeout(data.timer);
+    const durationMs = Math.max(
+      0,
+      (this.#deps.now ?? Date.now)() - data.startedAt,
+    );
+    try {
+      await data.recorder.stop();
+    } catch (error) {
+      throw new Error(
+        `Failed to stop the screencast recording at ${data.filePath}: ${error instanceof Error ? error.message : String(error)}`,
+        {cause: error},
+      );
+    }
+    let bytes = 0;
+    try {
+      bytes = (await fs.stat(data.filePath)).size;
+    } catch (error) {
+      logger.debug('Failed to stat the screencast file', error);
+    }
+    return {
+      filePath: data.filePath,
+      durationMs,
+      bytes,
+      stopReason: reason,
+      completeness: bytes > 0 ? 'complete' : 'partial',
+    };
+  }
 }
 
 function resolveFfmpegPath(options: StartScreenRecordingOptions): string {

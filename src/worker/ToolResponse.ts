@@ -73,6 +73,8 @@ export function materializeResponseIntent(
   intent: ResponseIntent,
 ): Record<string, unknown> {
   switch (intent.kind) {
+    case 'screencast':
+      return intent.payload;
     case 'network':
       return formatNetworkEnvelope(intent) as unknown as Record<
         string,
