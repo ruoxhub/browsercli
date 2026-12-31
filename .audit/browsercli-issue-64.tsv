@@ -11,3 +11,5 @@ read_dom	IMPLEMENTED_SAFE	Bounded fields with unconditional redaction for passwo
 shadow_oopif_obscured	BLOCKED	No cross-frame hit-testing added
 render_probe	BLOCKED	No isolated-world or anti-detection probe added
 includeSecrets	BLOCKED	Secret originals cannot be requested
+bounce-fix	DONE	Allowlisted attribute values now pass marker detection; class=session-token and title=csrf-secret-value return [REDACTED]
+self-proof-bounce	DONE	Real Chromium regression passes; typecheck, check-format, git diff --check and npm run verify pass

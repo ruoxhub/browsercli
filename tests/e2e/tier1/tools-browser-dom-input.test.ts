@@ -66,7 +66,7 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
     const {envCtx} = session;
     await withTemporaryPage(session, server.baseUrl, async () => {
       const html =
-        '<main><input type="password" value="fixture-private"><input value="public"><table><tr><th>Title</th></tr><tr><td><textarea name="csrf">fixture-private</textarea></td></tr></table><ul><li>first</li><li>second</li></ul></main>';
+        '<main class="session-token" title="csrf-secret-value"><input type="password" value="fixture-private"><input value="public"><table><tr><th>Title</th></tr><tr><td><textarea name="csrf">fixture-private</textarea></td></tr></table><ul><li>first</li><li>second</li></ul></main>';
       await runCliJson(
         [
           'evaluate_script',
@@ -84,6 +84,8 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
       const read = await data('read_dom', {
         selector: 'main',
         fields: [
+          {key: 'classMarker', type: 'attribute', attribute: 'class'},
+          {key: 'titleMarker', type: 'attribute', attribute: 'title'},
           {
             key: 'pass',
             selector: 'input[type=password]',

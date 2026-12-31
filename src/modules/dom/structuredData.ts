@@ -97,7 +97,12 @@ export function collectStructuredData(query: Query) {
               /^(id|class|title|role|name|type|disabled|checked|aria-label|aria-expanded|aria-selected)$/i.test(
                 field.attribute,
               )
-                ? target.getAttribute(field.attribute)
+                ? (() => {
+                    const attributeValue = target.getAttribute(field.attribute);
+                    return attributeValue && marker.test(attributeValue)
+                      ? mask
+                      : attributeValue;
+                  })()
                 : mask;
           } else if (
             field.type === 'checked' &&
