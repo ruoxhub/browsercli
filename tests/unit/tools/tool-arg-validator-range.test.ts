@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import assert from 'node:assert/strict';
-import {before, describe, it} from 'node:test';
+import {describe, it} from 'node:test';
 
 import {zod} from '../../../src/third_party/index.js';
 import {validateToolInput} from '../../../src/tools/tool-arg-validator.js';
