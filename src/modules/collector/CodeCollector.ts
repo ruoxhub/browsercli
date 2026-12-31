@@ -35,12 +35,9 @@ export class CodeCollector {
   private browser: Browser | null = null;
   private browserListenerAttached = false;
   private readonly userAgent: string;
-  private pageResolver?: () => Page | null | undefined;
   private cache = new CodeCache();
   private smartCollector = new SmartCodeCollector();
   private readonly fileRegistry: CollectedFileRegistry;
-  private cdpSession: CDPSession | null = null;
-  private cdpResponseHandler?: (params: any) => void;
 
   private get browserManager(): BrowserManager {
     return this.injectedBrowserManager;
@@ -60,11 +57,6 @@ export class CodeCollector {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
   }
 
-  /** Legacy compatibility for callers that have not migrated to explicit pages. */
-  setPageResolver(resolver?: () => Page | null | undefined): void {
-    this.pageResolver = resolver;
-  }
-
   async init(): Promise<void> {
     if (this.browser?.isConnected()) return;
     this.browser = await this.browserManager.launch();
@@ -72,28 +64,11 @@ export class CodeCollector {
     if (!this.browserListenerAttached) {
       this.browser.on('disconnected', () => {
         this.browser = null;
-        this.cdpSession = null;
-        this.cdpResponseHandler = undefined;
         this.browserListenerAttached = false;
       });
       this.browserListenerAttached = true;
     }
     await this.cache.init();
-  }
-
-  async getActivePage(): Promise<Page> {
-    let page = this.pageResolver?.();
-    if (page && !page.isClosed()) return page;
-    if (!this.browser?.isConnected()) await this.init();
-    page = this.pageResolver?.();
-    if (page && !page.isClosed()) return page;
-    const managed = this.browserManager.getCurrentPage();
-    if (managed && !managed.isClosed()) return managed;
-    const ctx = this.browser?.contexts()[0];
-    const usable = (ctx ? await ctx.pages() : []).filter(p => !p.isClosed());
-    return usable.length > 0
-      ? usable[usable.length - 1]!
-      : await this.browserManager.newPage();
   }
 
   async getStatus(): Promise<{
@@ -124,7 +99,7 @@ export class CodeCollector {
     explicitPage?: Page | null,
   ): Promise<CollectCodeResult> {
     const startTime = Date.now();
-    const targetPage = explicitPage ?? this.pageResolver?.();
+    const targetPage = explicitPage;
     if (!targetPage) {
       return {
         files: [],
@@ -141,8 +116,10 @@ export class CodeCollector {
     await this.init();
     if (!this.browser) throw new Error('Browser not initialized');
 
-    const page = targetPage ?? (await this.browserManager.newPage());
-    const temporaryPage = !targetPage;
+    const page = targetPage;
+    let monitor:
+      | Awaited<ReturnType<CodeCollector['attachCdpMonitor']>>
+      | undefined;
     try {
       const timeoutValue = options.timeout || this.config.timeout;
       page.setDefaultTimeout(timeoutValue);
@@ -153,12 +130,14 @@ export class CodeCollector {
       });
       await cdpUA.detach();
 
-      const files = await this.collectAllScripts(page, options);
+      const files = await this.collectAllScripts(page, options, value => {
+        monitor = value;
+      });
       for (const file of files) this.fileRegistry.addFile(file.url, file);
       return await this.finalizeCollection(page, options, files, startTime);
     } finally {
-      await this.detachCdpMonitor();
-      if (temporaryPage) await page.close();
+      if (monitor)
+        await this.detachCdpMonitor(monitor.session, monitor.handler);
     }
   }
 
@@ -166,12 +145,11 @@ export class CodeCollector {
     page: Page,
     files: CodeFile[],
     options: CollectCodeOptions,
-  ): Promise<void> {
+  ): Promise<{session: CDPSession; handler: (params: any) => void}> {
     const session = await page.context().newCDPSession(page);
-    this.cdpSession = session;
     await session.send('Network.enable');
     await session.send('Runtime.enable');
-    this.cdpResponseHandler = async (params: any) => {
+    const handler = async (params: any) => {
       const {response, requestId, type} = params;
       const url: string = response.url;
       if (options.includeExternal === false) return;
@@ -183,9 +161,8 @@ export class CodeCollector {
       )
         return;
       try {
-        if (!this.cdpSession) return;
         const {body, base64Encoded} = await withTimeout(
-          this.cdpSession.send('Network.getResponseBody', {
+          session.send('Network.getResponseBody', {
             requestId,
           }) as Promise<{body: string; base64Encoded: boolean}>,
           3000,
@@ -219,32 +196,32 @@ export class CodeCollector {
         logger.warn(`[CDP] Failed to get response body for: ${url}`, error);
       }
     };
-    session.on('Network.responseReceived', this.cdpResponseHandler);
+    session.on('Network.responseReceived', handler);
+    return {session, handler};
   }
 
-  private async detachCdpMonitor(): Promise<void> {
-    if (!this.cdpSession) return;
+  private async detachCdpMonitor(
+    session: CDPSession,
+    handler: (params: any) => void,
+  ): Promise<void> {
     try {
-      if (this.cdpResponseHandler)
-        this.cdpSession.off(
-          'Network.responseReceived',
-          this.cdpResponseHandler,
-        );
-      await this.cdpSession.detach();
+      session.off('Network.responseReceived', handler);
+      await session.detach();
     } catch (e) {
       logger.warn('Failed to cleanup CDP session', e);
-    } finally {
-      this.cdpSession = null;
-      this.cdpResponseHandler = undefined;
     }
   }
 
   private async collectAllScripts(
     page: Page,
     options: CollectCodeOptions,
+    onMonitor: (
+      monitor: Awaited<ReturnType<CodeCollector['attachCdpMonitor']>>,
+    ) => void,
   ): Promise<CodeFile[]> {
     const files: CodeFile[] = [];
-    await this.attachCdpMonitor(page, files, options);
+    const monitor = await this.attachCdpMonitor(page, files, options);
+    onMonitor(monitor);
     await page.goto(options.url, {
       waitUntil: 'networkidle',
       timeout: options.timeout || this.config.timeout,
