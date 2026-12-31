@@ -12,6 +12,7 @@ import type {
 } from '../types/tool-manifest.js';
 
 import {suggestSimilarKeys} from './tool-aliases.js';
+import {coerceToolArgValue} from '../utils/toolArgCoercion.js';
 
 export interface ValidationSuccess {
   ok: true;
@@ -55,17 +56,6 @@ function normalizeRawArgs(
   return {ok: true, value: normalized};
 }
 
-function coerceNumber(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-
-  const parsed = Number(value);
-  if (value.trim() !== '' && !isNaN(parsed) && Number.isFinite(parsed)) {
-    return parsed;
-  }
-
-  return value;
-}
-
 /**
  * 与 coerceNumber 对称：当 string 类型参数收到一个数字（纯远程 CLI 会把
  * 纯数字 ID 自动推断为 number），归一化为字符串，避免误报类型错误。
@@ -74,16 +64,6 @@ function coerceString(value: unknown): unknown {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return String(value);
   }
-
-  return value;
-}
-
-function coerceBoolean(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-
-  const normalized = value.toLowerCase();
-  if (normalized === 'true') return true;
-  if (normalized === 'false') return false;
 
   return value;
 }
@@ -98,15 +78,17 @@ function validateType(
   spec: ToolArgSpec,
   value: unknown,
 ): TypeValidationResult {
+  const coerced = coerceToolArgValue(value, spec);
+  if (!coerced.ok) return {ok: false, error: typeError(toolName, key, spec.type)};
+  value = coerced.value;
   switch (spec.type) {
     case 'string': {
-      const strValue = coerceString(value);
-      return typeof strValue === 'string'
-        ? {ok: true, value: strValue}
+      return typeof value === 'string'
+        ? {ok: true, value}
         : {ok: false, error: typeError(toolName, key, '字符串')};
     }
     case 'number': {
-      const numValue = coerceNumber(value);
+      const numValue = value;
       if (typeof numValue !== 'number' || !Number.isFinite(numValue)) {
         return {ok: false, error: typeError(toolName, key, '数字')};
       }
@@ -144,9 +126,8 @@ function validateType(
       return {ok: true, value: numValue};
     }
     case 'boolean': {
-      const boolValue = coerceBoolean(value);
-      return typeof boolValue === 'boolean'
-        ? {ok: true, value: boolValue}
+      return typeof value === 'boolean'
+        ? {ok: true, value}
         : {ok: false, error: typeError(toolName, key, '布尔值')};
     }
     case 'string[]':

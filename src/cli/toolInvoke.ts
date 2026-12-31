@@ -31,6 +31,7 @@ import {
   type OutputFormat,
 } from './formatResponse.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
+import {coerceToolArgValue, coerceUntypedCliValue} from '../utils/toolArgCoercion.js';
 
 export class CliError extends Error {
   constructor(
@@ -135,6 +136,10 @@ function coerceValue(raw: unknown, spec?: ToolArgSpec): unknown {
   if (typeof raw === 'boolean') {
     return raw === true && spec?.type === 'string' ? undefined : raw;
   }
+  if (spec) {
+    const result = coerceToolArgValue(raw, spec);
+    return result.ok ? result.value : raw;
+  }
   if (typeof raw === 'number') {
     return spec?.type === 'string' ? String(raw) : raw;
   }
@@ -174,11 +179,7 @@ function coerceValue(raw: unknown, spec?: ToolArgSpec): unknown {
       : raw;
   }
 
-  const parsed = maybeParseJsonLiteral(raw);
-  if (parsed !== raw) return parsed;
-  if (raw === 'true' || raw === 'false') return raw === 'true';
-  if (/^-?\d+(\.\d+)?$/.test(raw)) return Number(raw);
-  return raw;
+  return coerceUntypedCliValue(raw);
 }
 
 /**
