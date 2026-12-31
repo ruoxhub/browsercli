@@ -152,7 +152,7 @@ export class ToolManifest {
     );
   }
   static default(): ToolManifest {
-    return ToolManifest.fromStatic('full');
+    return ToolManifest.fromStatic(resolveConfiguredToolProfile());
   }
   list(): readonly ToolMeta[] {
     return this.metas;

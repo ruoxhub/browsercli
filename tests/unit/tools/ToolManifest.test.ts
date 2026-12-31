@@ -19,4 +19,17 @@ describe('ToolManifest', () => {
     assert.equal(full.get('debugger_pause')?.name, 'pause');
     assert.equal(full.has('debugger_pause'), true);
   });
+
+  it('respects JS_REVERSE_TOOL_PROFILE for default manifests', () => {
+    const previous = process.env.JS_REVERSE_TOOL_PROFILE;
+    try {
+      process.env.JS_REVERSE_TOOL_PROFILE = 'workflow';
+      const workflow = ToolManifest.default();
+      assert.equal(workflow.size, ToolManifest.fromStatic('workflow').size);
+      assert.ok(workflow.size < ToolManifest.fromStatic('full').size);
+    } finally {
+      if (previous === undefined) delete process.env.JS_REVERSE_TOOL_PROFILE;
+      else process.env.JS_REVERSE_TOOL_PROFILE = previous;
+    }
+  });
 });
