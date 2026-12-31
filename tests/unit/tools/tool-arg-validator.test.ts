@@ -7,8 +7,8 @@
 import assert from 'node:assert/strict';
 import {before, describe, it} from 'node:test';
 
+import type {zod} from '../../../src/third_party/index.js';
 import {validateToolInput} from '../../../src/tools/tool-arg-validator.js';
-import {zod} from '../../../src/third_party/index.js';
 import {ToolManifest} from '../../../src/tools/ToolManifest.js';
 
 function validateTool(
@@ -27,8 +27,6 @@ function validateTool(
 }
 
 describe('validateToolInput numeric string-id coercion', () => {
-  before(async () => {});
-
   it('get_script_source 的 scriptId 在 meta 中为 string 类型', () => {
     const meta = ToolManifest.default().get('get_script_source');
     assert.ok(meta, 'get_script_source meta 应存在');
@@ -52,8 +50,6 @@ describe('validateToolInput numeric string-id coercion', () => {
 });
 
 describe('validateToolInput browsercli regression contracts', () => {
-  before(async () => {});
-
   it('applies the default occurrence for set_breakpoint_on_text', () => {
     const result = validateTool('set_breakpoint_on_text', {
       text: 'targetFn',
@@ -67,8 +63,6 @@ describe('validateToolInput browsercli regression contracts', () => {
 });
 
 describe('validateToolInput strict parameter validation and alias removal', () => {
-  before(async () => {});
-
   it('rejects former alias --depth for get_dom_structure and suggests maxDepth', () => {
     const result = validateTool('get_dom_structure', {depth: 2});
 

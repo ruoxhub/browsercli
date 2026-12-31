@@ -10,7 +10,6 @@ import type {
   ToolArgSpec,
   ToolArgSpecMap,
 } from '../types/tool-manifest.js';
-
 import {coerceToolArgValue} from '../utils/toolArgCoercion.js';
 
 function levenshtein(a: string, b: string): number {
@@ -88,13 +87,6 @@ function normalizeRawArgs(
  * 与 coerceNumber 对称：当 string 类型参数收到一个数字（纯远程 CLI 会把
  * 纯数字 ID 自动推断为 number），归一化为字符串，避免误报类型错误。
  */
-function coerceString(value: unknown): unknown {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return String(value);
-  }
-
-  return value;
-}
 
 function typeError(toolName: string, key: string, expected: string): string {
   return `${toolName} 的参数 ${key} 必须是${expected}`;

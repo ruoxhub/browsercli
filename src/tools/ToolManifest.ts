@@ -1,9 +1,9 @@
-import {
-  GENERATED_DOMAIN_MANIFESTS,
-  STATIC_TOOL_HANDLERS,
-} from './generated-tools-index.js';
-import type {AnyToolDefinition} from './ToolDefinition.js';
-import {extractArgSpecsFromSchema} from './zod-introspect.js';
+/**
+ * @license
+ * Copyright 2026 Browser-CLI
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type {
   DomainManifest,
   ToolMeta,
@@ -11,6 +11,13 @@ import type {
   ToolRegistryEntry,
   ToolRuntimeRequirements,
 } from '../types/tool-manifest.js';
+
+import {
+  GENERATED_DOMAIN_MANIFESTS,
+  STATIC_TOOL_HANDLERS,
+} from './generated-tools-index.js';
+import type {AnyToolDefinition} from './ToolDefinition.js';
+import {extractArgSpecsFromSchema} from './zod-introspect.js';
 export type {ToolMeta, ToolRegistryEntry};
 const PROFILE_ORDER: Record<ToolProfile, number> = {workflow: 0, full: 1};
 export function resolveConfiguredToolProfile(): ToolProfile {
@@ -160,23 +167,4 @@ export class ToolManifest {
   get size(): number {
     return this.metas.length;
   }
-}
-export async function loadManifestMeta(
-  entry: ToolRegistryEntry,
-): Promise<ToolMeta | null> {
-  const meta = ToolManifest.default()
-    .list()
-    .find(
-      item =>
-        item.modulePath === entry.modulePath &&
-        item.handlerName === entry.handlerName,
-    );
-  if (!meta) return null;
-  if (
-    entry.requirements &&
-    meta.requirements &&
-    !areRequirementsEqual(entry.requirements, meta.requirements)
-  )
-    return null;
-  return meta;
 }

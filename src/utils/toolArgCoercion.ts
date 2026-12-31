@@ -1,3 +1,9 @@
+/**
+ * @license
+ * Copyright 2026 Browser-CLI
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import type {ToolArgSpec} from '../types/tool-manifest.js';
 
 export type CoercionErrorReason =

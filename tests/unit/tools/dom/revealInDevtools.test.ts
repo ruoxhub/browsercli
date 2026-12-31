@@ -9,8 +9,8 @@ import {describe, it} from 'node:test';
 import {revealInDevtools} from '../../../../src/tools/dom.js';
 import {GENERATED_DOMAIN_MANIFESTS} from '../../../../src/tools/generated-tools-index.js';
 import {
+  ToolManifest,
   listRegisteredTools,
-  loadManifestMeta,
 } from '../../../../src/tools/ToolManifest.js';
 
 function capture() {
@@ -59,7 +59,7 @@ describe('devtools dissolution & reveal_in_devtools in dom', () => {
     assert.ok(inFull, 'revealInDevtools must exist in full profile');
     assert.equal(inFull.domain, 'dom');
 
-    const meta = await loadManifestMeta(inFull);
+    const meta = await findManifestMeta(inFull);
     assert.equal(meta.name, 'reveal_in_devtools');
     assert.ok('selector' in meta.argSpecs);
     assert.ok('durationMs' in meta.argSpecs);
@@ -124,3 +124,15 @@ describe('reveal_in_devtools', () => {
     assert.equal(out.content?.success, true);
   });
 });
+
+function findManifestMeta(entry: {modulePath: string; handlerName: string}) {
+  return (
+    ToolManifest.default()
+      .list()
+      .find(
+        meta =>
+          meta.modulePath === entry.modulePath &&
+          meta.handlerName === entry.handlerName,
+      ) ?? null
+  );
+}

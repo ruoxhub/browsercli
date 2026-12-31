@@ -9,8 +9,8 @@ import {describe, it} from 'node:test';
 
 import {GENERATED_DOMAIN_MANIFESTS} from '../../src/tools/generated-tools-index.js';
 import {
+  ToolManifest,
   listRegisteredTools,
-  loadManifestMeta,
   type ToolMeta,
 } from '../../src/tools/ToolManifest.js';
 
@@ -39,7 +39,7 @@ describe('tool-categories (Layer 2)', () => {
 
       const metas: ToolMeta[] = [];
       for (const entry of tools) {
-        const meta = await loadManifestMeta(entry);
+        const meta = await findManifestMeta(entry);
         assert.ok(
           meta,
           `${manifest.name}:${entry.handlerName} failed to load (conflict / missing export / not defineTool)`,
@@ -59,3 +59,15 @@ describe('tool-categories (Layer 2)', () => {
     });
   }
 });
+
+function findManifestMeta(entry: {modulePath: string; handlerName: string}) {
+  return (
+    ToolManifest.default()
+      .list()
+      .find(
+        meta =>
+          meta.modulePath === entry.modulePath &&
+          meta.handlerName === entry.handlerName,
+      ) ?? null
+  );
+}

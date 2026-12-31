@@ -47,8 +47,6 @@ describe('ToolArgSpec range extraction', () => {
 });
 
 describe('validateToolInput numeric range enforcement (resize_page)', () => {
-  before(async () => {});
-
   it('resize_page meta carries the range from its schema', () => {
     const meta = ToolManifest.default().get('resize_page');
     assert.ok(meta, 'resize_page meta 应存在');
