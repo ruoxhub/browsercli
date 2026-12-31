@@ -11,8 +11,8 @@ import path from 'node:path';
 
 import type {CDPSession, Page} from 'patchright';
 
-import {logger} from '../../utils/logger.js';
 import {validateOutputPath} from '../../utils/fsSafe.js';
+import {logger} from '../../utils/logger.js';
 
 export type ScreencastStopReason =
   | 'user_stopped'
