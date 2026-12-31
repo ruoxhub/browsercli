@@ -43,4 +43,23 @@ describe('ToolManifestIndex', () => {
     if (result.kind === 'matched')
       assert.equal(result.tool.name, 'search_beta');
   });
+
+  it('ignores control flags when scoring substring candidates', () => {
+    const tools = TOOLS.map(tool =>
+      tool.name === 'search_alpha'
+        ? {
+            ...tool,
+            argSpecs: {
+              json: {
+                type: 'boolean' as const,
+                required: false,
+                description: 'json',
+              },
+            },
+          }
+        : tool,
+    );
+    const index = new ToolManifestIndex(tools);
+    assert.equal(index.resolve('search', {json: true}).kind, 'not_found');
+  });
 });

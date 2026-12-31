@@ -7,6 +7,7 @@ import type {ToolMeta} from '../types/tool-manifest.js';
 
 import {getToolArgSpec, type CommandArgSpec} from './cliCommands.js';
 import {resolveDeprecatedHint} from './deprecatedHints.js';
+import {TOOL_CONTROL_FLAG_NAMES} from './toolControlFlags.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
 export type ToolResolveResult =
   | {kind: 'deprecated'; toolName: string; replacement: string}
@@ -58,7 +59,7 @@ export class ToolManifestIndex {
     }
     if (candidates.length > 1) {
       const provided = Object.keys(rawFlags).filter(
-        key => key !== '_' && key !== '$0',
+        key => !TOOL_CONTROL_FLAG_NAMES.has(key),
       );
       const scored = candidates
         .map(tool => ({
