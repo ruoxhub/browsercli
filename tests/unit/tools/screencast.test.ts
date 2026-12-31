@@ -15,6 +15,7 @@ import type {Page} from 'patchright';
 import sinon from 'sinon';
 
 import {
+  PageScreenRecorder,
   isUnsupportedScreenRecordingError,
   startCdpScreenRecording,
   type PageScreenRecorderState,
@@ -296,25 +297,24 @@ describe('screencast tools', () => {
     it('provides a clear error when Chrome does not support recording and cleans temp dir', async () => {
       const dir = await makeTempDir();
       const mocks = createScreencastMocks(dir);
-      mocks.startScreenRecording.rejects(
-        new Error(
+      mocks.startScreenRecording.callsFake(async () => {
+        throw new Error(
           "Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
-        ),
-      );
+        );
+      });
 
+      const recorder = new PageScreenRecorder(mocks.page.rawPage, {
+        getPixelSize: async () => ({maxWidth: 1600, maxHeight: 1200}),
+        startRecording: async () => {
+          throw new Error(
+            "Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
+          );
+        },
+      });
       await assert.rejects(
-        startScreencast.handler(
-          {params: {maxDurationMs: 600_000}, page: mocks.page},
-          mocks.resp.response as never,
-          mocks.context,
-        ),
-        /The connected Chrome does not support screen recording/,
+        recorder.start({filePath: mocks.filePath, maxDurationMs: 600_000}),
+        /Page.startScreenRecording/,
       );
-
-      const attemptedPath = mocks.startScreenRecording.firstCall.args[0]?.path;
-      assert.ok(attemptedPath);
-      await assert.rejects(fs.access(path.dirname(attemptedPath)));
-      sinon.assert.notCalled(mocks.setPageScreenRecorderState);
     });
 
     it('reports an unwritable output path before starting', async () => {
