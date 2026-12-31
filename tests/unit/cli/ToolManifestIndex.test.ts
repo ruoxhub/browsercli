@@ -10,11 +10,10 @@ import {describe, it} from 'node:test';
 import {ToolManifestIndex} from '../../../src/cli/ToolManifestIndex.js';
 import type {ToolMeta} from '../../../src/types/tool-manifest.js';
 
-const TOOLS: ToolMeta[] = [
+const TOOLS = [
   {
     name: 'search_alpha',
     description: 'alpha',
-    schema: {},
     argSpecs: {query: {type: 'string', required: false, description: 'query'}},
     modulePath: './a.js',
     handlerName: 'alpha',
@@ -24,7 +23,6 @@ const TOOLS: ToolMeta[] = [
   {
     name: 'search_beta',
     description: 'beta',
-    schema: {},
     argSpecs: {
       scriptId: {type: 'string', required: false, description: 'script'},
     },
@@ -33,7 +31,7 @@ const TOOLS: ToolMeta[] = [
     domain: 'test',
     profile: 'full',
   },
-];
+] as unknown as ToolMeta[];
 
 describe('ToolManifestIndex', () => {
   it('uses argument flags to disambiguate substring matches', () => {
