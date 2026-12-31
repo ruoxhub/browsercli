@@ -170,7 +170,18 @@ export interface ContextPage {
     options: StartScreenRecordingOptions,
   ): Promise<ScreenRecordingHandle>;
   hasActiveScreenRecording(): boolean;
-  startScreencast(options?: {filePath?: string; maxDurationMs?: number; fps?: number; browserWindow?: boolean; resolveOutputPath?: (filePath: string) => Promise<`${string}.mp4`>}): Promise<{filePath: string; maxDurationMs: number; browserWindow?: boolean; fps?: number}>;
+  startScreencast(options?: {
+    filePath?: string;
+    maxDurationMs?: number;
+    fps?: number;
+    browserWindow?: boolean;
+    resolveOutputPath?: (filePath: string) => Promise<`${string}.mp4`>;
+  }): Promise<{
+    filePath: string;
+    maxDurationMs: number;
+    browserWindow?: boolean;
+    fps?: number;
+  }>;
   stopScreencast(): Promise<ScreencastResult>;
 }
 

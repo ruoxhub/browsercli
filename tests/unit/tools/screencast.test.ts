@@ -84,7 +84,9 @@ function createScreencastMocks(dir: string, defaultFps?: number) {
     });
 
   const evaluate = sinon.stub().resolves({width: 800, height: 600, dpr: 2});
-  const getPageScreenRecorderState = sinon.stub().callsFake(() => activeRecorder);
+  const getPageScreenRecorderState = sinon
+    .stub()
+    .callsFake(() => activeRecorder);
   const setPageScreenRecorderState = sinon
     .stub()
     .callsFake((data: PageScreenRecorderState | null) => {

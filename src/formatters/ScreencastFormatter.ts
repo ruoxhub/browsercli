@@ -4,7 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {ScreencastResult, ScreencastStopReason} from '../modules/browser/CdpScreenRecording.js';
+import type {
+  ScreencastResult,
+  ScreencastStopReason,
+} from '../modules/browser/CdpScreenRecording.js';
 export type {ScreencastResult, ScreencastStopReason};
 
 export type StructuredScreencast = ScreencastResult;
@@ -53,7 +56,12 @@ export function formatScreencastStopEnvelope(screencast: StructuredScreencast) {
   return {success: true, message: formatScreencast(screencast), ...screencast};
 }
 
-export function formatScreencastStartEnvelope(input: {filePath: string; maxDurationMs: number; browserWindow?: boolean; fps?: number}) {
+export function formatScreencastStartEnvelope(input: {
+  filePath: string;
+  maxDurationMs: number;
+  browserWindow?: boolean;
+  fps?: number;
+}) {
   const message = `Screencast recording started. The recording will be saved to ${input.filePath} and stops automatically after ${input.maxDurationMs}ms. Use screencast_stop to stop it earlier.`;
   return {success: true, message, ...input};
 }

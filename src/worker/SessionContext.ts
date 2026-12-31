@@ -384,7 +384,9 @@ export class SessionContext {
     this.startCollectors(context);
   }
 
-  private clearContext(reason: 'page_disposed' | 'connection_lost' = 'page_disposed'): void {
+  private clearContext(
+    reason: 'page_disposed' | 'connection_lost' = 'page_disposed',
+  ): void {
     this.clearServiceWorkers();
     this._isolatedContexts.clear();
     this._context = null;
@@ -985,7 +987,9 @@ export class SessionContext {
     return value >= 1 && value < this._nextPageId;
   }
 
-  private resetPageIdentityState(reason: 'page_disposed' | 'connection_lost' = 'page_disposed'): void {
+  private resetPageIdentityState(
+    reason: 'page_disposed' | 'connection_lost' = 'page_disposed',
+  ): void {
     for (const bp of this._browserPagesById.values()) {
       void bp.dispose(reason).catch(() => undefined);
     }

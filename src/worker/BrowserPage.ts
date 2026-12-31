@@ -153,7 +153,10 @@ export class BrowserPage implements ContextPage {
     this.snapshotManager = deps.snapshotManager;
     this.healthTracker = deps.healthTracker;
     this.hookStore = new HookStore<HookDataRecord>(deps.maxHookRecords ?? 1000);
-    this.pageScreenRecorder = new PageScreenRecorder(rawPage, deps.screenRecorderDeps);
+    this.pageScreenRecorder = new PageScreenRecorder(
+      rawPage,
+      deps.screenRecorderDeps,
+    );
 
     this.attachDialogListener();
     if (typeof rawPage.once === 'function') {
@@ -699,10 +702,16 @@ export class BrowserPage implements ContextPage {
   }
 
   hasActiveScreenRecording(): boolean {
-    return this.pageScreenRecorder.isActive() || (this.screenRecorder !== null && this.screenRecorder.stopping === undefined);
+    return (
+      this.pageScreenRecorder.isActive() ||
+      (this.screenRecorder !== null &&
+        this.screenRecorder.stopping === undefined)
+    );
   }
 
-  async startScreencast(options: Parameters<PageScreenRecorder['start']>[0] = {}) {
+  async startScreencast(
+    options: Parameters<PageScreenRecorder['start']>[0] = {},
+  ) {
     return await this.pageScreenRecorder.start(options);
   }
 
@@ -816,7 +825,9 @@ export class BrowserPage implements ContextPage {
 
   // ─── 统一释放 ───────────────────────────────────────
 
-  async dispose(reason: import('../modules/browser/CdpScreenRecording.js').PageDisposeReason = 'page_disposed'): Promise<void> {
+  async dispose(
+    reason: import('../modules/browser/CdpScreenRecording.js').PageDisposeReason = 'page_disposed',
+  ): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
 
