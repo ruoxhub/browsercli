@@ -69,7 +69,6 @@ describe('ADR-0008 / ADR-0009 / ADR-0010 architecture invariants', () => {
     const meta: ToolMeta = {
       name: 'inspect_page_probe',
       description: 'Probe',
-      schema: {},
       argSpecs: {},
       modulePath: './probe.js',
       handlerName: 'inspectPageTool',

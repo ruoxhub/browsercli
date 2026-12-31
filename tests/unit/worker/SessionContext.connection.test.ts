@@ -464,8 +464,8 @@ describe('SessionContext browser connection lifecycle', () => {
       './ensure.js:probe_tool': defineStatelessTool({
         name: 'probe_tool',
         description: '',
-        annotations: {category: ToolCategory.PAGES, readOnlyHint: true},
         schema: {},
+        annotations: {category: ToolCategory.PAGES, readOnlyHint: true},
         handler: async (_req, resp, ctx) => {
           resp.setStructuredContent({connected: ctx.isBrowserConnected()});
         },
@@ -475,7 +475,6 @@ describe('SessionContext browser connection lifecycle', () => {
     const meta = {
       name: 'probe_tool',
       description: '',
-      schema: {},
       argSpecs: {},
       modulePath: './ensure.js',
       handlerName: 'probe_tool',

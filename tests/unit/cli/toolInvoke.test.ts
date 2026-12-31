@@ -25,7 +25,6 @@ const SAMPLE_TOOLS: ToolMeta[] = [
   {
     name: 'my_tool',
     description: 'Sample tool',
-    schema: {},
     argSpecs: {
       foo: {type: 'string', required: false, description: 'foo'},
       count: {type: 'number', required: false, description: 'count'},

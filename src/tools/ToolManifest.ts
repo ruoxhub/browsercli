@@ -115,7 +115,6 @@ export class ToolManifest {
           name: def.name,
           ...(def.aliases?.length ? {aliases: [...def.aliases]} : {}),
           description: def.description,
-          schema: {},
           argSpecs: extractArgSpecsFromSchema(def.schema),
           modulePath: entry.modulePath,
           handlerName: entry.handlerName,

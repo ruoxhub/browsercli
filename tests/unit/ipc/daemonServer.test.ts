@@ -118,7 +118,6 @@ function stubMeta(name: string): ToolMeta {
   return {
     name,
     description: '',
-    schema: {},
     argSpecs: {},
     modulePath: './stub.js',
     handlerName: 'stub',
@@ -254,8 +253,8 @@ describe('daemonServer', () => {
           './stub.js:stub': defineStatelessTool({
             name: 'echo',
             description: '',
-            annotations: {category: ToolCategory.PAGES, readOnlyHint: true},
             schema: {},
+            annotations: {category: ToolCategory.PAGES, readOnlyHint: true},
             handler: async () => undefined,
           }),
         },

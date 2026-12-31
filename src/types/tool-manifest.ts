@@ -118,8 +118,6 @@ export interface ToolMeta {
   name: string;
   aliases?: string[];
   description: string;
-  /** 简化类型映射 (key → 'string'|'number'|'boolean'|'string[]') */
-  schema: Record<string, string>;
   /** 丰富的参数规格（含 required / enum / defaultValue / description） */
   argSpecs: ToolArgSpecMap;
   modulePath: string;

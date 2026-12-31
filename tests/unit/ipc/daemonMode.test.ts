@@ -298,7 +298,6 @@ describe('subscribeToolInvokeEvents', () => {
       ({
         name,
         description: '',
-        schema: {},
         argSpecs: {},
         modulePath: fixtureModulePath,
         handlerName,

@@ -308,7 +308,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     const probeMeta: ToolMeta = {
       name: 'page_probe_isolation',
       description: 'Probe',
-      schema: {pageId: 'string'},
+
       argSpecs: {
         pageId: {type: 'string', required: false, description: 'pageId'},
       },
@@ -390,7 +390,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     const slowMeta: ToolMeta = {
       name: 'slow_page_probe',
       description: 'Slow',
-      schema: {pageId: 'string'},
+
       argSpecs: {
         pageId: {type: 'string', required: false, description: 'pageId'},
       },
