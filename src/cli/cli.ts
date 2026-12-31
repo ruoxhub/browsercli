@@ -35,7 +35,6 @@ import {
 import {
   buildCommandPatterns,
   buildToolCommand,
-  getToolArgSpec,
   isSyntheticPositionalSlot,
   shieldLiteralArgs,
   type CommandArgSpec,
@@ -60,8 +59,12 @@ import {
   serializeStartFlags,
   START_YARGS_OPTIONS,
 } from './startOptions.js';
+import {
+  addToolControlOptions,
+  extractControlFlags,
+} from './toolControlFlags.js';
 import {CliError, invokeTool, resolveOutputFormat} from './toolInvoke.js';
-import {loadStaticToolsManifest} from './tools-manifest-loader.js';
+import {ToolManifestIndex} from './ToolManifestIndex.js';
 import type {BrowserConnectOptions, BrowserConnectionStatus} from './types.js';
 
 const RESERVED_COMMANDS = new Set([
@@ -158,37 +161,6 @@ async function connectBrowserWithRetry(
   }
 }
 
-function addToolControlOptions(y: ReturnType<typeof yargs>) {
-  return y
-    .option('output-format', {
-      choices: ['toon', 'md', 'json'] as const,
-      describe: '输出格式（默认 toon；可选 md 紧凑 Markdown / json 原始结构）',
-    })
-    .option('json', {type: 'boolean', describe: '等价于 --output-format json'})
-    .option('toon', {type: 'boolean', describe: '等价于 --output-format toon'})
-    .option('data', {type: 'string', describe: '直接以 JSON 对象传参'})
-    .option('file', {type: 'string', describe: '从 .json 或 .js 文件加载参数'})
-    .option('stdin', {type: 'boolean', describe: '从标准输入读取 JSON 参数'})
-    .option('watch', {type: 'boolean', describe: '实时流式打印执行期间事件'});
-}
-
-function extractControlFlags(argv: Record<string, unknown>) {
-  return {
-    file: typeof argv.file === 'string' ? argv.file : undefined,
-    data: typeof argv.data === 'string' ? argv.data : undefined,
-    stdin: argv.stdin === true,
-    watch: argv.watch === true,
-    json: argv.json === true,
-    toon: argv.toon === true,
-    outputFormat:
-      typeof argv.outputFormat === 'string'
-        ? argv.outputFormat
-        : typeof argv['output-format'] === 'string'
-          ? argv['output-format']
-          : undefined,
-  };
-}
-
 export async function runCli(
   rawArgv: readonly string[] = process.argv.slice(2),
   deps: CliDeps = {},
@@ -199,26 +171,11 @@ export async function runCli(
   const daemonDir = deps.daemonDir ?? computeClientInfo().daemonDir;
   let exitCode = 0;
 
-  const tools = deps.tools ?? loadStaticToolsManifest()?.tools ?? [];
-  const toolSpecByCommand = new Map<string, CommandArgSpec>();
-  for (const tool of tools) {
-    if (RESERVED_COMMANDS.has(tool.name)) continue;
-    const spec = getToolArgSpec(tool.name, tool.argSpecs);
-    const names = [
-      tool.name,
-      tool.name.replaceAll('_', '-'),
-      ...(tool.aliases ?? []),
-      ...(tool.aliases ?? []).map(a => a.replaceAll('_', '-')),
-    ];
-    for (const name of names) {
-      if (!RESERVED_COMMANDS.has(name) && !toolSpecByCommand.has(name)) {
-        toolSpecByCommand.set(name, spec);
-      }
-    }
-  }
+  const manifestIndex = ToolManifestIndex.fromDepsOrStatic(deps.tools);
+  const tools = manifestIndex.list();
 
   const {argv: cliArgs, restore} = preprocessArgv(rawArgv, name =>
-    toolSpecByCommand.get(name),
+    manifestIndex.getCommandArgSpec(name),
   );
   const config = loadCliConfig();
   const makeConnect = (session: string, spawnFlags: string[] = []) =>
@@ -684,6 +641,7 @@ export async function runCli(
             controlFlags: extractControlFlags(restoredFlags),
             defaultOutputFormat: config.outputFormat,
             connect: makeConnect(session),
+            manifestIndex,
           });
           stdout(res.rendered);
         } catch (err) {
@@ -697,7 +655,7 @@ export async function runCli(
   y.command(
     '*',
     false,
-    b => b.strict(false),
+    b => addToolControlOptions(b).strict(false),
     async argv => {
       try {
         const args = argv._.map(v => String(restore(v)));
@@ -720,6 +678,7 @@ export async function runCli(
           controlFlags: extractControlFlags(restoredFlags),
           defaultOutputFormat: config.outputFormat,
           connect: makeConnect(String(argv.session)),
+          manifestIndex,
         });
         stdout(res.rendered);
       } catch (err) {
