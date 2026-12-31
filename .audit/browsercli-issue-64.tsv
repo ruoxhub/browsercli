@@ -13,3 +13,10 @@ render_probe	BLOCKED	No isolated-world or anti-detection probe added
 includeSecrets	BLOCKED	Secret originals cannot be requested
 bounce-fix	DONE	Allowlisted attribute values now pass marker detection; class=session-token and title=csrf-secret-value return [REDACTED]
 self-proof-bounce	DONE	Real Chromium regression passes; typecheck, check-format, git diff --check and npm run verify pass
+start	DONE	PR #65 / Issue #64 owner authorization minimal test-only assertion task started on ruoxhub/feat-issue-64-t3
+plan	DONE	Edit only tests/e2e/tier1/tools-browser-dom-input.test.ts and append audit evidence; no production code or deferred owner items
+implement	DONE	Added explicit classMarker and titleMarker [REDACTED] assertions from read_dom row values
+self-proof	DONE	Red Check exit 1 on intentionally exposed expected value; Break Check targeted browser suite exit 0; npm run verify exit 0; check-format exit 0; git diff --check exit 0
+retro	DONE	Review confirmed the two assertions exercise allowlisted class/title marker redaction and preserve existing broad redaction/public checks
+handoff-verifier	DONE	Commit and push evidence will include commit SHA, head SHA, PR #65 and CI state
+finish	DONE	Implementation and local verification complete; no Not run checks beyond remote CI pending status

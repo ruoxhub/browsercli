@@ -96,6 +96,11 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
           {key: 'all', type: 'text'},
         ],
       });
+      const readValues = (
+        read.rows as Array<{values: Record<string, unknown>}>
+      )[0].values;
+      assert.equal(readValues.classMarker, '[REDACTED]');
+      assert.equal(readValues.titleMarker, '[REDACTED]');
       assert.match(JSON.stringify(read), /REDACTED/);
       assert.match(JSON.stringify(read), /public/);
       await data('extract_data', {mode: 'discover'});
