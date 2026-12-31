@@ -27,7 +27,6 @@ import {
   formatSnapshotSavedFile,
 } from '../formatters/snapshotFormatter.js';
 import {formatWasmEnvelope} from '../formatters/wasmFormatter.js';
-import {formatScreencastStopEnvelope} from '../formatters/ScreencastFormatter.js';
 import {
   formatWebSocketAnalysisEnvelope,
   formatWebSocketConnectionsEnvelope,

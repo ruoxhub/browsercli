@@ -29,6 +29,7 @@ import type {
 
 import {
   PageScreenRecorder,
+  type PageDisposeReason,
   startCdpScreenRecording,
   type PageScreenRecorderState,
   type ScreenRecordingHandle,
@@ -825,9 +826,7 @@ export class BrowserPage implements ContextPage {
 
   // ─── 统一释放 ───────────────────────────────────────
 
-  async dispose(
-    reason: import('../modules/browser/CdpScreenRecording.js').PageDisposeReason = 'page_disposed',
-  ): Promise<void> {
+  async dispose(reason: PageDisposeReason = 'page_disposed'): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
 

@@ -439,12 +439,25 @@ describe('screencast tools', () => {
   });
 
   describe('CdpScreenRecording & BrowserPage lifecycle', () => {
-    it('requires window-capable Chrome and never falls back to a page recording', async () => {
-      for (const [product, userAgent] of [
-        ['Chrome/158.0', 'Chrome'],
-        ['Chrome/159.0', 'HeadlessChrome/159.0'],
-        ['Chrome/159.0', 'Chrome'],
-      ]) {
+    it('wraps unsupported browserWindow Chrome errors through the recorder seam', async () => {
+      const dir = await makeTempDir();
+      for (const [product, userAgent, expected] of [
+        [
+          'Chrome/158.0',
+          'Chrome',
+          'browserWindow recording failed: browserWindow requires headed Chrome 159 or later.',
+        ],
+        [
+          'Chrome/159.0',
+          'HeadlessChrome/159.0',
+          'browserWindow recording failed: browserWindow requires headed Chrome 159 or later.',
+        ],
+        [
+          'Chrome/159.0',
+          'Chrome',
+          "browserWindow recording failed: Protocol error (Page.startScreenRecording): 'Page.startScreenRecording' wasn't found",
+        ],
+      ] as const) {
         let captureArea: unknown;
         const session = {
           async send(method: string, params?: Record<string, unknown>) {
@@ -460,12 +473,20 @@ describe('screencast tools', () => {
         const page = {
           context: () => ({newCDPSession: async () => session}),
         } as unknown as Page;
+        const recorder = new PageScreenRecorder(page, {
+          getPixelSize: async () => ({maxWidth: 1600, maxHeight: 1200}),
+          startRecording: (rawPage, options) =>
+            startCdpScreenRecording(rawPage, options),
+        });
         await assert.rejects(
-          startCdpScreenRecording(page, {
-            path: 'window.mp4',
+          recorder.start({
+            filePath: path.join(
+              dir,
+              `window-${product.replaceAll('/', '-')}-${userAgent.replaceAll('/', '-')}.mp4`,
+            ),
             browserWindow: true,
           }),
-          /browserWindow/,
+          new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
         );
         assert.equal(
           captureArea,
