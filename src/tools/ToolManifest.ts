@@ -161,23 +161,10 @@ export class ToolManifest {
     return this.metas.length;
   }
 }
-const defaultManifest = ToolManifest.default();
-export function ensureManifest(): void {}
-export function getManifestMeta(name: string): ToolMeta | undefined {
-  return defaultManifest.get(name);
-}
-export async function getManifestMetaAsync(
-  name: string,
-): Promise<ToolMeta | undefined> {
-  return defaultManifest.get(name);
-}
-export function listManifestMeta(): readonly ToolMeta[] {
-  return defaultManifest.list();
-}
 export async function loadManifestMeta(
   entry: ToolRegistryEntry,
 ): Promise<ToolMeta | null> {
-  const meta = defaultManifest
+  const meta = ToolManifest.default()
     .list()
     .find(
       item =>

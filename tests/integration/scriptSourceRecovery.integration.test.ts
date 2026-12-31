@@ -15,7 +15,7 @@ import {after, before, describe, it} from 'node:test';
 import {chromium, type Browser, type Page} from 'patchright';
 
 import type {ScriptInfo} from '../../src/modules/debugger/ScriptManager.js';
-import {ensureManifest, getManifestMeta} from '../../src/tools/ToolManifest.js';
+import {ToolManifest} from '../../src/tools/ToolManifest.js';
 import {SessionContext} from '../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../src/worker/ToolExecutor.js';
 
@@ -157,9 +157,8 @@ describe(
       const manager = await session
         .getOrCreateBrowserPage(page)
         .ensureDebugger();
-      await ensureManifest();
       const executor = new ToolExecutor({session});
-      const meta = getManifestMeta('get_script_source')!;
+      const meta = ToolManifest.default().get('get_script_source')!;
       async function callGetScriptSource(params: Record<string, unknown>) {
         const result = (await executor.execute(meta, {pageId, ...params})) as {
           structuredContent: ToolResult;

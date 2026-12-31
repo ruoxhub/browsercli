@@ -21,6 +21,10 @@ import {
   sanitizeTerminalText,
   stringifySafeJson,
 } from '../utils/terminalSanitizer.js';
+import {
+  coerceToolArgValue,
+  coerceUntypedCliValue,
+} from '../utils/toolArgCoercion.js';
 
 import {applyPositionalArgs} from './cliCommands.js';
 import type {DaemonLike} from './daemonClient.js';
@@ -31,7 +35,6 @@ import {
   type OutputFormat,
 } from './formatResponse.js';
 import {loadStaticToolsManifest} from './tools-manifest-loader.js';
-import {coerceToolArgValue, coerceUntypedCliValue} from '../utils/toolArgCoercion.js';
 
 export class CliError extends Error {
   constructor(

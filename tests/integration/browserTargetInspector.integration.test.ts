@@ -15,7 +15,7 @@ import {chromium, type Browser, type Page} from 'patchright';
 import {BrowserTargetInspector} from '../../src/modules/browser/BrowserTargetInspector.js';
 import {ServiceWorkerHistory} from '../../src/modules/browser/ServiceWorkerHistory.js';
 import {ServiceWorkerMonitor} from '../../src/modules/browser/ServiceWorkerMonitor.js';
-import {ensureManifest, getManifestMeta} from '../../src/tools/ToolManifest.js';
+import {ToolManifest} from '../../src/tools/ToolManifest.js';
 import {ToolExecutor} from '../../src/worker/ToolExecutor.js';
 import {startIsolatedBrowserSession} from '../e2e/helpers/browserFixture.js';
 import {runCli, runCliJson} from '../e2e/helpers/cliRunner.js';
@@ -323,10 +323,9 @@ describe(
       assert.ok(worker);
       await client.close();
       await session.syncPages();
-      await ensureManifest();
       const executor = new ToolExecutor({session});
       const query = () =>
-        executor.execute(getManifestMeta('list_console_messages'), {
+        executor.execute(ToolManifest.default().get('list_console_messages'), {
           serviceWorkerId: worker.serviceWorkerId,
         });
       assert.equal(session.getSelectedBrowserPage(), null);

@@ -13,7 +13,7 @@ const REPO_ROOT = process.cwd();
 const TOOLS_ROOT = path.join(REPO_ROOT, 'src/tools');
 const GENERATED_INDEX_PATH = path.join(TOOLS_ROOT, 'generated-tools-index.ts');
 
-const DOMAIN_DESCRIPTIONS: Record<string, string> = {
+const _DOMAIN_DESCRIPTIONS: Record<string, string> = {
   'anti-debug': 'Anti-debugging detection and bypass tools.',
   collector: 'Code and script collection tools.',
   console: 'Browser console inspection tools.',
@@ -134,7 +134,7 @@ function renderToolEntry(entry: ToolEntry, indent = '    '): string {
   ].join('\n');
 }
 
-function renderManifest(manifest: DomainManifest): string {
+function _renderManifest(manifest: DomainManifest): string {
   const tools = manifest.tools
     .map(entry => `${renderToolEntry(entry)},`)
     .join('\n');
@@ -244,7 +244,7 @@ function toManifestIdentifier(domain: string): string {
   return `${domain.replace(/[^a-zA-Z0-9]+(.)/g, (_, char: string) => char.toUpperCase())}Manifest`;
 }
 
-async function writeDomainManifests(
+async function _writeDomainManifests(
   grouped: Map<string, ToolEntry[]>,
 ): Promise<DomainManifest[]> {
   const manifests: DomainManifest[] = [];
@@ -254,7 +254,7 @@ async function writeDomainManifests(
   )) {
     const manifest: DomainManifest = {
       name: domain,
-      description: DOMAIN_DESCRIPTIONS[domain] ?? `${domain} tools.`,
+      description: _DOMAIN_DESCRIPTIONS[domain] ?? `${domain} tools.`,
       tools,
     };
     const manifestPath = path.join(TOOLS_ROOT, domain, 'manifest.ts');
@@ -314,8 +314,7 @@ async function readDomainManifests(): Promise<LoadedDomainManifest[]> {
 }
 
 async function main(): Promise<void> {
-  let manifests = await readDomainManifests();
-
+  const manifests = await readDomainManifests();
 
   await writeFile(
     GENERATED_INDEX_PATH,

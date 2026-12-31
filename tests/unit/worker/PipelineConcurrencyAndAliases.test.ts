@@ -4,10 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  createFakeBrowserPage,
-  createSessionWithFakePage,
-} from '../helpers/fakeBrowserFixtures.js';
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
@@ -18,15 +14,15 @@ import {
   defineTool,
   type AnyToolDefinition,
 } from '../../../src/tools/ToolDefinition.js';
-import {
-  ensureManifest,
-  getManifestMeta,
-  getManifestMetaAsync,
-  type ToolMeta,
-} from '../../../src/tools/ToolManifest.js';
+import {ToolManifest} from '../../../src/tools/ToolManifest.js';
+import {type ToolMeta} from '../../../src/tools/ToolManifest.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
-import {SessionContext} from '../../../src/worker/SessionContext.js';
+import type {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
+import {
+  createFakeBrowserPage,
+  createSessionWithFakePage,
+} from '../helpers/fakeBrowserFixtures.js';
 
 const MODULE_PATH = './pipeline-test-fixtures.js';
 
@@ -168,23 +164,22 @@ describe('ToolExecutor concurrency, dialog blocking & tool aliases', () => {
   });
 
   it('indexes chrome-devtools-mcp compatible debugger aliases in ToolManifest', async () => {
-    await ensureManifest();
-    assert.equal(getManifestMeta('debugger_pause')?.name, 'pause');
-    assert.equal(getManifestMeta('debugger_resume')?.name, 'resume');
+    assert.equal(ToolManifest.default().get('debugger_pause')?.name, 'pause');
+    assert.equal(ToolManifest.default().get('debugger_resume')?.name, 'resume');
     assert.equal(
-      getManifestMeta('debugger_evaluate')?.name,
+      ToolManifest.default().get('debugger_evaluate')?.name,
       'evaluate_on_callframe',
     );
     assert.equal(
-      getManifestMeta('debugger_get_paused_state')?.name,
+      ToolManifest.default().get('debugger_get_paused_state')?.name,
       'get_paused_info',
     );
     assert.equal(
-      getManifestMeta('debugger_get_object_properties')?.name,
+      ToolManifest.default().get('debugger_get_object_properties')?.name,
       'inspect_object',
     );
     assert.equal(
-      (await getManifestMetaAsync('debugger_set_breakpoint'))?.name,
+      (await ToolManifest.default().get('debugger_set_breakpoint'))?.name,
       'set_breakpoint',
     );
   });
