@@ -840,6 +840,8 @@ export class BrowserPage implements ContextPage {
     }
     this.dialog = undefined;
     this.selectedFrame = null;
+    this.hookStore.clear();
+    this.healthTracker.clear(this.id);
 
     if (this.screenRecorder) {
       const {recorder, timer} = this.screenRecorder;
@@ -867,7 +869,5 @@ export class BrowserPage implements ContextPage {
     }
 
     await this.disposeDebugger();
-    this.hookStore.clear();
-    this.healthTracker.clear(this.id);
   }
 }
