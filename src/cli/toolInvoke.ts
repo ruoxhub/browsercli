@@ -69,6 +69,7 @@ export interface InvokeToolInput {
   onStream?: (line: string) => void;
   onWarn?: (line: string) => void;
   manifestIndex?: ToolManifestIndex;
+  manifestIsInjected?: boolean;
 }
 
 export interface InvokeToolOutput {
@@ -387,6 +388,7 @@ export async function invokeTool(
     onStream,
     onWarn,
     manifestIndex,
+    manifestIsInjected = false,
   } = input;
   if (!toolName) {
     throw new CliError('缺少工具名称', 'VALIDATION_ERROR', [
@@ -417,9 +419,17 @@ export async function invokeTool(
   }
   let candidate = resolved.kind === 'matched' ? resolved.tool : undefined;
 
+  if (!candidate && manifestIsInjected) {
+    throw new CliError(
+      '未知工具：' + toolName,
+      'UNKNOWN_TOOL',
+      resolved.kind === 'not_found' ? resolved.suggestions : undefined,
+    );
+  }
+
   const client = await connect();
   try {
-    if (!candidate && !manifestIndex) {
+    if (!candidate) {
       const listed = await client.request<{tools?: unknown[]}>('tools.list');
       const allTools = (
         Array.isArray(listed) ? listed : (listed?.tools ?? [])

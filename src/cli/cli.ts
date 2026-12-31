@@ -642,6 +642,7 @@ export async function runCli(
             defaultOutputFormat: config.outputFormat,
             connect: makeConnect(session),
             manifestIndex,
+            manifestIsInjected: deps.tools !== undefined,
           });
           stdout(res.rendered);
         } catch (err) {
@@ -679,6 +680,7 @@ export async function runCli(
           defaultOutputFormat: config.outputFormat,
           connect: makeConnect(String(argv.session)),
           manifestIndex,
+          manifestIsInjected: deps.tools !== undefined,
         });
         stdout(res.rendered);
       } catch (err) {
