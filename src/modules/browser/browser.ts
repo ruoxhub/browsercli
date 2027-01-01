@@ -22,6 +22,7 @@ import {
   type StealthInjectionOptions,
 } from '../stealth/index.js';
 
+import {findForegroundPage} from './BackgroundPage.js';
 import {
   detectAllBrowsers,
   launchBrowserProcess as spawnBrowserProcess,
@@ -380,7 +381,8 @@ export class BrowserManager {
     const pages = this.context.pages();
     if (pages.length === 0) return;
 
-    const page = pages[0];
+    const page = await findForegroundPage(pages);
+    if (!page) return;
     this.trackCurrentPage(page);
 
     try {

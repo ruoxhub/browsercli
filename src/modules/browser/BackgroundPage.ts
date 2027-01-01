@@ -23,6 +23,51 @@ export function readPageFocus(page: Page) {
   }));
 }
 
+async function probeFocus(page: Page, withoutEmulation = false) {
+  try {
+    if (!withoutEmulation)
+      return await withTimeout(readPageFocus(page), 500, 'focus probe');
+    // Patchright 默认模拟焦点，多页同时聚焦时短暂读取真实状态，不切换标签页。
+    return await withCdpSession(page, async client => {
+      await client.send('Emulation.setFocusEmulationEnabled', {enabled: false});
+      try {
+        return await withTimeout(readPageFocus(page), 500, 'focus probe');
+      } finally {
+        await client.send('Emulation.setFocusEmulationEnabled', {
+          enabled: true,
+        });
+      }
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+export async function findForegroundPage(
+  pages: Page[],
+): Promise<Page | undefined> {
+  if (pages.length < 2) return pages[0];
+  const states = await Promise.all(pages.map(page => probeFocus(page)));
+  const focused = () =>
+    pages.filter((page, i) => !page.isClosed() && states[i]?.hasFocus);
+  if (focused().length > 1) {
+    await Promise.all(
+      pages.map(async (page, i) => {
+        if (states[i]?.hasFocus)
+          states[i] = (await probeFocus(page, true)) ?? states[i];
+      }),
+    );
+  }
+  const candidates = focused();
+  if (candidates.length === 1) return candidates[0];
+  const visible = pages.filter(
+    (page, i) => !page.isClosed() && states[i]?.visibilityState === 'visible',
+  );
+  return visible.length === 1
+    ? visible[0]
+    : pages.find(page => !page.isClosed());
+}
+
 async function nativeBackgroundPage(
   context: BrowserContext,
 ): Promise<Page | undefined> {
@@ -74,24 +119,11 @@ export async function createBackgroundPage(
     return {page: await context.newPage(), backgroundMode: 'firstPage'};
   const native = await nativeBackgroundPage(context);
   if (native) return {page: native, backgroundMode: 'native'};
-  const focused = await Promise.all(
-    pages.map(async page => {
-      try {
-        return await withTimeout(
-          readPageFocus(page).then(
-            ({visibilityState, hasFocus}) =>
-              visibilityState === 'visible' && hasFocus,
-          ),
-          500,
-          'focus probe',
-        );
-      } catch {
-        return false;
-      }
-    }),
-  );
+  const states = await Promise.all(pages.map(page => probeFocus(page)));
   // Focus emulation may report multiple focused pages. Prefer the last known foreground tab.
-  const candidates = pages.filter((_, i) => focused[i]);
+  const candidates = pages.filter(
+    (_, i) => states[i]?.visibilityState === 'visible' && states[i]?.hasFocus,
+  );
   const previous =
     candidates.length === 1
       ? candidates[0]

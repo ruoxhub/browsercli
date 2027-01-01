@@ -92,6 +92,65 @@ function createFakePage(initialUrl: string) {
 }
 
 describe('pageId multi-tab routing across browsercli tools', () => {
+  it('selects the foreground tab on attach and rechecks only after selection closes', async () => {
+    let focused = 2;
+    let probes = 0;
+    const pages = [0, 1, 2].map(index =>
+      createFakeBrowserPage({
+        evaluate: async () => {
+          probes++;
+          return {hasFocus: index === focused, visibilityState: 'visible'};
+        },
+      }),
+    );
+    const {session} = await createConnectedSession({
+      config: {browserURL: 'http://localhost:9222'},
+      pages: () => pages,
+    });
+    try {
+      const executor = new ToolExecutor({session});
+      const list = ToolManifest.default().get('list_pages')!;
+      assert.equal(session.getSelectedPage(), pages[2]);
+      const initialProbes = probes;
+      focused = 1;
+      await executor.execute(list, {});
+      assert.equal(probes, initialProbes);
+      assert.equal(session.getSelectedPage(), pages[2]);
+      await pages[2].close();
+      await executor.execute(list, {});
+      assert.equal(session.getSelectedPage(), pages[1]);
+      await pages[1].close();
+      await pages[0].close();
+      await assert.rejects(
+        executor.execute(ToolManifest.default().get('navigate_page')!, {
+          type: 'reload',
+        }),
+        {code: ErrorCodes.PAGE_REQUIRED},
+      );
+    } finally {
+      await session.dispose();
+    }
+  });
+
+  it('falls back to a unique visible page and then the first live page', async () => {
+    const pages = ['hidden', 'visible', 'hidden'].map(visibilityState =>
+      createFakeBrowserPage({
+        evaluate: async () => ({hasFocus: false, visibilityState}),
+      }),
+    );
+    const {session} = await createConnectedSession({
+      config: {autoConnect: true},
+      pages: () => pages,
+    });
+    try {
+      assert.equal(session.getSelectedPage(), pages[1]);
+      await session.closePage({pageId: session.getPageId(pages[1])});
+      assert.equal(session.getSelectedPage(), pages[0]);
+    } finally {
+      await session.dispose();
+    }
+  });
+
   it('assigns explicit scope to all 107 tools and exposes optional pageId on every page-scoped tool', async () => {
     const manifest = loadStaticToolsManifest();
     assert.ok(manifest, 'tools-manifest.json must exist');

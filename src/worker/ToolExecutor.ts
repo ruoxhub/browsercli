@@ -153,9 +153,12 @@ export class ToolExecutor {
             ? String(rawPageId).trim()
             : undefined;
 
+        if (!workerId && !explicitPageId && tool.scope !== 'stateless') {
+          await this.session.syncPages();
+        }
         const targetPage = workerId
           ? undefined
-          : this.resolveTargetPage(toolName, tool, meta, explicitPageId);
+          : this.resolveTargetPage(toolName, meta, explicitPageId);
 
         this.prerequisiteChecker.check(
           toolName,
@@ -239,7 +242,6 @@ export class ToolExecutor {
 
   private resolveTargetPage(
     toolName: string,
-    tool: AnyToolDefinition,
     meta: ToolMeta,
     explicitPageId?: string,
   ): BrowserPage | undefined {
@@ -267,10 +269,6 @@ export class ToolExecutor {
           },
         );
       }
-    }
-    if (isPageToolDefinition(tool)) {
-      this.session.getPages();
-      return this.session.getSelectedBrowserPage() ?? undefined;
     }
     return this.session.getSelectedBrowserPage() ?? undefined;
   }

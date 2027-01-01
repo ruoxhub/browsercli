@@ -171,16 +171,18 @@ describe('browser.ts mocked', () => {
     }, /Use --isolated/);
   });
 
-  it('connectToRemoteBrowser handles success and failure', async () => {
+  it('connectToRemoteBrowser handles success and failure', async t => {
     const manager = new BrowserManager({
-      remoteDebuggingUrl: 'http://127.0.0.1:9222',
+      remoteDebuggingUrl: 'ws://127.0.0.1:9222/devtools/browser/test',
       wsHeaders: {Authorization: 'x'},
       isolated: true,
       headless: true,
     });
 
+    t.after(() => manager.close());
     const browser: BrowserLike = {
       connected: true,
+      isConnected: () => true,
       on: () => undefined,
       pages: async () => [],
       contexts: () => [{pages: () => []}],
@@ -205,7 +207,7 @@ describe('browser.ts mocked', () => {
 
   it('starts crash recovery when the remote socket closes during handler registration', async () => {
     const manager = new BrowserManager({
-      browserURL: 'http://127.0.0.1:9222',
+      wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/test',
       isolated: true,
       headless: true,
     }) as unknown as BrowserManagerLike & {
@@ -234,13 +236,14 @@ describe('browser.ts mocked', () => {
     await (manager as unknown as BrowserManager).close();
   });
 
-  it('connectToRemoteBrowser creates an isolated context when newContext is available', async () => {
+  it('connectToRemoteBrowser creates an isolated context when newContext is available', async t => {
     const manager = new BrowserManager({
-      browserURL: 'http://127.0.0.1:9222',
+      wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/test',
       isolated: true,
       headless: true,
     });
 
+    t.after(() => manager.close());
     const defaultContext = {pages: () => [], tag: 'default'};
     const isolatedContext = {pages: () => [], tag: 'isolated'};
     let newContextCalls = 0;

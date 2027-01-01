@@ -144,6 +144,15 @@ describe('SessionContext browser connection lifecycle', () => {
   });
 
   it('compares browser target configurations accurately', () => {
+    for (const target of [
+      {browserURL: 'http://localhost:9222'},
+      {wsEndpoint: 'ws://localhost:9222'},
+    ]) {
+      assert.equal(
+        isSameBrowserTarget(target, {...target, isolated: true}),
+        false,
+      );
+    }
     assert.equal(
       isSameBrowserTarget(
         {browserURL: 'http://127.0.0.1:9222'},

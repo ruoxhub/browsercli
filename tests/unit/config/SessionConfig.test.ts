@@ -522,6 +522,42 @@ describe('SessionConfig (deep module interface)', () => {
   });
 
   describe('Runtime browser patch & hot-reload semantics', () => {
+    it('does not carry local isolation defaults into an existing browser', () => {
+      for (const target of [
+        {browserURL: 'http://127.0.0.1:9222'},
+        {wsEndpoint: 'ws://127.0.0.1:9222/devtools/browser/test'},
+        {autoConnect: true},
+      ]) {
+        const cfg = SessionConfig.create({cliArgs: {viaCli: true}, env: {}});
+        const preview = cfg.previewBrowserPatch(target);
+        assert.equal(cfg.toBrowserManagerConfig().isolated, true);
+        assert.equal(preview.config.isolated, false);
+        preview.commit();
+        assert.equal(cfg.toBrowserManagerConfig().isolated, false);
+        assert.equal(
+          cfg.previewBrowserPatch({channel: 'stable'}).config.isolated,
+          true,
+        );
+      }
+    });
+
+    it('preserves explicit isolation when attaching and accepts an explicit override', () => {
+      const cfg = SessionConfig.create({
+        cliArgs: {viaCli: true},
+        fileArgs: {browser: {isolated: true}},
+        env: {},
+      });
+      const preview = cfg.previewBrowserPatch({
+        browserURL: 'http://127.0.0.1:9222',
+      });
+      assert.equal(preview.config.isolated, true);
+      preview.commit();
+      assert.equal(
+        cfg.previewBrowserPatch({isolated: false}).config.isolated,
+        false,
+      );
+    });
+
     it('previewBrowserPatch isolates uncommitted state, commits cleanly, and survives reloadable hot-reload', () => {
       const cfg = SessionConfig.create({
         cliArgs: {screenshotFormat: 'jpeg'},

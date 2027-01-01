@@ -25,6 +25,7 @@ import type {Browser, BrowserContext, Frame, Page} from 'patchright';
 import {SessionConfig} from '../config/SessionConfig.js';
 import {
   createBackgroundPage,
+  findForegroundPage,
   type CreatedPage,
 } from '../modules/browser/BackgroundPage.js';
 import {
@@ -143,6 +144,7 @@ export class SessionContext {
   /** 本会话通过 newPage 新建的页面：dispose 时只关闭这些页面，不碰接入浏览器里的用户标签页。 */
   private readonly _createdPages = new Set<Page>();
   private _selectedPage: BrowserPage | null = null;
+  private foregroundProbe?: Promise<Page | undefined>;
   private lastForeground?: Page;
   private _detachedSelectedFrame: Frame | null = null;
   private _nextPageId = 1;
@@ -230,7 +232,8 @@ export class SessionContext {
       throw new Error('SessionContext 已销毁，无法重新初始化');
     }
     await this.syncPages();
-    this.syncBrowserState();
+    const context = this.getContext();
+    if (context) this.startCollectors(context);
     await this.listServiceWorkers();
   }
 
@@ -291,20 +294,6 @@ export class SessionContext {
     this._collectors.network.dispose();
     this._collectors.console.dispose();
     this._collectors.ws.dispose();
-  }
-
-  private syncBrowserState(): void {
-    const context = this.getContext();
-    if (context) {
-      this.startCollectors(context);
-    }
-
-    if (!this._selectedPage) {
-      const currentPage = this._connection.getAdapter()?.getCurrentPage();
-      if (currentPage && !currentPage.isClosed()) {
-        this._selectedPage = this.getOrCreateBrowserPage(currentPage);
-      }
-    }
   }
 
   async dispose(): Promise<void> {
@@ -426,7 +415,7 @@ export class SessionContext {
     const result = await this._connection.connect(config, options);
     // 远程自动连接可能早于 CLI 的 viewport 补丁，复用连接时按页面实际尺寸同步。
     if (result.mode !== 'launch' && config.viewport) {
-      const page = this.getContext()?.pages()[0];
+      const page = this.getSelectedPage();
       const current = page?.viewportSize();
       const {width, height} = config.viewport;
       if (page && (current?.width !== width || current.height !== height)) {
@@ -556,6 +545,22 @@ export class SessionContext {
   async syncPages(): Promise<Page[]> {
     const context = this._context;
     if (context) {
+      const pages = this.getPages();
+      if (this._selectedPage || !pages.length) return pages;
+      // 并发工具共用同一次探测，避免相互干扰焦点模拟。
+      const probe = (this.foregroundProbe ??= findForegroundPage(pages));
+      const page = await probe;
+      if (this.foregroundProbe === probe) this.foregroundProbe = undefined;
+      // 探测期间可能切换连接、显式选页或关页，不能覆盖更新的选择。
+      if (
+        this._context === context &&
+        !this._selectedPage &&
+        page &&
+        !page.isClosed()
+      ) {
+        this.setSelectedPage(page);
+        this._connection.getAdapter()?.setCurrentPage(page);
+      }
       return this.getPages();
     }
     const browser = this.getBrowser();
@@ -674,12 +679,9 @@ export class SessionContext {
     if (this._selectedPage && !this._selectedPage.isClosed()) {
       return this._selectedPage.rawPage;
     }
-    const pages = this.getPages();
-    const activePage = pages.find(p => !p.isClosed()) ?? null;
-    if (activePage) {
-      this._selectedPage = this.getOrCreateBrowserPage(activePage);
-      return activePage;
-    }
+    await this.syncPages();
+    const activePage = this.getSelectedPage();
+    if (activePage) return activePage;
     throw new Error('没有可用的页面');
   }
 
@@ -970,11 +972,19 @@ export class SessionContext {
     this._pagesList = activePages;
 
     if (!this._selectedPage || !activeSet.has(this._selectedPage.rawPage)) {
-      const firstAvailable = activePages[0];
-      if (firstAvailable) {
-        this.setSelectedPage(firstAvailable);
+      const adapter = this._connection.getAdapter();
+      const current = adapter?.getCurrentPage();
+      // 接入已有浏览器且有多个候选时，留给 syncPages 异步识别前台页。
+      if (current && activeSet.has(current)) {
+        this.setSelectedPage(current);
+      } else if (
+        activePages.length > 1 &&
+        adapter &&
+        getBrowserConnectionMode(adapter.getConfig()) !== 'launch'
+      ) {
+        this.setSelectedPage(null);
       } else {
-        this._selectedPage = null;
+        this.setSelectedPage(activePages[0] ?? null);
       }
     }
     return this._pagesList;
@@ -996,6 +1006,7 @@ export class SessionContext {
     this._browserPages = new WeakMap();
     this._browserPagesById.clear();
     this._pagesList = [];
+    this.foregroundProbe = undefined;
     this.lastForeground = undefined;
     this._selectedPage = null;
   }

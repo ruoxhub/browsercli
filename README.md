@@ -143,6 +143,10 @@ browsercli start --channel chrome --headless
 browsercli start --cloak
 ```
 
+连接已有浏览器时，默认复用原有上下文和前台标签页，不额外开窗。工具会保持选中页，直到你调用 `select_page`、在前台新建页面或关闭选中页。单次调用可用 `--pageId` 指定其他页面。连接时和选中页关闭后，依次选择唯一聚焦页、唯一可见页或第一个可用页。没有页面时，请用 `new_page` 显式创建。
+
+默认的 `new_page` 与已有页面共享同一上下文。如需隔离，可在连接时指定 `--isolated`，或在新建页面时指定 `--isolatedContext <名称>`。
+
 #### 查看运行状态 (`browsercli status`)
 
 ```bash

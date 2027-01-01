@@ -1139,10 +1139,30 @@ export class SessionConfig implements ReadonlySessionConfig {
   }
 
   toBrowserManagerConfig(): BrowserManagerConfig {
-    return applyBrowserPatchToManagerConfig(
+    return this.resolveBrowserManagerConfig(this.#browserPatch);
+  }
+
+  private resolveBrowserManagerConfig(
+    patch?: BrowserConfig,
+  ): BrowserManagerConfig {
+    const config = applyBrowserPatchToManagerConfig(
       deriveBrowserManagerConfig(this.#resolved),
-      this.#browserPatch,
+      patch,
     );
+    // 本地启动的默认隔离只适用于 launch，运行时切换目标后只沿用显式设置。
+    if (
+      config.browserURL ||
+      config.wsEndpoint ||
+      config.autoConnect ||
+      config.remoteDebuggingUrl
+    ) {
+      config.isolated =
+        patch?.isolated ??
+        mergeConfigTiers(this.#fileArgs, this.#envArgs, this.#cliArgs)
+          .isolated ??
+        false;
+    }
+    return config;
   }
 
   toToolResultRecordingConfig(): ResolvedToolResultRecordingConfig {
@@ -1217,10 +1237,7 @@ export class SessionConfig implements ReadonlySessionConfig {
       delete nextPatch.remoteDebuggingUrl;
     }
 
-    const previewConfig = applyBrowserPatchToManagerConfig(
-      deriveBrowserManagerConfig(this.#resolved),
-      nextPatch,
-    );
+    const previewConfig = this.resolveBrowserManagerConfig(nextPatch);
     return {
       commit: () => {
         this.#browserPatch = nextPatch;

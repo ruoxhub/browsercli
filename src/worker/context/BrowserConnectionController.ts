@@ -106,7 +106,10 @@ export function isSameBrowserTarget(
   a: BrowserManagerConfig,
   b: BrowserManagerConfig,
 ): boolean {
-  if (getBrowserConnectionMode(a) !== getBrowserConnectionMode(b)) {
+  if (
+    getBrowserConnectionMode(a) !== getBrowserConnectionMode(b) ||
+    Boolean(a.isolated) !== Boolean(b.isolated)
+  ) {
     return false;
   }
   const mode = getBrowserConnectionMode(a);
@@ -131,7 +134,6 @@ export function isSameBrowserTarget(
     (a.browserPath ?? '') === (b.browserPath ?? '') &&
     (a.userDataDir ?? '') === (b.userDataDir ?? '') &&
     Boolean(a.headless) === Boolean(b.headless) &&
-    Boolean(a.isolated) === Boolean(b.isolated) &&
     Boolean(a.cloak) === Boolean(b.cloak)
   );
 }

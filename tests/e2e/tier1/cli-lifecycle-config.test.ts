@@ -15,6 +15,7 @@ import {decode as decodeToon} from '@toon-format/toon';
 import {chromium} from 'patchright';
 
 import {
+  pageSnapshot,
   resolveChromiumExecutable,
   startIsolatedBrowserSession,
 } from '../helpers/browserFixture.js';
@@ -372,13 +373,13 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
     }
   });
 
-  it('applies --viewport when start reuses a configured remote browser', async () => {
+  it('reuses the foreground tab and applies --viewport when attaching to a configured browser', async () => {
     const workspace = createIsolatedWorkspace('remote-viewport', {
       BROWSER_AUTO_CONNECT: undefined,
       BROWSER_CHANNEL: undefined,
       BROWSER_URL: undefined,
       BROWSER_WS_ENDPOINT: undefined,
-      BROWSER_ISOLATED: 'false',
+      BROWSER_ISOLATED: undefined,
     });
     const profile = path.join(workspace.rootDir, 'profile');
     try {
@@ -389,6 +390,28 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
         args: ['--remote-debugging-port=0'],
       });
       try {
+        const first = context.pages()[0]!;
+        const second = await context.newPage();
+        const foreground = await context.newPage();
+        await foreground.goto(server.baseUrl + '/#foreground');
+        await foreground.evaluate(() =>
+          localStorage.setItem('test-key', 'shared'),
+        );
+        await foreground.bringToFront();
+        const cdp = await context.newCDPSession(foreground);
+        const pageWindows = async () => {
+          const {targetInfos} = await cdp.send('Target.getTargets');
+          const tabs = targetInfos.filter(target => target.type === 'page');
+          return Promise.all(
+            tabs.map(async ({targetId}) => {
+              const {windowId} = await cdp.send('Browser.getWindowForTarget', {
+                targetId,
+              });
+              return {targetId, windowId};
+            }),
+          );
+        };
+        const originalWindows = new Set(await pageWindows());
         const [port] = fs
           .readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8')
           .split('\n');
@@ -403,11 +426,37 @@ describe('Tier 1: CLI Lifecycle, Config, Formats, Isolation & Shims (F1, F3, F4,
           workspace,
         );
         const dimensions = await runCliJson(
-          ['evaluate_script', '() => [window.innerWidth, window.innerHeight]'],
+          [
+            'evaluate_script',
+            '() => [location.hash, window.innerWidth, window.innerHeight]',
+          ],
           workspace,
         );
-        assert.deepEqual(getEvalValue(dimensions), [1103, 719]);
+        assert.deepEqual(getEvalValue(dimensions), ['#foreground', 1103, 719]);
+        assert.equal((await pageSnapshot(workspace)).ids.length, 3);
+        assert.deepEqual(new Set(await pageWindows()), originalWindows);
+        await cdp.detach();
+        await second.bringToFront();
+        const readHash = async () =>
+          getEvalValue(
+            await runCliJson(
+              ['evaluate_script', '() => location.hash'],
+              workspace,
+            ),
+          );
+        assert.equal(await readHash(), '#foreground');
+        await second.goto(server.baseUrl + '/#second');
+        await foreground.close();
+        assert.equal(await readHash(), '#second');
+        await runCliJson(['new_page', server.baseUrl], workspace);
+        const stored = await runCliJson(
+          ['evaluate_script', '() => localStorage.getItem("test-key")'],
+          workspace,
+        );
+        assert.equal(getEvalValue(stored), 'shared');
         await runCliJson(['stop'], workspace);
+        assert.equal(first.isClosed(), false);
+        assert.equal(second.isClosed(), false);
       } finally {
         await context.close();
       }
