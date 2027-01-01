@@ -112,6 +112,9 @@
 - **[Pages](#pages)** (2 tools)
   - [`check_browser_health`](#check_browser_health)
   - [`detect_captcha`](#detect_captcha)
+- **[Data](#data)** (2 tools)
+  - [`extract_data`](#extract_data)
+  - [`read_dom`](#read_dom)
 - **[Diagnostics](#diagnostics)** (1 tools)
   - [`diagnose_environment`](#diagnose_environment)
 - **[Extensions](#extensions)** (5 tools)
@@ -1279,6 +1282,30 @@
 
 - `action`
 - `timeout`
+- `pageId`
+
+## Data
+
+### `extract_data` — 提取结构化数据
+
+**Description:** 提取可见 HTML/ARIA 表格或列表。敏感控件值始终脱敏。
+
+**Parameters:**
+
+- `mode`
+- `selector`
+- `maxRows`
+- `pageId`
+
+### `read_dom` — 读取 DOM 字段
+
+**Description:** 批量读取当前 Frame 的 DOM 字段。密码、令牌和凭证字段始终脱敏。
+
+**Parameters:**
+
+- `selector`
+- `fields`
+- `maxNodes`
 - `pageId`
 
 ## Diagnostics

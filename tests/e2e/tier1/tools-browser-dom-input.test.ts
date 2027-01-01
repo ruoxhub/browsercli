@@ -45,7 +45,7 @@ function getEvalValue(res: {json: unknown}): unknown {
   return data?.value;
 }
 
-describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frames, Dialog, Console, Emulation, Extensions, Recorder, Screencast & Screenshot (42 tools)', () => {
+describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frames, Dialog, Console, Emulation, Extensions, Recorder, Screencast & Screenshot (44 tools)', () => {
   let server: FixtureServerHandle;
   let session: BrowserSessionHandle;
 
@@ -60,6 +60,58 @@ describe('Tier 1: Browser, Diagnostics, Navigation, Page, DOM, CSS, Input, Frame
   after(async () => {
     await session.stop();
     await server.close();
+  });
+
+  it('redacts marked controls across DOM fields, discovery and rows', async () => {
+    const {envCtx} = session;
+    await withTemporaryPage(session, server.baseUrl, async () => {
+      const html =
+        '<main class="session-token" title="csrf-secret-value"><input type="password" value="fixture-private"><input value="public"><table><tr><th>Title</th></tr><tr><td><textarea name="csrf">fixture-private</textarea></td></tr></table><ul><li>first</li><li>second</li></ul></main>';
+      await runCliJson(
+        [
+          'evaluate_script',
+          '() => {document.body.innerHTML = ' + JSON.stringify(html) + '}',
+        ],
+        envCtx,
+      );
+      async function data(tool: string, params: Record<string, unknown>) {
+        const result = getStructured(
+          await runCliJson([tool, '--data', JSON.stringify(params)], envCtx),
+        ).data;
+        assert.doesNotMatch(JSON.stringify(result), /fixture-private/);
+        return result as Record<string, unknown>;
+      }
+      const read = await data('read_dom', {
+        selector: 'main',
+        fields: [
+          {key: 'classMarker', type: 'attribute', attribute: 'class'},
+          {key: 'titleMarker', type: 'attribute', attribute: 'title'},
+          {
+            key: 'pass',
+            selector: 'input[type=password]',
+            type: 'attribute',
+            attribute: 'value',
+          },
+          {key: 'normal', selector: 'input:not([type])', type: 'value'},
+          {key: 'all', type: 'text'},
+        ],
+      });
+      assert.equal(read.rows[0].values.classMarker, '[REDACTED]');
+      assert.equal(read.rows[0].values.titleMarker, '[REDACTED]');
+      assert.match(JSON.stringify(read), /REDACTED/);
+      assert.match(JSON.stringify(read), /public/);
+      await data('extract_data', {mode: 'discover'});
+      const table = await data('extract_data', {mode: 'table'});
+      assert.deepEqual(table.rows, [['[REDACTED]']]);
+      const list = await data('extract_data', {mode: 'list', maxRows: 1});
+      assert.deepEqual(list.rows, [['first']]);
+      assert.deepEqual(list.coverage, {
+        rowsReturned: 1,
+        declaredRows: 2,
+        truncated: true,
+        stopReason: 'maxRows',
+      });
+    });
   });
 
   it('restores the selected page despite pending dialogs on failure and success', async () => {

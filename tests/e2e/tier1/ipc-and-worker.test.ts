@@ -89,7 +89,7 @@ describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Pay
 
         // 3. tools.list (full = 90)
         const toolsRes = await client.call<ToolsListResult>('tools.list');
-        assert.equal(toolsRes.tools.length, 105);
+        assert.equal(toolsRes.tools.length, 107);
 
         // 4. browser.status
         const bStatus =
@@ -299,7 +299,7 @@ describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Pay
     }
   });
 
-  it('F6 & F7: verifies workflow profile (54 tools) vs full (90) and stop RPC', async () => {
+  it('F6 & F7: verifies workflow profile (64 tools) vs full (107) and stop RPC', async () => {
     const wfSession = await startIsolatedBrowserSession('ipc-wf', {
       profile: 'workflow',
       initialUrl: `${server.baseUrl}/`,
@@ -309,7 +309,7 @@ describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Pay
       const client = await connectIpc(wfSession.socketPath);
       try {
         const listed = await client.call<ToolsListResult>('tools.list');
-        assert.equal(listed.tools.length, 62);
+        assert.equal(listed.tools.length, 64);
         assert.equal(
           listed.tools.some(t => t.name === 'reveal_in_devtools'),
           false,

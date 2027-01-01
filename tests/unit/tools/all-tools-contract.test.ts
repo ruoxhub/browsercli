@@ -131,11 +131,11 @@ describe('all-tools contract (Layer 1)', () => {
     }
   });
 
-  it('full profile exposes exactly 105 tools', () => {
+  it('full profile exposes exactly 107 tools', () => {
     assert.equal(
       fullEntries.length,
-      105,
-      `expected exactly 105 tools in full profile, got ${fullEntries.length}`,
+      107,
+      `expected exactly 107 tools in full profile, got ${fullEntries.length}`,
     );
   });
 
