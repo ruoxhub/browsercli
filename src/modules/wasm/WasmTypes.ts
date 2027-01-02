@@ -156,32 +156,6 @@ export interface WasmBodySegmentHint {
   likelySignatureMaterial: boolean;
 }
 
-export interface WasmBodyPathAnalysis {
-  bodyKind: WasmBodyKind;
-  segments: WasmBodySegmentHint[];
-  hints: string[];
-  candidateWriters: string[];
-  candidateReaders: string[];
-}
-
-export interface WasmSignatureDiffFieldChange {
-  field: string;
-  location: 'url-query' | 'url-query-order' | 'body-segment' | 'request-header';
-  variationCount: number;
-  examples: string[];
-  impact: 'signature-candidate' | 'transport-only' | 'contextual';
-  notes: string;
-}
-
-export interface WasmSignatureDiffResult {
-  moduleId: string;
-  exportName?: string;
-  sampleCount: number;
-  comparedChains: number;
-  observations: string[];
-  changedFields: WasmSignatureDiffFieldChange[];
-}
-
 export interface WasmRuntimeEvent {
   id: string;
   type: WasmRuntimeEventType;
@@ -210,45 +184,6 @@ export interface WasmRuntimeEvent {
   stackSummary?: string[];
   memory?: WasmMemoryInfo[];
   sideEffectHints?: string[];
-}
-
-export interface WasmBoundaryStep {
-  type: WasmRuntimeEventType;
-  timestamp: number;
-  description: string;
-  exportName?: string;
-  memoryExportName?: string;
-  url?: string;
-  method?: string;
-  bodySnippet?: string;
-  bodyKind?: WasmBodyKind;
-  requestHeaders?: WasmHeaderEntry[];
-  resultEntries?: WasmKeyValuePreview[];
-  stackSummary?: string[];
-}
-
-export interface WasmBoundaryChain {
-  moduleId: string;
-  runtimeModuleId?: string;
-  exportName: string;
-  score: number;
-  startedAt: number;
-  endedAt: number;
-  writerHints: string[];
-  readerHints: string[];
-  sinkHints: string[];
-  candidateJsCallers: string[];
-  headerCandidates: WasmHeaderEntry[];
-  returnValueHints: WasmKeyValuePreview[];
-  bodyAnalysis?: WasmBodyPathAnalysis;
-  networkTargets: Array<{
-    method?: string;
-    url?: string;
-    bodySnippet?: string;
-    bodyKind?: WasmBodyKind;
-    requestHeaders?: WasmHeaderEntry[];
-  }>;
-  steps: WasmBoundaryStep[];
 }
 
 export interface WasmRuntimeModuleCapture {
@@ -290,7 +225,6 @@ export interface WasmModuleRecord {
   runtimeModuleIds: string[];
   origin: 'network' | 'runtime' | 'hybrid';
   base64?: string;
-  artifactPath?: string;
   fingerprints: WasmFunctionFingerprint[];
   styleHints: string[];
   riskTags: string[];
@@ -303,16 +237,6 @@ export interface WasmDetectionResult {
   totalModules: number;
   totalRuntimeEvents: number;
   collectedAt: string;
-  artifacts?: {
-    rootDir?: string;
-    moduleIndexPath?: string;
-    runtimeEventsPath?: string;
-    importsExportsPath?: string;
-    boundaryReportPath?: string;
-    boundaryJsonPath?: string;
-    binsDir?: string;
-    analysisDir?: string;
-  };
 }
 
 export interface WasmAnalysisOptions {

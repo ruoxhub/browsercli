@@ -34,7 +34,6 @@ const BROWSER_SCOPED_TOOLS = new Set([
   'new_page',
   'check_browser_health',
   'list_persistent_hooks',
-  'wasm_dump',
   'list_targets',
   'dump_target_scripts',
   'install_extension',
@@ -215,8 +214,8 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       }
     }
 
-    assert.equal(pageScopedCount, 82);
-    assert.equal(browserScopedCount, 14);
+    assert.equal(pageScopedCount, 83);
+    assert.equal(browserScopedCount, 13);
     assert.equal(statelessCount, 11);
   });
 
@@ -546,5 +545,41 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       (err: unknown) =>
         err instanceof ToolError && err.code === ErrorCodes.NOT_FOUND,
     );
+  });
+
+  it('routes wasm_dump via pageId to the target page collector and defaults to selectedPage', async () => {
+    const session = new SessionContext();
+    const pageA = createFakePage('https://a.example/');
+    const pageB = createFakePage('https://b.example/');
+    session.setPages([pageA as unknown as Page, pageB as unknown as Page]);
+    session.selectPage(pageA as unknown as Page);
+    const executor = new ToolExecutor({session});
+    const dumpMeta = ToolManifest.default().get('wasm_dump')!;
+
+    assert.equal(dumpMeta.argSpecs.pageId !== undefined, true);
+    for (const params of [{pageId: '2'}, {}]) {
+      await assert.rejects(
+        executor.execute(dumpMeta, params),
+        (err: unknown) =>
+          err instanceof ToolError &&
+          err.code === ErrorCodes.NOT_FOUND &&
+          /目标页面未捕获/.test(err.message),
+      );
+    }
+    await assert.rejects(
+      executor.execute(dumpMeta, {pageId: 'page-999'}),
+      (err: unknown) =>
+        err instanceof ToolError && err.code === ErrorCodes.PAGE_NOT_FOUND,
+    );
+    assert.equal(session.getSelectedPage(), pageA as unknown as Page);
+    assert.notEqual(
+      session
+        .getOrCreateBrowserPage(pageA as unknown as Page)
+        .getPageWasmCollector(),
+      session
+        .getOrCreateBrowserPage(pageB as unknown as Page)
+        .getPageWasmCollector(),
+    );
+    await session.dispose();
   });
 });

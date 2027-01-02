@@ -70,6 +70,10 @@ import type {
   PageSnapshotManager,
   TextSnapshotResult,
 } from '../modules/snapshot/PageSnapshotManager.js';
+import {
+  createPlaywrightWasmPageAdapter,
+  PageWasmCollector,
+} from '../modules/wasm/PageWasmCollector.js';
 import type {HTTPRequest} from '../third_party/index.js';
 import type {ContextPage} from '../tools/ToolDefinition.js';
 
@@ -134,6 +138,7 @@ export class BrowserPage implements ContextPage {
   private debuggerManager?: DebuggerManager;
   private debuggerSession?: CDPSession;
   private readonly hookStore: HookStore<HookDataRecord>;
+  private wasmCollector?: PageWasmCollector;
   private screenRecorder: PageScreenRecorderState | null = null;
   private readonly pageScreenRecorder: PageScreenRecorder;
   private focusEmulationRequested = false;
@@ -692,6 +697,12 @@ export class BrowserPage implements ContextPage {
     return this.hookStore;
   }
 
+  getPageWasmCollector(): PageWasmCollector {
+    return (this.wasmCollector ??= new PageWasmCollector(
+      createPlaywrightWasmPageAdapter(this.rawPage),
+    ));
+  }
+
   // ─── Screencast 管理 ────────────────────────────────
 
   getPageScreenRecorderState(): PageScreenRecorderState | null {
@@ -841,6 +852,8 @@ export class BrowserPage implements ContextPage {
     this.dialog = undefined;
     this.selectedFrame = null;
     this.hookStore.clear();
+    this.wasmCollector?.dispose();
+    this.wasmCollector = undefined;
     this.healthTracker.clear(this.id);
 
     if (this.screenRecorder) {
