@@ -4,14 +4,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type {Frame, Locator} from 'patchright';
+import type {Locator, Page} from 'patchright';
 
+import {withCdpDomNode} from '../modules/browser/cdpDomNode.js';
 import {withCdpSession} from '../modules/browser/cdpUtils.js';
 import {resolveClickPoint} from '../modules/browser/clickPoint.js';
 import type {WaitForEventsOptions} from '../modules/browser/WaitForHelper.js';
+import {fillControl} from '../modules/dom/formControl.js';
 import {
   checkReadback,
-  probeLocatorSensitivity,
   type ReadbackLocator,
   type ReadbackWarning,
 } from '../modules/snapshot/readback.js';
@@ -37,126 +38,6 @@ import {
   definePageTool,
   type Response,
 } from './ToolDefinition.js';
-
-// ─── fillElement.ts ──────────────────────────────────────
-
-const DEFAULT_FILL_TIMEOUT_MS = 10_000;
-
-export interface FillableLocator {
-  count?(): Promise<number>;
-  first?(): {
-    evaluate?(fn: (el: Element) => unknown): Promise<unknown>;
-  };
-  evaluate?(fn: (el: Element) => unknown): Promise<unknown>;
-  selectOption?(value: string, options?: {timeout?: number}): Promise<unknown>;
-  setChecked?(checked: boolean, options?: {timeout?: number}): Promise<unknown>;
-  fill(value: string, options?: {timeout?: number}): Promise<unknown>;
-}
-
-interface DetectedControlKind {
-  isSelect: boolean;
-  isToggle: boolean;
-}
-
-function parseBooleanValue(value: string): boolean | undefined {
-  const normalized = value.trim().toLowerCase();
-  if (['true', '1', 'yes', 'on', 'checked'].includes(normalized)) {
-    return true;
-  }
-  if (['false', '0', 'no', 'off', 'unchecked'].includes(normalized)) {
-    return false;
-  }
-  return undefined;
-}
-
-export async function fillTargetLocator(
-  locator: Locator | FillableLocator,
-  value: string,
-  timeoutMs = DEFAULT_FILL_TIMEOUT_MS,
-): Promise<{found: boolean; isSelect: boolean; isToggle?: boolean}> {
-  const count =
-    typeof locator.count === 'function'
-      ? await withOperationTimeout(locator.count(), '查找表单元素', timeoutMs)
-      : 1;
-  if (count === 0) return {found: false, isSelect: false};
-
-  let controlKind: DetectedControlKind = {isSelect: false, isToggle: false};
-  try {
-    const evalTarget =
-      typeof locator.first === 'function' ? locator.first() : locator;
-    if (typeof evalTarget.evaluate === 'function') {
-      const raw = await withOperationTimeout(
-        (
-          evalTarget.evaluate as (
-            fn: (el: Element) => unknown,
-          ) => Promise<unknown>
-        )((el: Element): DetectedControlKind | boolean => {
-          const tag = el.tagName.toUpperCase();
-          if (tag === 'SELECT') {
-            return {isSelect: true, isToggle: false};
-          }
-          const role = el.getAttribute('role')?.toLowerCase();
-          const inputType =
-            tag === 'INPUT'
-              ? ((el as HTMLInputElement).type || '').toLowerCase()
-              : '';
-          if (
-            inputType === 'checkbox' ||
-            inputType === 'radio' ||
-            role === 'checkbox' ||
-            role === 'switch' ||
-            role === 'radio'
-          ) {
-            return {isSelect: false, isToggle: true};
-          }
-          return {isSelect: false, isToggle: false};
-        }),
-        '检测表单元素类型',
-        timeoutMs,
-      );
-      if (typeof raw === 'boolean') {
-        controlKind = {isSelect: raw, isToggle: false};
-      } else if (raw && typeof raw === 'object') {
-        controlKind = raw as DetectedControlKind;
-      }
-    }
-  } catch {
-    controlKind = {isSelect: false, isToggle: false};
-  }
-
-  const desiredChecked = controlKind.isToggle
-    ? parseBooleanValue(value)
-    : undefined;
-
-  let operation: Promise<unknown>;
-  if (controlKind.isSelect && typeof locator.selectOption === 'function') {
-    operation = locator.selectOption(value, {timeout: timeoutMs});
-  } else if (
-    controlKind.isToggle &&
-    desiredChecked !== undefined &&
-    typeof locator.setChecked === 'function'
-  ) {
-    operation = locator.setChecked(desiredChecked, {timeout: timeoutMs});
-  } else {
-    operation = locator.fill(value, {timeout: timeoutMs});
-  }
-  await withOperationTimeout(operation, '填充表单元素', timeoutMs);
-
-  return {
-    found: true,
-    isSelect: controlKind.isSelect,
-    ...(controlKind.isToggle ? {isToggle: true} : {}),
-  };
-}
-
-export async function fillElement(
-  frame: Frame,
-  selector: string,
-  value: string,
-  timeoutMs = DEFAULT_FILL_TIMEOUT_MS,
-): Promise<{found: boolean; isSelect: boolean}> {
-  return fillTargetLocator(frame.locator(selector), value, timeoutMs);
-}
 
 // ─── inputHelpers.ts ─────────────────────────────────────
 
@@ -496,90 +377,83 @@ export const clickAt = definePageTool({
             return;
           }
 
+          // uid 与 selector 共用同一落点解析（多 rect、遮挡判定、视口约束）
+          let target: {locator: Locator; targetDescription: string};
+          let page: Page | undefined;
           if (uid) {
-            const {locator, targetDescription} = await resolveTargetLocator(
-              ctx,
-              {
-                uid,
-                toolName: 'click_at',
-              },
+            target = await resolveTargetLocator(ctx, {
+              uid,
+              toolName: 'click_at',
+            });
+            page = ctx.rawPage;
+          } else {
+            const frame =
+              ctx.getSelectedFrameOrNull() ?? ctx.rawPage.mainFrame();
+            target = {
+              locator: frame.locator(selector!),
+              targetDescription: selector!,
+            };
+            page = frame.page();
+          }
+          const {locator, targetDescription} = target;
+          if (!page) {
+            throw createToolError(
+              ErrorCodes.PAGE_REQUIRED,
+              '当前没有活动页面，无法执行元素坐标点击。',
+              {toolName: 'click_at', uid, selector},
             );
-            const page = ctx.rawPage;
-            if (!page) {
-              throw createToolError(
-                ErrorCodes.PAGE_REQUIRED,
-                '当前没有活动页面，无法执行 uid 坐标点击。',
-                {toolName: 'click_at', uid},
-              );
-            }
-            await locator.scrollIntoViewIfNeeded?.().catch(() => undefined);
-            const box = await locator.boundingBox();
-            if (!box) {
-              await locator.click({clickCount: dblClick ? 2 : 1});
-              response.setStructuredContent({
-                success: true,
-                message: `JS fallback click at ${targetDescription}`,
-                tooltype: 'click_at',
-                data: {
-                  uid,
-                  x: 0,
-                  y: 0,
-                  dblClick,
-                  tag: '',
-                  text: '',
-                  source: 'jsClick',
-                },
-              });
-              return;
-            }
-            const cx = box.x + box.width / 2;
-            const cy = box.y + box.height / 2;
-            await dispatchCdpClick(page, cx, cy, dblClick);
+          }
+          const resolution = await resolveClickPoint(locator, {
+            label: targetDescription,
+          });
+          const targetData = uid !== undefined ? {uid} : {};
+
+          if (resolution.kind === 'obscured') {
+            // 落点被遮挡或无法确认命中目标：不派发输入，也不退回脚本点击
+            throw createToolError(
+              ErrorCodes.ELEMENT_OBSCURED,
+              resolution.reason === 'obscured'
+                ? `目标元素的候选落点均被其他元素遮挡，未派发点击：${targetDescription}`
+                : `无法确认落点命中目标元素（所在 frame 被遮挡、旋转或无法换算坐标），未派发点击：${targetDescription}`,
+              {
+                toolName: 'click_at',
+                ...targetData,
+                ...(selector !== undefined ? {selector} : {}),
+                quadCount: resolution.quadCount,
+                reason: resolution.reason,
+                suggestion: '等待遮挡层消失或先关闭弹层后重试',
+              },
+              true,
+            );
+          }
+
+          if (resolution.kind === 'jsClick') {
+            await locator.click({clickCount: dblClick ? 2 : 1});
             response.setStructuredContent({
               success: true,
-              message: `Real mouse click at ${targetDescription} (${cx}, ${cy}) via boundingBox`,
+              message: `JS fallback click at ${targetDescription}`,
               tooltype: 'click_at',
               data: {
-                uid,
-                x: cx,
-                y: cy,
+                ...targetData,
+                x: 0,
+                y: 0,
                 dblClick,
                 tag: '',
                 text: '',
-                source: 'boundingBox',
+                source: 'jsClick',
               },
             });
             return;
           }
 
-          const frame = ctx.getSelectedFrameOrNull() ?? ctx.rawPage.mainFrame();
-          const resolution = await resolveClickPoint(frame, selector!);
-
-          if (resolution.kind === 'jsClick') {
-            await frame.locator(selector!).click({
-              clickCount: dblClick ? 2 : 1,
-            });
-            response.setStructuredContent({
-              success: true,
-              message: `JS fallback click at ${selector}`,
-              tooltype: 'click_at',
-              data: {x: 0, y: 0, tag: '', text: '', source: 'jsClick'},
-            });
-            return;
-          }
-
-          await dispatchCdpClick(
-            frame.page(),
-            resolution.x,
-            resolution.y,
-            dblClick,
-          );
+          await dispatchCdpClick(page, resolution.x, resolution.y, dblClick);
 
           response.setStructuredContent({
             success: true,
-            message: `Real mouse click at ${selector} (${resolution.x}, ${resolution.y}) via ${resolution.source}`,
+            message: `Real mouse click at ${targetDescription} (${resolution.x}, ${resolution.y}) via ${resolution.source}`,
             tooltype: 'click_at',
             data: {
+              ...targetData,
               x: resolution.x,
               y: resolution.y,
               dblClick,
@@ -794,9 +668,10 @@ export const fill = definePageTool({
                 },
               );
               resolvedDescription = targetDescription;
-              const sensitive = await probeLocatorSensitivity(locator);
-              const result = await fillTargetLocator(locator, value, timeoutMs);
-              return {...result, targetDescription, locator, sensitive};
+              const result = await fillControl(locator, value, {
+                ...(timeoutMs !== undefined ? {timeoutMs} : {}),
+              });
+              return {...result, targetDescription, locator};
             }),
           {includeSnapshot, observe, trackDocumentNavigation: true},
         );
@@ -923,12 +798,9 @@ export const fillForm = definePageTool({
                   toolName: 'fill_form',
                 },
               );
-              const sensitive = await probeLocatorSensitivity(locator);
-              const result = await fillTargetLocator(
-                locator,
-                element.value,
-                timeoutMs,
-              );
+              const result = await fillControl(locator, element.value, {
+                ...(timeoutMs !== undefined ? {timeoutMs} : {}),
+              });
               if (result.found) {
                 filled += 1;
                 targets.push({
@@ -936,7 +808,7 @@ export const fillForm = definePageTool({
                   ...(element.uid !== undefined ? {uid: element.uid} : {}),
                   target: targetDescription,
                   value: element.value,
-                  sensitive,
+                  sensitive: result.sensitive,
                 });
               }
             }
@@ -1126,8 +998,6 @@ export const pressKey = definePageTool({
 
 // ─── uploadFile.ts ───────────────────────────────────────
 
-const PROBE_ATTR = 'data-pcli-upload-probe';
-
 /** 等待 filechooser 事件的超时时间（毫秒）。 */
 const FILECHOOSER_TIMEOUT_MS = 3000;
 
@@ -1277,66 +1147,39 @@ export const uploadFile = definePageTool({
                 : String(innerError);
           }
 
-          // 3. Fallback: CDP DOM.setFileInputFiles via probe-attribute bridge
-          const probe = `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-          const target = loc.first();
-          try {
-            await target.evaluate(
-              (node: unknown, [attr, value]: unknown[]) => {
-                (node as Element).setAttribute(attr as string, value as string);
-              },
-              [PROBE_ATTR, probe],
-            );
-
-            await withCdpSession(page, async client => {
-              await client.send('DOM.enable');
-              const doc = (await client.send('DOM.getDocument', {
-                depth: 0,
-              })) as {
-                root?: {nodeId: number};
-              };
-              const rootNodeId = doc?.root?.nodeId;
-              const {nodeId} = (await client.send('DOM.querySelector', {
-                nodeId: rootNodeId,
-                selector: `[${PROBE_ATTR}="${probe}"]`,
-              })) as {nodeId: number};
-
-              if (!nodeId) {
-                throw createToolError(
-                  ErrorCodes.NOT_FOUND,
-                  `Element not found via CDP probe: ${targetDescription}`,
-                  {toolName: 'upload_file', selector, uid},
-                );
-              }
-
+          // 3. Fallback: CDP DOM.setFileInputFiles via the shared DOM node bridge
+          const uploaded = await withCdpDomNode(
+            page,
+            loc,
+            async (client, nodeId) => {
               await client.send('DOM.setFileInputFiles', {
                 nodeId,
                 files: resolvedFiles,
               });
-            });
-
-            response.setStructuredContent({
-              success: true,
-              message: `File uploaded from ${filesLabel}`,
-              tooltype: 'upload_file',
-              data: {
-                selector,
-                ...(uid !== undefined ? {uid} : {}),
-                filePath: resolvedFiles[0],
-                ...(filePaths ? {filePaths: resolvedFiles} : {}),
-                fallback: true,
-                strategy: 'cdp',
-              },
-            });
-          } finally {
-            try {
-              await target.evaluate((node: unknown, attr: unknown) => {
-                (node as Element).removeAttribute(attr as string);
-              }, PROBE_ATTR);
-            } catch {
-              // 忽略元素移除/已销毁时的清理错误
-            }
+              return true;
+            },
+          );
+          if (!uploaded) {
+            throw createToolError(
+              ErrorCodes.NOT_FOUND,
+              `Element not found via CDP probe: ${targetDescription}`,
+              {toolName: 'upload_file', selector, uid},
+            );
           }
+
+          response.setStructuredContent({
+            success: true,
+            message: `File uploaded from ${filesLabel}`,
+            tooltype: 'upload_file',
+            data: {
+              selector,
+              ...(uid !== undefined ? {uid} : {}),
+              filePath: resolvedFiles[0],
+              ...(filePaths ? {filePaths: resolvedFiles} : {}),
+              fallback: true,
+              strategy: 'cdp',
+            },
+          });
         },
         {includeSnapshot, observe},
       );

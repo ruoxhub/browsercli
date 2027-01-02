@@ -12,6 +12,11 @@ import {
   ToolManifest,
   listRegisteredTools,
 } from '../../../../src/tools/ToolManifest.js';
+import {
+  fakeCdpDomClient,
+  fakeDomNode,
+  swappingLocator,
+} from '../../helpers/fakeDomNode.js';
 
 function capture() {
   const lines: string[] = [];
@@ -91,9 +96,15 @@ describe('reveal_in_devtools', () => {
       off: () => undefined,
       detach: async () => undefined,
     };
+    let disposed = 0;
     const locator = (_selector: string) => ({
       first: () => ({
-        evaluate: async () => undefined,
+        elementHandle: async () => ({
+          evaluate: async () => undefined,
+          dispose: async () => {
+            disposed += 1;
+          },
+        }),
       }),
     });
     const page = {
@@ -122,6 +133,69 @@ describe('reveal_in_devtools', () => {
     assert.equal((highlight.params as {nodeId: number}).nodeId, 9);
     assert.ok(methods.includes('Overlay.hideHighlight'));
     assert.equal(out.content?.success, true);
+    assert.equal(disposed, 1);
+  });
+});
+
+describe('reveal_in_devtools probe cleanup', () => {
+  it('removes a unique probe from the original node even if the locator re-resolves', async () => {
+    const original = fakeDomNode('A');
+    const replacement = fakeDomNode('B');
+    const locator = swappingLocator(original, replacement);
+    const {calls, client} = fakeCdpDomClient({nodeId: 9});
+    const page = {context: () => ({newCDPSession: async () => client})};
+    const frame = {locator: () => locator, page: () => page};
+    const out = capture();
+
+    await revealInDevtools.handler(
+      {
+        page: {getSelectedFrameOrNull: () => frame, rawPage: page},
+        params: {selector: '.btn', durationMs: 200},
+      } as never,
+      out.response as never,
+      {} as never,
+    );
+
+    const highlight = calls.find(c => c.method === 'Overlay.highlightNode');
+    assert.equal(highlight?.params?.nodeId, 9);
+    assert.deepEqual([...original.attrs.keys()], [], 'probe left on node A');
+    assert.deepEqual([...replacement.attrs.keys()], [], 'node B touched');
+    assert.equal(original.disposed, 1);
+    const query = calls.find(c => c.method === 'DOM.querySelector');
+    assert.match(
+      String(query?.params?.selector),
+      /-[0-9a-f]{8}-[0-9a-f-]{27}\]$/,
+    );
+  });
+
+  it('uses a different probe attribute on every call', async () => {
+    const selectors: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const node = fakeDomNode('A');
+      const locator = swappingLocator(node, node);
+      const {calls, client} = fakeCdpDomClient({nodeId: 9});
+      const page = {context: () => ({newCDPSession: async () => client})};
+      await revealInDevtools.handler(
+        {
+          page: {
+            getSelectedFrameOrNull: () => ({
+              locator: () => locator,
+              page: () => page,
+            }),
+            rawPage: page,
+          },
+          params: {selector: '.btn', durationMs: 200},
+        } as never,
+        capture().response as never,
+        {} as never,
+      );
+      selectors.push(
+        String(
+          calls.find(c => c.method === 'DOM.querySelector')?.params?.selector,
+        ),
+      );
+    }
+    assert.notEqual(selectors[0], selectors[1]);
   });
 });
 
