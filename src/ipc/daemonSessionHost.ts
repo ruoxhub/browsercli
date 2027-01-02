@@ -37,6 +37,9 @@ import {
   type DaemonError,
 } from './socketConnection.js';
 
+// A non-reading peer must not hold shutdown or consume the disposal budget.
+export const STOP_REPLY_TIMEOUT_MS = 2_000;
+
 export function subscribeToolInvokeEvents(
   eventBus: SessionContext['eventBus'],
   listener: (event: ToolInvokeEvent) => void,
@@ -292,10 +295,11 @@ export function createDaemonSessionHost(
       }
       idle.touch();
       if (method === 'stop') {
-        stopReply = Promise.resolve()
-          .then(() => conn.send({id, result: 'ok'}))
-          .catch(() => undefined);
-        await stopReply;
+        stopReply = withTimeout(
+          Promise.resolve().then(() => conn.send({id, result: 'ok'})),
+          STOP_REPLY_TIMEOUT_MS,
+          '发送 stop 响应超时',
+        ).catch(() => undefined);
         await shutdown('stop');
         return;
       }

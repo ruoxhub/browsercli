@@ -14,6 +14,7 @@ import {formatToolResponse} from '../../../src/cli/formatResponse.js';
 import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {
   createDaemonSessionHost,
+  STOP_REPLY_TIMEOUT_MS,
   type DaemonDeps,
   type DaemonSessionHost,
 } from '../../../src/ipc/daemonSessionHost.js';
@@ -650,16 +651,54 @@ describe('DaemonSessionHost', () => {
           'DAEMON_STOPPING',
         );
       assert.deepEqual(order, []);
-      t.mock.timers.tick(10000);
+      t.mock.timers.tick(STOP_REPLY_TIMEOUT_MS - 1);
       await setImmediate();
       assert.deepEqual(order, []);
       gate.resolve();
       assert.equal((await c.responseFor(id)).result, 'ok');
       assert.deepEqual(order, ['sent', 'close', 'before', 'dispose']);
+      t.mock.timers.tick(9999);
+      await setImmediate();
+      assert.deepEqual(order, ['sent', 'close', 'before', 'dispose']);
       done.resolve();
       await first;
       assert.deepEqual(order, ['sent', 'close', 'before', 'dispose', 'exit.0']);
     }));
+  it('bounds a blocked stop reply even with concurrent SIGTERM', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const f = await startFixture();
+    const client = f.transport.connect();
+    const order: string[] = [];
+    const write = t.mock.method(
+      client,
+      'send',
+      () => new Promise<void>(() => undefined),
+    );
+    const close = f.transport.close.bind(f.transport);
+    t.mock.method(f.transport, 'close', async () => {
+      order.push('close');
+      await close();
+    });
+    f.deps.beforeDispose = async () => {
+      order.push('before');
+    };
+    t.mock.method(f.deps.contextProvider, 'dispose', async () => {
+      order.push('dispose');
+    });
+    f.deps.onExit = code => order.push('exit.' + code);
+    const id = await client.request('stop');
+    const closing = f.handle.shutdown('SIGTERM');
+    await setImmediate();
+    assert.deepEqual(write.mock.calls[0].arguments, [{id, result: 'ok'}]);
+    t.mock.timers.tick(STOP_REPLY_TIMEOUT_MS - 1);
+    await setImmediate();
+    assert.deepEqual(order, []);
+    t.mock.timers.tick(1);
+    await setImmediate();
+    assert.deepEqual(order, ['close', 'before', 'dispose', 'exit.0']);
+    await closing;
+    assert.equal(write.mock.callCount(), 1);
+  });
   it('exits after disposal timeout', async t => {
     t.mock.timers.enable({apis: ['setTimeout']});
     const f = await startFixture();
