@@ -10,7 +10,6 @@
  * 本地 IPC 管道监听 → 写会话注册表（零 getRuntime() / 全局配置单例依赖，ADR-0008）。
  */
 
-import {existsSync, rmSync} from 'node:fs';
 import net from 'node:net';
 
 import {type ConfigLocator} from '../config/ConfigLocator.js';
@@ -18,61 +17,31 @@ import {ConfigWatcher} from '../config/ConfigWatcher.js';
 import {DEFAULT_IDLE_TIMEOUT_MS} from '../config/options.js';
 import {parseConfigFile, SessionConfig} from '../config/SessionConfig.js';
 import type {DaemonPlan} from '../ipc/daemonArgs.js';
-import {startDaemonServer, type DaemonHandle} from '../ipc/daemonServer.js';
-import {type ToolInvokeEvent, WsHub} from '../ipc/eventHub.js';
+import {
+  createDaemonSessionHost,
+  type DaemonSessionHost,
+} from '../ipc/daemonSessionHost.js';
 import {
   computeClientInfo,
-  deleteSessionFile,
+  deleteSession,
   isPidAlive,
   killPidForce,
-  loadSessionFile,
+  loadSession,
   makePipePath,
   readPackageVersion,
-  saveSessionFile,
-  type SessionFile,
+  saveSession,
 } from '../ipc/registry.js';
-import {PROTOCOL_VERSION} from '../ipc/socketConnection.js';
+import {
+  PROTOCOL_VERSION,
+  createNetSocketTransport,
+} from '../ipc/socketConnection.js';
 import {SocketWatchdog} from '../ipc/socketWatchdog.js';
 import {ToolManifest} from '../tools/ToolManifest.js';
 
-import {IdleTimeoutController} from './IdleTimeoutController.js';
-import {JobStore} from './JobStore.js';
 import {getBrowserConnectionMode, SessionContext} from './SessionContext.js';
 import {ToolExecutor} from './ToolExecutor.js';
-import {createGracefulShutdown} from './WorkerLifecycle.js';
-
-export function subscribeToolInvokeEvents(
-  eventBus: SessionContext['eventBus'],
-  listener: (event: ToolInvokeEvent) => void,
-): () => void {
-  const unsubscribeCalled = eventBus.on('tool:called', payload => {
-    listener({
-      traceId: payload.traceId,
-      toolName: payload.name,
-      phase: 'end',
-      ts: Date.now(),
-      durationMs: payload.durationMs,
-      success: true,
-    });
-  });
-  const unsubscribeError = eventBus.on('tool:error', payload => {
-    listener({
-      traceId: payload.traceId,
-      toolName: payload.name,
-      phase: 'end',
-      ts: Date.now(),
-      success: false,
-      error: {code: payload.code, message: payload.message},
-    });
-  });
-  return () => {
-    unsubscribeCalled();
-    unsubscribeError();
-  };
-}
-
 export interface DaemonRunResult {
-  handle: DaemonHandle;
+  handle: DaemonSessionHost;
   stop: () => Promise<void>;
 }
 
@@ -170,43 +139,30 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   const info = computeClientInfo(process.cwd(), version);
 
   // 1. 同一会话排他性防重：已有响应中 daemon 则退出，僵尸进程则清理接管
-  const existing = await loadSessionFile(info, plan.session);
-  if (existing && existing.entry.pid !== process.pid) {
-    if (isPidAlive(existing.entry.pid)) {
-      if (await isSocketResponsive(existing.entry.socketPath)) {
+  const existing = await loadSession(info.daemonDir, plan.session);
+  if (existing && existing.pid !== process.pid) {
+    if (isPidAlive(existing.pid)) {
+      if (await isSocketResponsive(existing.socketPath)) {
         console.warn(
-          `[Daemon] 会话 ${plan.session} 已有活跃 daemon 进程 (pid=${existing.entry.pid}) 在运行，当前重复实例 (pid=${process.pid}) 退出`,
+          `[Daemon] 会话 ${plan.session} 已有活跃 daemon 进程 (pid=${existing.pid}) 在运行，当前重复实例 (pid=${process.pid}) 退出`,
         );
         process.exit(0);
       }
       console.warn(
-        `[Daemon] 会话 ${plan.session} 的旧 daemon 进程 (pid=${existing.entry.pid}) 无响应，清理并接管`,
+        `[Daemon] 会话 ${plan.session} 的旧 daemon 进程 (pid=${existing.pid}) 无响应，清理并接管`,
       );
-      killPidForce(existing.entry.pid);
-      for (let i = 0; i < 20 && isPidAlive(existing.entry.pid); i++) {
+      killPidForce(existing.pid);
+      for (let i = 0; i < 20 && isPidAlive(existing.pid); i++) {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
     }
-    await deleteSessionFile(existing).catch(() => undefined);
+    await deleteSession(info.daemonDir, plan.session, existing.pid).catch(
+      () => undefined,
+    );
   }
 
   const startedAt = Date.now();
   const sessionConfig = seedConfig(plan);
-  const state: {
-    sessionFile?: SessionFile;
-    handle?: DaemonHandle;
-    preserveFiles?: boolean;
-    idleController?: IdleTimeoutController;
-    socketWatchdog?: SocketWatchdog;
-  } = {};
-  const configWatcher = startDaemonConfigWatcher(sessionConfig, {
-    onReload: cfg => {
-      state.idleController?.updateTimeout(
-        cfg.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
-      );
-    },
-  });
-
   // 2. 直接构造两层聚合根 SessionContext（显式注入 SessionConfig 与自动连接策略）
   const session = new SessionContext({
     sessionConfig,
@@ -217,86 +173,44 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
   const toolExecutor = new ToolExecutor({session});
   const toolManifest = ToolManifest.default();
 
-  const jobStore = new JobStore();
-  const wsHub = new WsHub();
-
-  const unsubscribeToolInvoke = subscribeToolInvokeEvents(
-    session.eventBus,
-    event => {
-      wsHub.broadcast('tool.invoke', event);
-    },
-  );
-  const hookStore = session.getHookManager().getHookStore();
-  const onSampleListener = (hookId: string, sample: unknown) => {
-    wsHub.broadcast(
-      'hook.sample',
-      {hookId, ...(sample as object)},
-      sub => !sub.filter?.hookId || sub.filter.hookId === hookId,
-    );
-  };
-  hookStore.events.on('sample', onSampleListener);
-
   const socketPath = makePipePath(
     info.socketDirHash ?? info.workspaceDirHash,
     plan.session,
   );
-  async function closeServer(): Promise<void> {
-    state.idleController?.dispose();
-    state.socketWatchdog?.dispose();
-    configWatcher?.dispose();
-    unsubscribeToolInvoke();
-    hookStore.events.off('sample', onSampleListener);
-    if (!state.preserveFiles && state.sessionFile) {
-      await deleteSessionFile(state.sessionFile).catch(() => undefined);
-      state.sessionFile = undefined;
-    }
-    await state.handle
-      ?.close({unlinkSocket: !state.preserveFiles})
-      .catch(() => undefined);
-  }
-  let closing: Promise<void> | undefined;
-  const stop = () => (closing ??= closeServer());
-  const gracefulShutdown = createGracefulShutdown({
-    contextProvider: session,
-    beforeDispose: stop,
-  });
-
-  state.idleController = new IdleTimeoutController({
-    timeoutMs: sessionConfig.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
-    isBusy: () => {
-      const activity = session.activityCoordinator.getState();
-      return (
-        activity.activeTools > 0 ||
-        activity.browserOperation !== undefined ||
-        jobStore.hasActiveJobs() ||
-        wsHub.hasActiveSubscribers() ||
-        session.hasPausedDebugger() ||
-        session.hasActiveScreenRecording()
-      );
+  const watchdog = new SocketWatchdog({
+    socketPath,
+    onSocketGone: () => {
+      void handle.shutdown('socket-gone', {preserveFiles: true});
     },
-    onIdle: () => gracefulShutdown('idle-timeout'),
   });
-
-  state.handle = await startDaemonServer(
+  const handle: DaemonSessionHost = createDaemonSessionHost(
     {
       sessionName: plan.session,
       version,
       startedAt,
       contextProvider: session,
-      sessionConfig,
       toolExecutor,
-      jobStore,
-      wsHub,
       listToolsMeta: () => [...toolManifest.list()],
       getToolMeta: name => toolManifest.get(name),
-      onStop: () => gracefulShutdown('stop'),
-      onActivity: () => state.idleController?.touch(),
+      beforeDispose: async preserve => {
+        watchdog.dispose();
+        configWatcher?.dispose();
+        if (!preserve)
+          await deleteSession(info.daemonDir, plan.session, process.pid);
+      },
+      onExit: code => process.exit(code),
     },
-    socketPath,
+    createNetSocketTransport(socketPath),
   );
-
+  const configWatcher = startDaemonConfigWatcher(sessionConfig, {
+    onReload: cfg =>
+      handle.updateIdleTimeout(
+        cfg.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+      ),
+  });
+  await handle.start();
   // 监听成功之后写 session 文件，防止注册表指向未监听的管道
-  state.sessionFile = await saveSessionFile(info, {
+  await saveSession(info.daemonDir, {
     name: plan.session,
     version,
     protocol: PROTOCOL_VERSION,
@@ -306,17 +220,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
     workspaceDir: info.workspaceDir,
   });
 
-  state.idleController.start();
-  state.socketWatchdog = new SocketWatchdog({
-    socketPath,
-    onSocketGone: () => {
-      state.preserveFiles = true;
-      state.sessionFile = undefined;
-      void gracefulShutdown('socket-gone');
-    },
-  });
-  await state.socketWatchdog.start();
-
+  await watchdog.start();
   // 就绪通知（兼容既有测试与外部脚本监听）
   console.log(`Daemon listening on ${socketPath}`);
 
@@ -331,17 +235,7 @@ export async function runDaemon(plan: DaemonPlan): Promise<DaemonRunResult> {
     });
   }
 
-  process.on('SIGINT', () => void gracefulShutdown('SIGINT'));
-  process.on('SIGTERM', () => void gracefulShutdown('SIGTERM'));
-  process.on('exit', () => {
-    if (state.sessionFile?.file && existsSync(state.sessionFile.file)) {
-      try {
-        rmSync(state.sessionFile.file, {force: true});
-      } catch {
-        // 忽略退出清理错误
-      }
-    }
-  });
-
-  return {handle: state.handle!, stop};
+  process.on('SIGINT', () => void handle.shutdown('SIGINT'));
+  process.on('SIGTERM', () => void handle.shutdown('SIGTERM'));
+  return {handle, stop: () => handle.shutdown('stop')};
 }

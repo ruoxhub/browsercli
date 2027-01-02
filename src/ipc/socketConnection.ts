@@ -9,7 +9,12 @@
  * PROTOCOL_VERSION 两侧必须同步修改。
  */
 
-import type net from 'node:net';
+import fs from 'node:fs';
+import net from 'node:net';
+
+import type {ToolRecovery} from '../utils/errors.js';
+
+import type {ServerEventFrame} from './eventHub.js';
 
 export const PROTOCOL_VERSION = 1;
 export const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -23,6 +28,8 @@ export interface DaemonRequest {
 export interface DaemonError {
   code: string;
   message: string;
+  retryable?: boolean;
+  recovery?: ToolRecovery;
   details?: unknown;
 }
 
@@ -37,11 +44,49 @@ export type DaemonMessage =
   | DaemonResponse
   | Record<string, unknown>;
 
-export function pipePath(name: string): string {
-  return process.platform === 'win32' ? `\\\\.\\pipe\\${name}` : name;
+export class DaemonRpcError extends Error {
+  readonly code: string;
+  readonly retryable?: boolean;
+  readonly recovery?: ToolRecovery;
+  readonly details?: unknown;
+  constructor(payload: DaemonError) {
+    super(`[${payload.code ?? 'UNKNOWN'}] ${payload.message ?? 'daemon 错误'}`);
+    this.code = payload.code ?? 'UNKNOWN';
+    this.retryable = payload.retryable;
+    this.recovery = payload.recovery;
+    this.details = payload.details;
+  }
 }
 
-export class SocketConnection {
+export interface DaemonPeer {
+  readonly isOpen: boolean;
+  send(frame: DaemonResponse | ServerEventFrame): Promise<void>;
+  close(): void;
+  onMessage(handler: (message: DaemonMessage) => void): void;
+  onClose(handler: () => void): void;
+}
+
+export interface DaemonCloseOptions {
+  unlinkSocket?: boolean;
+}
+
+export interface DaemonTransport {
+  readonly socketPath: string;
+  start(onPeer: (peer: DaemonPeer) => void): Promise<void>;
+  close(options?: DaemonCloseOptions): Promise<void>;
+}
+
+export class SocketConnection implements DaemonPeer {
+  get isOpen() {
+    return !this.socket.destroyed;
+  }
+  onMessage(handler: (message: DaemonMessage) => void) {
+    this.onmessage = handler;
+  }
+  onClose(handler: () => void) {
+    this.onclose = handler;
+  }
+
   private readonly socket: net.Socket;
   private readonly pendingBuffers: Buffer[] = [];
 
@@ -96,4 +141,41 @@ export class SocketConnection {
       // 非法行直接丢弃：协议双方都是本仓库产物，出现脏数据时静默比崩溃好
     }
   }
+}
+
+export function createNetSocketTransport(socketPath: string): DaemonTransport {
+  const peers = new Set<DaemonPeer>();
+  const server = net.createServer();
+  let closed = false;
+  return {
+    socketPath,
+    async start(onPeer) {
+      if (process.platform !== 'win32')
+        await fs.promises.unlink(socketPath).catch(() => undefined);
+      server.on('connection', socket => {
+        if (closed) {
+          socket.destroy();
+          return;
+        }
+        const peer = new SocketConnection(socket);
+        peers.add(peer);
+        socket.once('close', () => peers.delete(peer));
+        onPeer(peer);
+      });
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(socketPath, resolve);
+      });
+    },
+    async close({unlinkSocket = true} = {}) {
+      closed = true;
+      for (const peer of peers) peer.close();
+      // libuv unlinks the bound path on close, even when another daemon replaced it.
+      if (process.platform !== 'win32' && !unlinkSocket) {
+        server.unref();
+        return;
+      }
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    },
+  };
 }

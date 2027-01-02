@@ -11,13 +11,13 @@ import path from 'node:path';
 import {describe, it} from 'node:test';
 
 import {buildDaemonArgPlan} from '../../../src/ipc/daemonArgs.js';
+import {subscribeToolInvokeEvents} from '../../../src/ipc/daemonSessionHost.js';
 import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
 import type {ToolMeta} from '../../../src/tools/ToolManifest.js';
 import {ErrorCodes, ToolError} from '../../../src/utils/errors.js';
 import {
   seedConfig,
   startDaemonConfigWatcher,
-  subscribeToolInvokeEvents,
 } from '../../../src/worker/daemonMain.js';
 import {SessionContext} from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';

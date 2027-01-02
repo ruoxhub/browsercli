@@ -59,7 +59,7 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
     await server.close();
   });
 
-  it('Workflow 1: Live WsHub (hook.sample, tool.invoke, worker.status) + signed-API hook + network/WS + replay + mock + output-format', async () => {
+  it('Workflow 1: Live EventHub (hook.sample, tool.invoke, worker.status) + signed-API hook + network/WS + replay + mock + output-format', async () => {
     const envCtx = session.envCtx;
     const ipc = await connectIpc(session.socketPath);
     const events: IpcEventMessage[] = [];
@@ -131,7 +131,7 @@ describe('Tier 3: Pairwise Combinatorial Cross-Feature Workflows (F1-F30)', () =
         'srv_pw-sign',
       );
 
-      // get_hook_data bridges window.__hookStore into HookManager -> triggers live hook.sample WsHub event
+      // get_hook_data bridges window.__hookStore into HookManager -> triggers live hook.sample EventHub event
       const fnHookData = await runCliJson(
         ['get_hook_data', '--hookId', 'w1_fn', '--view', 'detail'],
         envCtx,

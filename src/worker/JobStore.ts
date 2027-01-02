@@ -36,7 +36,6 @@ export interface Job {
   status: JobStatus;
   result?: unknown;
   error?: JobError;
-  logs: string[];
   createdAt: string;
   finishedAt?: string;
 }
@@ -44,19 +43,16 @@ export interface Job {
 export interface JobStoreOptions {
   maxJobs?: number;
   retentionMs?: number;
-  maxLogLines?: number;
 }
 
 export class JobStore {
   private readonly jobs = new Map<string, Job>();
   private readonly maxJobs: number;
   private readonly retentionMs: number;
-  private readonly maxLogLines: number;
 
   constructor(options: JobStoreOptions = {}) {
     this.maxJobs = Math.max(1, options.maxJobs ?? 1000);
     this.retentionMs = Math.max(1, options.retentionMs ?? 60 * 60 * 1000);
-    this.maxLogLines = Math.max(1, options.maxLogLines ?? 1000);
   }
 
   create(
@@ -73,7 +69,6 @@ export class JobStore {
       tool,
       params,
       status: 'pending',
-      logs: [],
       createdAt: new Date().toISOString(),
     };
     this.jobs.set(jobId, job);
@@ -85,11 +80,6 @@ export class JobStore {
     const job = this.jobs.get(jobId);
     if (!job) throw new Error('JOB_NOT_FOUND');
     return job;
-  }
-
-  list(): Job[] {
-    this.pruneExpired();
-    return [...this.jobs.values()];
   }
 
   hasActiveJobs(): boolean {
@@ -120,14 +110,6 @@ export class JobStore {
 
   cancel(jobId: string, error: JobError): void {
     this.finalize(jobId, {status: 'cancelled', error});
-  }
-
-  appendLog(jobId: string, line: string): void {
-    const logs = this.get(jobId).logs;
-    logs.push(line);
-    if (logs.length > this.maxLogLines) {
-      logs.splice(0, logs.length - this.maxLogLines);
-    }
   }
 
   private pruneExpired(): void {

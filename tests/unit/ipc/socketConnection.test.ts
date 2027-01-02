@@ -8,10 +8,12 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import test from 'node:test';
 
-import {SocketConnection, pipePath} from '../../../src/ipc/socketConnection.js';
+import {makePipePath} from '../../../src/ipc/registry.js';
+import {SocketConnection} from '../../../src/ipc/socketConnection.js';
 
 function tempPipe(): string {
-  return pipePath(
+  return makePipePath(
+    'test',
     `browsercli-test-${process.pid}-${Math.random().toString(36).slice(2)}`,
   );
 }

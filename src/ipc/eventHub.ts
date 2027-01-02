@@ -47,26 +47,6 @@ const VALID_CHANNELS: ReadonlySet<Channel> = new Set<Channel>([
 
 // ==================== Messages ====================
 
-export interface ClientMsgSubscribe {
-  type: 'subscribe';
-  channel: Channel;
-  filter?: Record<string, unknown>;
-}
-
-export interface ClientMsgUnsubscribe {
-  type: 'unsubscribe';
-  channel: Channel;
-}
-
-export interface ClientMsgPing {
-  type: 'ping';
-}
-
-export type ClientMsg =
-  | ClientMsgSubscribe
-  | ClientMsgUnsubscribe
-  | ClientMsgPing;
-
 export interface ServerMsgEvent {
   type: 'event';
   channel: Channel;
@@ -88,16 +68,10 @@ export interface ServerMsgError {
   message: string;
 }
 
-export interface ServerMsgPong {
-  type: 'pong';
-  ts: number;
-}
-
-export type ServerMsg =
+export type ServerEventFrame =
   | ServerMsgEvent
   | ServerMsgSnapshot
-  | ServerMsgError
-  | ServerMsgPong;
+  | ServerMsgError;
 
 // ==================== Payloads ====================
 
@@ -118,44 +92,38 @@ interface Subscription {
   filter?: Record<string, unknown>;
 }
 
-type FilterFn = (sub: Subscription, ws: MinimalWebSocket) => boolean;
+type FilterFn = (sub: Subscription, sink: EventSink) => boolean;
 
-/**
- * 最小化 Socket / 连接抽象，仅依赖 send / readyState。
- */
-export interface MinimalWebSocket {
-  readonly readyState: number;
-  send(data: string): void;
+export interface EventSink {
+  readonly isOpen: boolean;
+  emit(frame: ServerEventFrame): void;
 }
 
-export class WsHub {
-  private readonly subscriptions = new Map<
-    MinimalWebSocket,
-    Set<Subscription>
-  >();
+export class EventHub {
+  private readonly subscriptions = new Map<EventSink, Set<Subscription>>();
   private readonly lastState = new Map<StateChannel, unknown>();
 
   subscribe(
-    ws: MinimalWebSocket,
+    sink: EventSink,
     channel: Channel,
     filter?: Record<string, unknown>,
   ): void {
     if (!VALID_CHANNELS.has(channel)) {
-      this.sendError(ws, 'INVALID_CHANNEL', `未知频道: ${channel}`, channel);
+      this.sendError(sink, 'INVALID_CHANNEL', `未知频道: ${channel}`, channel);
       return;
     }
 
-    let set = this.subscriptions.get(ws);
+    let set = this.subscriptions.get(sink);
     if (!set) {
       set = new Set();
-      this.subscriptions.set(ws, set);
+      this.subscriptions.set(sink, set);
     }
     set.add({channel, filter});
 
     if (isStateChannel(channel)) {
       const snapshot = this.lastState.get(channel);
       if (snapshot !== undefined) {
-        this.sendMsg(ws, {
+        this.sendMsg(sink, {
           type: 'snapshot',
           channel,
           ts: Date.now(),
@@ -165,17 +133,17 @@ export class WsHub {
     }
   }
 
-  unsubscribe(ws: MinimalWebSocket, channel: Channel): void {
-    const set = this.subscriptions.get(ws);
+  unsubscribe(sink: EventSink, channel: Channel): void {
+    const set = this.subscriptions.get(sink);
     if (!set) return;
     for (const sub of set) {
       if (sub.channel === channel) set.delete(sub);
     }
-    if (set.size === 0) this.subscriptions.delete(ws);
+    if (set.size === 0) this.subscriptions.delete(sink);
   }
 
-  handleDisconnect(ws: MinimalWebSocket): void {
-    this.subscriptions.delete(ws);
+  handleDisconnect(sink: EventSink): void {
+    this.subscriptions.delete(sink);
   }
 
   broadcast(channel: Channel, payload: unknown, filterFn?: FilterFn): void {
@@ -185,24 +153,19 @@ export class WsHub {
       this.lastState.set(channel, payload);
     }
 
-    const msg: ServerMsg = {
+    const msg: ServerEventFrame = {
       type: 'event',
       channel,
       ts: Date.now(),
       payload,
     };
-    const text = JSON.stringify(msg);
 
-    for (const [ws, subs] of this.subscriptions) {
-      if (ws.readyState !== 1) continue;
+    for (const [sink, subs] of this.subscriptions) {
+      if (!sink.isOpen) continue;
       for (const sub of subs) {
         if (sub.channel !== channel) continue;
-        if (filterFn && !filterFn(sub, ws)) continue;
-        try {
-          ws.send(text);
-        } catch {
-          // ignore error
-        }
+        if (filterFn && !filterFn(sub, sink)) continue;
+        this.sendMsg(sink, msg);
         break;
       }
     }
@@ -210,35 +173,6 @@ export class WsHub {
 
   updateState(channel: StateChannel, payload: unknown): void {
     this.lastState.set(channel, payload);
-  }
-
-  handleClientMessage(ws: MinimalWebSocket, raw: string): boolean {
-    let msg: ClientMsg;
-    try {
-      msg = JSON.parse(raw) as ClientMsg;
-    } catch {
-      this.sendError(ws, 'INVALID_JSON', '消息体不是合法 JSON');
-      return false;
-    }
-
-    switch (msg.type) {
-      case 'subscribe':
-        this.subscribe(ws, msg.channel, msg.filter);
-        return true;
-      case 'unsubscribe':
-        this.unsubscribe(ws, msg.channel);
-        return true;
-      case 'ping':
-        this.sendMsg(ws, {type: 'pong', ts: Date.now()});
-        return true;
-      default:
-        this.sendError(
-          ws,
-          'UNKNOWN_TYPE',
-          `未知消息类型: ${(msg as {type?: string}).type ?? 'undefined'}`,
-        );
-        return false;
-    }
   }
 
   getSubscriberCount(channel: Channel): number {
@@ -255,8 +189,8 @@ export class WsHub {
   }
 
   hasActiveSubscribers(): boolean {
-    for (const [ws, subs] of this.subscriptions) {
-      if (ws.readyState === 1 && subs.size > 0) {
+    for (const [sink, subs] of this.subscriptions) {
+      if (sink.isOpen && subs.size > 0) {
         return true;
       }
     }
@@ -268,22 +202,22 @@ export class WsHub {
     else this.lastState.clear();
   }
 
-  private sendMsg(ws: MinimalWebSocket, msg: ServerMsg): void {
-    if (ws.readyState !== 1) return;
+  private sendMsg(sink: EventSink, msg: ServerEventFrame): void {
+    if (!sink.isOpen) return;
     try {
-      ws.send(JSON.stringify(msg));
+      sink.emit(msg);
     } catch {
       // ignore
     }
   }
 
   private sendError(
-    ws: MinimalWebSocket,
+    sink: EventSink,
     code: string,
     message: string,
     channel?: Channel,
   ): void {
-    this.sendMsg(ws, {
+    this.sendMsg(sink, {
       type: 'error',
       code,
       message,
@@ -291,5 +225,3 @@ export class WsHub {
     });
   }
 }
-
-export {WsHub as EventHub};

@@ -15,7 +15,7 @@
 调整启动参数、连接补丁或连接复用时，先读 [ADR-0004](../adr/0004-browser-connection-config-precedence.md)，再沿两条路径核对生效值。
 
 - 启动参数经 `src/cli/startOptions.ts` 的 `serializeStartFlags` 进入 `SessionConfig.fromDaemonPlan`。纯配置启动和隐式启动时，`src/worker/daemonMain.ts` 在 IPC 就绪后自动连接远程目标。
-- `start` 在重启前通过 `buildBrowserConnectOptions` 校验显式参数。存在连接补丁时，内部标记 `--browser-connect-via-ipc` 让 daemon 等待 CLI 的 `browser.connect` 请求，由 `src/ipc/daemonServer.ts` 合入补丁并连接。`--viewport` 和 `--force` 仅走 IPC。
+- `start` 在重启前通过 `buildBrowserConnectOptions` 校验显式参数。存在连接补丁时，内部标记 `--browser-connect-via-ipc` 让 daemon 等待 CLI 的 `browser.connect` 请求，由 `src/ipc/daemonSessionHost.ts` 合入补丁并连接。`--viewport` 和 `--force` 仅走 IPC。
 
 用 `tests/unit/worker/SessionContext.connection.test.ts` 验证并发复用，用 `tests/e2e/tier1/cli-lifecycle-config.test.ts` 验证浏览器实际尺寸。
 
@@ -23,14 +23,14 @@
 
 运行时路径相对 `src/`，测试路径相对 `tests/`。修改工具定义后运行 `npm run build` 刷新 CLI 的 ToolManifest（ADR-0009）。
 
-| 变更目标                     | 调用链与职责                                                                                                                                                  | 定向验证                                                                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| CLI 参数、别名和 `call`      | `cli/cli.ts` 用 `cli/cliCommands.ts` 解析位置参数，交给 `cli/toolInvoke.ts` 发出 `tool.invoke`                                                                | `unit/cli/cli.test.ts`、`unit/cli/toolInvoke.test.ts`                                                         |
-| IPC、取消与超时              | `cli/daemonClient.ts` 管通信超时，`ipc/daemonServer.ts` 的 `runJob` 将取消信号传入 `worker/ToolExecutor.ts`，由 `worker/JobStore.ts` 保留首次终态（ADR-0012） | `unit/ipc/daemonServer.test.ts`、`integration/daemonSocket.integration.test.ts`                               |
-| ToolScope 与目标选择         | `tools/ToolDefinition.ts` 声明作用域。`worker/ToolExecutor.ts` 解析 `pageId` 或 `serviceWorkerId`，再检查前置条件和调度队列（ADR-0008）                       | `unit/worker/PageIdRouting.test.ts`                                                                           |
-| 页面请求采集与导出           | `worker/collectors.ts` 关联页面与 CDP 事件。`tools/network.ts` 经 `worker/BrowserPage.ts` 的 `getNetworkModule` 调用 `modules/network/NetworkModule.ts`       | `unit/worker/NetworkRequestCollector.test.ts`、`unit/tools/network/mockNetwork.test.ts`                       |
-| 跨页 Service Worker 生命周期 | `worker/SessionContext.ts` 按上下文管理 `modules/browser/ServiceWorkerMonitor.ts`，查询和淘汰由 `modules/browser/ServiceWorkerHistory.ts` 负责                | `integration/browserTargetInspector.integration.test.ts`、`unit/modules/browser/ServiceWorkerHistory.test.ts` |
-| 工具结果与 CLI 输出          | `worker/ToolResponse.ts` 物化 DeclarativeResponse，`cli/formatResponse.ts` 渲染结果（ADR-0010）                                                               | `unit/worker/ToolResponseProcessor.test.ts`、`unit/cli/formatResponse.test.ts`                                |
+| 变更目标                     | 调用链与职责                                                                                                                                                       | 定向验证                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| CLI 参数、别名和 `call`      | `cli/cli.ts` 用 `cli/cliCommands.ts` 解析位置参数，交给 `cli/toolInvoke.ts` 发出 `tool.invoke`                                                                     | `unit/cli/cli.test.ts`、`unit/cli/toolInvoke.test.ts`                                                         |
+| IPC、取消与超时              | `cli/daemonClient.ts` 管通信超时，`ipc/daemonSessionHost.ts` 的 `runJob` 将取消信号传入 `worker/ToolExecutor.ts`，由 `worker/JobStore.ts` 保留首次终态（ADR-0012） | `unit/ipc/daemonSessionHost.test.ts`、`integration/daemonSocket.integration.test.ts`                          |
+| ToolScope 与目标选择         | `tools/ToolDefinition.ts` 声明作用域。`worker/ToolExecutor.ts` 解析 `pageId` 或 `serviceWorkerId`，再检查前置条件和调度队列（ADR-0008）                            | `unit/worker/PageIdRouting.test.ts`                                                                           |
+| 页面请求采集与导出           | `worker/collectors.ts` 关联页面与 CDP 事件。`tools/network.ts` 经 `worker/BrowserPage.ts` 的 `getNetworkModule` 调用 `modules/network/NetworkModule.ts`            | `unit/worker/NetworkRequestCollector.test.ts`、`unit/tools/network/mockNetwork.test.ts`                       |
+| 跨页 Service Worker 生命周期 | `worker/SessionContext.ts` 按上下文管理 `modules/browser/ServiceWorkerMonitor.ts`，查询和淘汰由 `modules/browser/ServiceWorkerHistory.ts` 负责                     | `integration/browserTargetInspector.integration.test.ts`、`unit/modules/browser/ServiceWorkerHistory.test.ts` |
+| 工具结果与 CLI 输出          | `worker/ToolResponse.ts` 物化 DeclarativeResponse，`cli/formatResponse.ts` 渲染结果（ADR-0010）                                                                    | `unit/worker/ToolResponseProcessor.test.ts`、`unit/cli/formatResponse.test.ts`                                |
 
 ## 文件结构
 

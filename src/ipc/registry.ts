@@ -184,7 +184,7 @@ export async function loadSession(
   assertValidSessionName(name);
   try {
     const data = await fs.promises.readFile(
-      path.join(daemonDir, `${name}.session`),
+      sessionFilePath(daemonDir, name),
       'utf-8',
     );
     return JSON.parse(data) as SessionRegistryEntry;
@@ -205,14 +205,32 @@ export async function listSessions(
   return result;
 }
 
+export function sessionFilePath(daemonDir: string, name: string): string {
+  assertValidSessionName(name);
+  return path.join(daemonDir, `${name}.session`);
+}
+
+export async function saveSession(
+  daemonDir: string,
+  entry: SessionRegistryEntry,
+): Promise<void> {
+  const file = sessionFilePath(daemonDir, entry.name);
+  await fs.promises.mkdir(daemonDir, {recursive: true, mode: 0o700});
+  await fs.promises.writeFile(file, JSON.stringify(entry, null, 2), 'utf8');
+}
+
 export async function deleteSession(
   daemonDir: string,
   name: string,
+  expectedPid?: number,
 ): Promise<void> {
-  assertValidSessionName(name);
-  await fs.promises
-    .rm(path.join(daemonDir, `${name}.session`), {force: true})
-    .catch(() => undefined);
+  const file = sessionFilePath(daemonDir, name);
+  if (
+    expectedPid !== undefined &&
+    (await loadSession(daemonDir, name))?.pid !== expectedPid
+  )
+    return;
+  await fs.promises.rm(file, {force: true}).catch(() => undefined);
 }
 
 /** 检查指定 PID 是否在当前系统运行。 */
@@ -240,52 +258,4 @@ export function killPidForce(pid: number): void {
   } catch {
     // 忽略已退出或无权限
   }
-}
-
-export interface SessionFile {
-  file: string;
-  daemonDir: string;
-  entry: SessionRegistryEntry;
-}
-
-export async function saveSessionFile(
-  info: ClientInfo,
-  entry: SessionRegistryEntry,
-): Promise<SessionFile> {
-  assertValidSessionName(entry.name);
-  await fs.promises.mkdir(info.daemonDir, {recursive: true, mode: 0o700});
-  const file = path.join(info.daemonDir, `${entry.name}.session`);
-  await fs.promises.writeFile(file, JSON.stringify(entry, null, 2), 'utf-8');
-  return {file, daemonDir: info.daemonDir, entry};
-}
-
-export async function loadSessionFile(
-  info: ClientInfo,
-  name: string,
-): Promise<SessionFile | undefined> {
-  assertValidSessionName(name);
-  const entry = await loadSession(info.daemonDir, name);
-  if (!entry) return undefined;
-  const file = path.join(info.daemonDir, `${name}.session`);
-  return {
-    file,
-    daemonDir: info.daemonDir,
-    entry,
-  };
-}
-
-export async function listSessionFiles(
-  info: ClientInfo,
-): Promise<SessionFile[]> {
-  const names = await fs.promises.readdir(info.daemonDir).catch(() => []);
-  const result: SessionFile[] = [];
-  for (const n of names.filter(f => f.endsWith('.session'))) {
-    const loaded = await loadSessionFile(info, path.basename(n, '.session'));
-    if (loaded) result.push(loaded);
-  }
-  return result;
-}
-
-export async function deleteSessionFile(sf: SessionFile): Promise<void> {
-  await fs.promises.rm(sf.file, {force: true}).catch(() => undefined);
 }

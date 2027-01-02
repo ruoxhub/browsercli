@@ -15,12 +15,13 @@ import {
   assertValidSessionName,
   computeClientInfo,
   computeWorkspaceDir,
-  deleteSessionFile,
-  listSessionFiles,
-  loadSessionFile,
+  deleteSession,
+  listSessions,
+  loadSession,
   makePipePath,
   resolveSessionName,
-  saveSessionFile,
+  saveSession,
+  sessionFilePath,
   type SessionRegistryEntry,
 } from '../../../src/ipc/registry.js';
 
@@ -220,21 +221,23 @@ describe('session file round-trip', () => {
     try {
       const info = computeClientInfo(root);
       const config = testConfig('s1');
-      const saved = await saveSessionFile(info, config);
-      assert.ok(saved.file.endsWith('s1.session'));
+      await saveSession(info.daemonDir, config);
+      assert.ok(sessionFilePath(info.daemonDir, 's1').endsWith('s1.session'));
 
-      const loaded = await loadSessionFile(info, 's1');
-      assert.deepEqual(loaded?.entry, config);
+      const loaded = await loadSession(info.daemonDir, 's1');
+      assert.deepEqual(loaded, config);
 
-      assert.equal(await loadSessionFile(info, 'missing'), undefined);
+      assert.equal(await loadSession(info.daemonDir, 'missing'), undefined);
 
       fs.writeFileSync(path.join(info.daemonDir, '1.err'), 'noise');
-      const list = await listSessionFiles(info);
+      const list = await listSessions(info.daemonDir);
       assert.equal(list.length, 1);
-      assert.equal(list[0].entry.name, 's1');
+      assert.equal(list[0].name, 's1');
 
-      await deleteSessionFile(saved);
-      assert.equal(await loadSessionFile(info, 's1'), undefined);
+      await deleteSession(info.daemonDir, 's1', config.pid + 1);
+      assert.deepEqual(await loadSession(info.daemonDir, 's1'), config);
+      await deleteSession(info.daemonDir, 's1', config.pid);
+      assert.equal(await loadSession(info.daemonDir, 's1'), undefined);
     } finally {
       if (prev === undefined) delete process.env.BROWSERCLI_DAEMON_DIR;
       else process.env.BROWSERCLI_DAEMON_DIR = prev;
