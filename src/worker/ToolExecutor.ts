@@ -16,7 +16,6 @@
  */
 
 import {STATIC_TOOL_HANDLERS} from '../tools/generated-tools-index.js';
-import {ToolPrerequisiteChecker} from '../tools/prerequisites/ToolPrerequisiteChecker.js';
 import {
   validateToolInput,
   type ValidationFailure,
@@ -32,7 +31,8 @@ import {createToolError, ErrorCodes, ToolError} from '../utils/errors.js';
 import type {BrowserPage} from './BrowserPage.js';
 import {ConcurrencyQueue} from './ConcurrencyQueue.js';
 import type {PageHealthTracker} from './context/PageHealthTracker.js';
-import type {SessionContext, ToolTabContext} from './SessionContext.js';
+import type {SessionContext} from './SessionContext.js';
+import {ToolExecutionGate} from './ToolExecutionGate.js';
 import {
   ToolResponseAccumulator,
   ToolResponseProcessor,
@@ -41,20 +41,6 @@ import {
 } from './ToolResponse.js';
 
 export {ConcurrencyQueue};
-
-const CONTEXT_SENSITIVE_PREFIXES = [
-  'page',
-  'navigation',
-  'dom',
-  'debugger',
-  'network',
-  'hook',
-  'script',
-  'console',
-  'input',
-  'frames',
-  'screenshot',
-] as const;
 
 export function isAnyToolDefinition(
   value: unknown,
@@ -70,7 +56,7 @@ export interface ToolExecutorOptions {
   session: SessionContext;
   processor?: ToolResponseProcessor;
   telemetry?: ToolTelemetry;
-  prerequisiteChecker?: ToolPrerequisiteChecker;
+  executionGate?: Pick<ToolExecutionGate, 'assertCanExecute'>;
   resultRecorder?: ToolResultRecorder;
   healthTracker?: PageHealthTracker;
   /** 可选自定义静态表（供单测注入 fake 工具） */
@@ -81,12 +67,10 @@ export class ToolExecutor {
   private readonly session: SessionContext;
   private readonly processor: ToolResponseProcessor;
   private readonly telemetry: ToolTelemetry;
-  private readonly prerequisiteChecker: ToolPrerequisiteChecker;
+  private readonly executionGate: Pick<ToolExecutionGate, 'assertCanExecute'>;
   private readonly resultRecorder: ToolResultRecorder;
-  private readonly healthTracker: PageHealthTracker;
   private readonly staticHandlers: Readonly<Record<string, AnyToolDefinition>>;
   private readonly concurrencyQueue = new ConcurrencyQueue();
-  private readonly contextSensitiveCache = new Map<string, boolean>();
   private lastToolName: string | null = null;
   private consecutiveCount = 0;
 
@@ -99,10 +83,12 @@ export class ToolExecutor {
           options.session.sessionConfig.resolved.outputMaxSize,
       });
     this.telemetry = options.telemetry ?? new ToolTelemetry(options.session);
-    this.healthTracker = options.healthTracker ?? options.session.healthTracker;
-    this.prerequisiteChecker =
-      options.prerequisiteChecker ??
-      new ToolPrerequisiteChecker(options.session, this.healthTracker);
+    this.executionGate =
+      options.executionGate ??
+      new ToolExecutionGate(
+        options.session,
+        options.healthTracker ?? options.session.healthTracker,
+      );
     this.resultRecorder =
       options.resultRecorder ??
       new ToolResultRecorder(() =>
@@ -160,35 +146,14 @@ export class ToolExecutor {
           ? undefined
           : this.resolveTargetPage(toolName, meta, explicitPageId);
 
-        this.prerequisiteChecker.check(
+        this.executionGate.assertCanExecute({
           toolName,
-          workerId ? {browser: 'connected'} : meta.requirements,
-          meta.prerequisites,
+          tool,
+          requirements: workerId ? {browser: 'connected'} : meta.requirements,
+          legacyPrerequisites: meta.prerequisites,
           targetPage,
-        );
-
-        if (
-          isPageToolDefinition(tool) &&
-          !workerId &&
-          tool.requirePage !== false &&
-          !targetPage
-        ) {
-          throw createToolError(
-            ErrorCodes.PAGE_REQUIRED,
-            '当前没有选中的页面，请先调用 new_page 或 select_page',
-            {toolName},
-            {
-              retryable: false,
-              recovery: {
-                tool: 'list_pages',
-                command: 'browsercli list_pages',
-                reason: 'List or open a page first.',
-              },
-            },
-          );
-        }
-
-        this.checkDialogBlock(toolName, tool, targetPage);
+          isServiceWorkerQuery: Boolean(workerId),
+        });
 
         const pageKey =
           workerId ?? targetPage?.id ?? this.resolveSelectedPageKey();
@@ -278,32 +243,6 @@ export class ToolExecutor {
     return selected?.id ?? 'default';
   }
 
-  private checkDialogBlock(
-    toolName: string,
-    tool: AnyToolDefinition,
-    targetPage?: BrowserPage,
-  ): void {
-    if (tool.blockedByDialog !== true) {
-      return;
-    }
-    const dialog = targetPage?.getDialog();
-    if (dialog) {
-      throw createToolError(
-        ErrorCodes.PREREQUISITE,
-        `Page has an open "${dialog.type()}" dialog ("${dialog.message()}"). Handle it with handle_dialog before calling "${toolName}".`,
-        {toolName, dialogType: dialog.type()},
-        {
-          retryable: false,
-          recovery: {
-            tool: 'handle_dialog',
-            command: 'browsercli handle_dialog --action accept',
-            reason: 'Accept or dismiss the open dialog before retrying.',
-          },
-        },
-      );
-    }
-  }
-
   private validateParams(
     toolName: string,
     meta: ToolMeta,
@@ -372,12 +311,10 @@ export class ToolExecutor {
     }
 
     this.recordToolCall(toolName);
-    let tabContext: ToolTabContext | undefined;
-    if (!workerId && this.isContextSensitive(toolName)) {
-      tabContext = targetPage
+    const tabContext =
+      !workerId && isPageToolDefinition(tool) && targetPage
         ? this.session.getContextMetaForPage(targetPage)
-        : this.session.getContextMeta();
-    }
+        : undefined;
     return this.processor.process(
       accumulator.toJSON({
         toolName,
@@ -395,18 +332,6 @@ export class ToolExecutor {
       this.lastToolName = toolName;
       this.consecutiveCount = 1;
     }
-  }
-
-  private isContextSensitive(toolName: string): boolean {
-    const cached = this.contextSensitiveCache.get(toolName);
-    if (cached !== undefined) return cached;
-
-    const lower = toolName.toLowerCase();
-    const result = CONTEXT_SENSITIVE_PREFIXES.some(prefix =>
-      lower.startsWith(prefix),
-    );
-    this.contextSensitiveCache.set(toolName, result);
-    return result;
   }
 
   private recordSuccess(

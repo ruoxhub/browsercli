@@ -638,11 +638,6 @@ export const manifest = {
   name: 'hook',
   description: 'JavaScript runtime hook creation and management tools.',
   profile: 'workflow',
-  prerequisites: {
-    injectHook: [
-      {condition: 'requiresPage', fix: 'Start or attach a browser page first.'},
-    ],
-  },
   toolDependencies: [
     {from: 'injectHook', to: 'createHook', relation: 'requires', weight: 1},
   ],

@@ -10,6 +10,7 @@ import {describe, it} from 'node:test';
 import type {Page} from 'patchright';
 
 import {loadStaticToolsManifest} from '../../../src/cli/tools-manifest-loader.js';
+import {ServiceWorkerHistory} from '../../../src/modules/browser/ServiceWorkerHistory.js';
 import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
 import {
   definePageTool,
@@ -220,6 +221,52 @@ describe('pageId multi-tab routing across browsercli tools', () => {
     assert.equal(statelessCount, 11);
   });
 
+  it('reports the clicked tab without switching the selected page', async t => {
+    const pageA = createFakePage('https://a.example/');
+    const pageB = createFakePage('https://b.example/');
+    const clicked: string[] = [];
+    pageB.mainFrame().locator = (selector: string) => ({
+      click: async () => clicked.push(selector),
+    });
+    const {session} = await createConnectedSession({
+      pages: () => [pageA, pageB],
+    });
+    t.after(() => session.dispose());
+    session.selectPage(pageA);
+    const pageId = session.getPageId(pageB);
+    const result = (await new ToolExecutor({session}).execute(
+      ToolManifest.default().get('click')!,
+      {pageId, selector: '#submit'},
+    )) as {structuredContent: Record<string, unknown>};
+    assert.deepEqual(clicked, ['#submit']);
+    assert.equal(session.getSelectedPage(), pageA);
+    assert.deepEqual(result.structuredContent._tabContext, {
+      pageId,
+      tabIndex: 1,
+      title: null,
+      url: 'https://b.example/',
+    });
+  });
+
+  it('omits selected page metadata from Service Worker history', async t => {
+    const page = createFakePage('https://selected.example/');
+    const {session} = await createConnectedSession({pages: () => [page]});
+    t.after(() => session.dispose());
+    assert.equal(session.getSelectedPage(), page);
+    const history = t.mock.method(
+      session,
+      'getServiceWorkerHistory',
+      async () => new ServiceWorkerHistory(),
+    );
+    const result = (await new ToolExecutor({session}).execute(
+      ToolManifest.default().get('list_network_requests')!,
+      {serviceWorkerId: 'sw-1'},
+    )) as {structuredContent: Record<string, unknown>};
+    assert.deepEqual(history.mock.calls[0].arguments, ['sw-1']);
+    assert.equal(result.structuredContent.success, true);
+    assert.equal('_tabContext' in result.structuredContent, false);
+  });
+
   it('routes navigate_page, resize_page, list_frames, and select_frame via pageId without switching selectedPage', async () => {
     const session = new SessionContext();
     const pageA = createFakePage('https://a.example/');
@@ -263,27 +310,34 @@ describe('pageId multi-tab routing across browsercli tools', () => {
 
     const framesA = (await executor.execute(listFramesMeta, {
       pageId: pageAId,
-    })) as {structuredContent: {data: {selectedIndex: number}}};
+    })) as {
+      structuredContent: {data: {selectedIndex: number}; _tabContext?: unknown};
+    };
     const framesB = (await executor.execute(listFramesMeta, {
       pageId: pageBId,
-    })) as {structuredContent: {data: {selectedIndex: number}}};
+    })) as {
+      structuredContent: {data: {selectedIndex: number}; _tabContext?: unknown};
+    };
 
     // pageA still has main frame (index 0) selected, pageB has child frame (index 1)
     assert.equal(framesA.structuredContent.data.selectedIndex, 0);
     assert.equal(framesB.structuredContent.data.selectedIndex, 1);
     assert.equal(session.getSelectedPage(), pageA as unknown as Page);
 
-    // 4. ContextGuard _tabContext reflects targeted pageId (page-2)
-    const framesBWithMeta = (await executor.execute(listFramesMeta, {
+    const target = {
       pageId: pageBId,
-    })) as {
-      structuredContent: {
-        data?: unknown;
-        _tabContext?: {pageId: string; tabIndex: number};
-      };
+      tabIndex: 1,
+      url: 'https://b-next.example/',
+      title: null,
     };
-    // list_frames starts with 'list_' (not context-sensitive prefix), so verify with page-prefixed probe
-    assert.equal(framesBWithMeta.structuredContent.data !== undefined, true);
+    assert.deepEqual(navRes.structuredContent._tabContext, target);
+    assert.deepEqual(framesA.structuredContent._tabContext, {
+      pageId: pageAId,
+      tabIndex: 0,
+      url: 'https://a.example/',
+      title: null,
+    });
+    assert.deepEqual(framesB.structuredContent._tabContext, target);
   });
 
   it('routes list_network_requests and clear_network_requests via pageId using targetPage-bound NetworkServices', async () => {
@@ -514,6 +568,7 @@ describe('pageId multi-tab routing across browsercli tools', () => {
       type: 'fetch',
     })) as {structuredContent: {success: boolean; data: {hookId: string}}};
     assert.equal(hookRes.structuredContent.success, true);
+    assert.equal('_tabContext' in hookRes.structuredContent, false);
 
     const hookId = hookRes.structuredContent.data.hookId;
     assert.ok(hookId);
