@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import {fillControl} from '../../modules/dom/formControl.js';
 import type {
   ScenarioAdapter,
   ScenarioConsoleRecord,
@@ -11,6 +12,7 @@ import type {
   ScenarioRequestInput,
   ScenarioRequestResponse,
 } from '../../modules/scenario/runner.js';
+import {createToolError, ErrorCodes} from '../../utils/errors.js';
 import type {ContextPage} from '../ToolDefinition.js';
 
 import {resolveTargetLocator} from './elementLocator.js';
@@ -39,8 +41,17 @@ export function createScenarioAdapter(page: ContextPage): ScenarioAdapter {
           await resolved.click();
         },
         async fill(value: string) {
-          const {locator: resolved} = await target();
-          await resolved.fill(value);
+          const {locator: resolved, targetDescription} = await target();
+          // 与 fill 工具同一控件分类：select / checkbox / ARIA toggle 不走裸 fill
+          await resolved.waitFor?.({state: 'attached'});
+          const {found} = await fillControl(resolved, value);
+          if (!found) {
+            throw createToolError(
+              ErrorCodes.NOT_FOUND,
+              `Element not found: ${targetDescription}`,
+              {toolName: 'run_scenario', target: targetDescription},
+            );
+          }
         },
         async press(key: string) {
           const {locator: resolved} = await target();

@@ -7,16 +7,13 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
+import type {ControlSnapshot} from '../../../../src/modules/dom/formControl.js';
 import {
   checkReadback,
   decideReadbackWarning,
-  isSensitiveField,
-  probeLocatorSensitivity,
-  probeReadbackValue,
-  type ReadbackProbe,
 } from '../../../../src/modules/snapshot/readback.js';
 
-function textProbe(value: string, maxLength?: number): ReadbackProbe {
+function textProbe(value: string, maxLength?: number): ControlSnapshot {
   return {
     kind: 'text',
     value,
@@ -126,7 +123,7 @@ describe('readback decision (pure)', () => {
   });
 
   it('accepts select option label/text alternates as a match', () => {
-    const probe: ReadbackProbe = {
+    const probe: ControlSnapshot = {
       kind: 'select',
       value: 'cn',
       alternates: ['中国'],
@@ -197,75 +194,104 @@ describe('readback decision (pure)', () => {
   });
 });
 
-describe('isSensitiveField', () => {
-  it('detects password type and sensitive names', () => {
-    assert.equal(isSensitiveField({type: 'password'}), true);
-    assert.equal(isSensitiveField({type: 'text', name: 'userPassword'}), true);
-    assert.equal(
-      isSensitiveField({type: 'text', autocomplete: 'current-password'}),
-      true,
+describe('decideReadbackWarning (toggle normalization)', () => {
+  const checkbox = (value: 'true' | 'false') => ({
+    kind: 'toggle' as const,
+    value,
+    type: 'checkbox',
+  });
+
+  for (const [expected, actual] of [
+    ['yes', 'true'],
+    ['1', 'true'],
+    ['on', 'true'],
+    ['checked', 'true'],
+    [' TRUE ', 'true'],
+    ['no', 'false'],
+    ['0', 'false'],
+    ['off', 'false'],
+    ['unchecked', 'false'],
+  ] as const) {
+    it(`treats "${expected}" as a match for a ${actual} toggle`, () => {
+      assert.equal(
+        decideReadbackWarning({
+          target: '#agree',
+          expected,
+          probe: checkbox(actual),
+        }),
+        undefined,
+      );
+    });
+  }
+
+  it('still reports value_rewritten when the toggle state differs', () => {
+    assert.deepEqual(
+      decideReadbackWarning({
+        target: '#agree',
+        expected: 'on',
+        probe: checkbox('false'),
+      }),
+      {
+        code: 'value_rewritten',
+        uid: null,
+        target: '#agree',
+        expected: 'on',
+        actual: 'false',
+      },
     );
-    assert.equal(isSensitiveField({type: 'text', id: 'apiToken'}), true);
-    assert.equal(isSensitiveField({type: 'text', name: 'email'}), false);
-    assert.equal(isSensitiveField({}), false);
+  });
+
+  it('does not normalize booleans for text controls', () => {
+    assert.equal(
+      decideReadbackWarning({
+        target: '#nick',
+        expected: 'yes',
+        probe: textProbe('true'),
+      })?.code,
+      'value_rewritten',
+    );
   });
 });
 
-describe('probeReadbackValue (in-page probe)', () => {
-  it('reads input value with maxlength and metadata', () => {
+describe('checkReadback (ARIA toggles)', () => {
+  function ariaLocator(role: string, ariaChecked: string) {
     const el = {
-      tagName: 'INPUT',
-      type: 'text',
-      value: 'abc',
-      maxLength: 6,
-      name: 'nick',
-      id: 'nick-input',
-      autocomplete: 'off',
-    } as unknown as Element;
-    assert.deepEqual(probeReadbackValue(el), {
-      kind: 'text',
-      value: 'abc',
-      maxLength: 6,
-      type: 'text',
-      name: 'nick',
-      id: 'nick-input',
-      autocomplete: 'off',
+      tagName: 'DIV',
+      textContent: '开启',
+      getAttribute: (name: string) =>
+        name === 'role' ? role : name === 'aria-checked' ? ariaChecked : null,
+    };
+    return {
+      count: async () => 1,
+      first: () => ({
+        evaluate: async (fn: (node: Element) => unknown) =>
+          fn(el as unknown as Element),
+      }),
+    };
+  }
+
+  for (const role of ['switch', 'checkbox', 'radio']) {
+    it(`reads role="${role}" state from aria-checked`, async () => {
+      assert.equal(
+        await checkReadback({
+          locator: ariaLocator(role, 'true'),
+          target: '#t',
+          expected: 'true',
+        }),
+        undefined,
+      );
+      assert.equal(
+        (
+          await checkReadback({
+            locator: ariaLocator(role, 'false'),
+            target: '#t',
+            expected: 'true',
+          })
+        )?.actual,
+        'false',
+      );
     });
-  });
-
-  it('reads checkbox state as a boolean string', () => {
-    const el = {
-      tagName: 'INPUT',
-      type: 'checkbox',
-      checked: true,
-      name: '',
-      id: '',
-      autocomplete: '',
-    } as unknown as Element;
-    const probe = probeReadbackValue(el);
-    assert.equal(probe.kind, 'toggle');
-    assert.equal(probe.value, 'true');
-  });
-
-  it('reads select value plus option label/text alternates', () => {
-    const el = {
-      tagName: 'SELECT',
-      value: 'cn',
-      selectedOptions: [{label: '中国', textContent: ' 中国 '}],
-    } as unknown as Element;
-    const probe = probeReadbackValue(el);
-    assert.equal(probe.kind, 'select');
-    assert.equal(probe.value, 'cn');
-    assert.deepEqual(probe.alternates, ['中国', '中国']);
-  });
-
-  it('reads contenteditable text content', () => {
-    const el = {tagName: 'DIV', textContent: 'hello'} as unknown as Element;
-    assert.deepEqual(probeReadbackValue(el), {
-      kind: 'contenteditable',
-      value: 'hello',
-    });
-  });
+  }
 });
 
 describe('readback probes run in the isolated world', () => {
@@ -291,24 +317,6 @@ describe('readback probes run in the isolated world', () => {
     });
     assert.equal(warning, undefined);
     assert.deepEqual(seen, [{isolated: true}]);
-  });
-
-  it('passes isolatedContext=true when probing field sensitivity', async () => {
-    const seen: Array<boolean | undefined> = [];
-    const sensitive = await probeLocatorSensitivity({
-      first: () => ({
-        evaluate: async (
-          _fn: (el: Element) => unknown,
-          _options?: {timeout?: number},
-          isolatedContext?: boolean,
-        ) => {
-          seen.push(isolatedContext);
-          return {type: 'password', name: 'pw', id: '', autocomplete: ''};
-        },
-      }),
-    });
-    assert.equal(sensitive, true);
-    assert.deepEqual(seen, [true]);
   });
 });
 
@@ -378,33 +386,5 @@ describe('checkReadback (locator adapter)', () => {
     });
     assert.equal(warning?.code, 'navigated');
     assert.equal(evaluated, false);
-  });
-
-  it('detects sensitivity via the pre-action probe', async () => {
-    const sensitive = await probeLocatorSensitivity({
-      first: () => ({
-        evaluate: async () => ({
-          type: 'password',
-          name: 'pw',
-          id: '',
-          autocomplete: '',
-        }),
-      }),
-    });
-    assert.equal(sensitive, true);
-
-    const notSensitive = await probeLocatorSensitivity({
-      first: () => ({
-        evaluate: async () => ({
-          type: 'text',
-          name: 'nick',
-          id: '',
-          autocomplete: '',
-        }),
-      }),
-    });
-    assert.equal(notSensitive, false);
-
-    assert.equal(await probeLocatorSensitivity({}), false);
   });
 });

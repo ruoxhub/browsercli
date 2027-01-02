@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {fill} from '../../../../src/tools/input.js';
-import {fillElement} from '../../../../src/tools/input.js';
 import {fillForm} from '../../../../src/tools/input.js';
 import {ToolError} from '../../../../src/utils/errors.js';
 
@@ -27,63 +26,6 @@ function captureResponse() {
 }
 
 describe('input fill tools', () => {
-  it('fills through the selected frame with a bounded action', async () => {
-    const calls: Array<{kind: string; value?: unknown}> = [];
-    const loc = {
-      count: async () => {
-        calls.push({kind: 'count', value: '#name'});
-        return 1;
-      },
-      first: () => ({
-        evaluate: async (_fn: unknown) => {
-          calls.push({kind: 'evaluate', value: '#name'});
-          return false;
-        },
-      }),
-      fill: async (value: string, options: {timeout: number}) => {
-        calls.push({kind: 'fill', value: {value, options}});
-      },
-      selectOption: async (value: string, options: {timeout: number}) => {
-        calls.push({kind: 'selectOption', value: {value, options}});
-      },
-    };
-    const frame = {
-      locator: (selector: string) => {
-        calls.push({kind: 'locator', value: selector});
-        return loc;
-      },
-      page: () => {
-        throw new Error('page() must not be used');
-      },
-    };
-
-    const result = await fillElement(frame as never, '#name', 'alice', 20);
-
-    assert.deepEqual(result, {found: true, isSelect: false});
-    assert.deepEqual(calls, [
-      {kind: 'locator', value: '#name'},
-      {kind: 'count', value: '#name'},
-      {kind: 'evaluate', value: '#name'},
-      {
-        kind: 'fill',
-        value: {value: 'alice', options: {timeout: 20}},
-      },
-    ]);
-  });
-
-  it('rejects a debugger-stalled frame query at its deadline', async () => {
-    const frame = {
-      locator: () => ({
-        count: async () => await new Promise<never>(() => undefined),
-      }),
-    };
-
-    await assert.rejects(
-      fillElement(frame as never, '#name', 'alice', 10),
-      /查找表单元素 超时 \(10ms\)/,
-    );
-  });
-
   it('fill preserves its structured response without using page()', async () => {
     let fillOptions: {timeout: number} | undefined;
     const loc = {
@@ -184,7 +126,13 @@ describe('input fill tools', () => {
             }
           : {
               count: async () => 1,
-              first: () => ({evaluate: async () => true}),
+              first: () => ({
+                evaluate: async (fn: (el: unknown) => unknown) =>
+                  fn({tagName: 'SELECT', value: '', selectedOptions: []}),
+              }),
+              fill: async () => {
+                throw new Error('select must not use fill');
+              },
               selectOption: async (value: string, options: {timeout: number}) =>
                 selected.push({value, timeout: options.timeout}),
             },

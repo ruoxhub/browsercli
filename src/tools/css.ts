@@ -8,7 +8,8 @@ import {
   computedStyleNames,
   formatMatchedStyles,
 } from '../formatters/cssFormatter.js';
-import {withCssNode, readCssValues} from '../modules/browser/CssInspection.js';
+import {withCdpDomNode} from '../modules/browser/cdpDomNode.js';
+import {readCssValues} from '../modules/browser/CssInspection.js';
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
@@ -79,7 +80,7 @@ export const getCssStyles = definePageTool({
       });
     }
     const page = ctx.rawPage;
-    // 探针属性 + DOM.querySelector 基于 page 级顶层文档，子 frame 内的元素
+    // CDP 节点桥基于 page 级顶层文档，子 frame 内的元素
     // 无法桥接；显式报错好过最后以「CDP 查询失败」误导调用方。
     // 仅当上下文确实暴露 parentFrame() 时才判定（测试替身可能没有）。
     const parentFrame = frame
@@ -99,7 +100,7 @@ export const getCssStyles = definePageTool({
       toolName: 'get_css_styles',
     });
     try {
-      const report = await withCssNode(
+      const report = await withCdpDomNode(
         page,
         locator,
         async (client, nodeId, element) => {
@@ -127,6 +128,7 @@ export const getCssStyles = definePageTool({
           });
           return {...matched, computedStyles};
         },
+        {domains: ['CSS'], probePrefix: 'data-pcli-css-probe'},
       );
       if (!report) {
         throw createToolError(

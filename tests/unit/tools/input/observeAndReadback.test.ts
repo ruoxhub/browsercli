@@ -19,6 +19,12 @@ import {
   uploadFile,
 } from '../../../../src/tools/input.js';
 import {ToolResponseAccumulator} from '../../../../src/worker/ToolResponse.js';
+import {
+  fakeFormElement,
+  type FakeFormElementInit,
+  fakeFormLocator,
+  type FakeFormLocatorOptions,
+} from '../../helpers/fakeFormControl.js';
 
 /** 观察 observe 参数是否透传给等待助手，并返回可控的 wait 结果。 */
 function makeActionPage(waitResult: WaitForEventsResult | undefined) {
@@ -395,55 +401,40 @@ describe('interactive tools --observe parameter', () => {
 });
 
 describe('fill / fill_form / select read-back warnings', () => {
-  function fillFrame(probeResult: unknown, options?: {counts?: number[]}) {
-    const counts = options?.counts ?? [1];
-    let countCall = 0;
-    const locator = {
-      count: async () => counts[Math.min(countCall++, counts.length - 1)]!,
-      first: () => ({
-        evaluate: async (fn: unknown) => {
-          const fnText = String(fn);
-          // 填充前的类型探测（isSelect/isToggle）
-          if (fnText.includes('isSelect')) {
-            return {isSelect: true, isToggle: false};
-          }
-          // 敏感字段探测：与回读探针的字段类型保持一致
-          if (fnText.includes('probeFieldMeta')) {
-            const probe = probeResult as {type?: string} | undefined;
-            return {
-              type: probe?.type ?? 'text',
-              name: 'nick',
-              id: '',
-              autocomplete: '',
-            };
-          }
-          // 回读探针
-          return probeResult;
-        },
-      }),
-      fill: async () => undefined,
-      selectOption: async () => undefined,
-    };
+  function fillFrame(
+    init: FakeFormElementInit,
+    options?: FakeFormLocatorOptions,
+  ) {
+    const el = fakeFormElement(init);
+    const locator = fakeFormLocator(el, options);
     const frame = {
       locator: () => locator,
       page: () => {
         throw new Error('page() must not be used');
       },
     };
-    return {frame};
+    return {frame, el, locator};
   }
 
-  it('reports no warning when the read-back value matches', async () => {
-    const {frame} = fillFrame({kind: 'text', value: 'alice'});
+  async function runFill(
+    frame: unknown,
+    params: {selector: string; value: string},
+  ) {
     const response = new ToolResponseAccumulator();
     await fill.handler(
       {
         page: {getSelectedFrameOrNull: () => frame} as never,
-        params: {selector: '#name', value: 'alice'},
+        params,
       },
       response,
       {} as never,
     );
+    return response;
+  }
+
+  it('reports no warning when the read-back value matches', async () => {
+    const {frame} = fillFrame({tag: 'input', name: 'nick'});
+    const response = await runFill(frame, {selector: '#name', value: 'alice'});
     assert.deepEqual(response.getReadbackWarnings(), []);
     assert.equal(
       (response.getStructuredContent() as {success: boolean}).success,
@@ -452,16 +443,14 @@ describe('fill / fill_form / select read-back warnings', () => {
   });
 
   it('reports value_truncated for a maxlength-clipped fill without changing success', async () => {
-    const {frame} = fillFrame({kind: 'text', value: 'abcdef', maxLength: 6});
-    const response = new ToolResponseAccumulator();
-    await fill.handler(
-      {
-        page: {getSelectedFrameOrNull: () => frame} as never,
-        params: {selector: '#name', value: 'abcdefghij'},
-      },
-      response,
-      {} as never,
+    const {frame} = fillFrame(
+      {tag: 'input', maxLength: 6},
+      {rewrite: value => value.slice(0, 6)},
     );
+    const response = await runFill(frame, {
+      selector: '#name',
+      value: 'abcdefghij',
+    });
     assert.deepEqual(response.getReadbackWarnings(), [
       {
         code: 'value_truncated',
@@ -481,11 +470,11 @@ describe('fill / fill_form / select read-back warnings', () => {
   });
 
   it('reports value_rewritten for a mask-rewritten value', async () => {
-    const {frame} = fillFrame({kind: 'text', value: '138****8000'});
-    const response = new ToolResponseAccumulator();
-    const locator = (frame as {locator: (s: string) => unknown}).locator(
-      '#phone',
+    const {locator} = fillFrame(
+      {tag: 'input', name: 'phone'},
+      {rewrite: () => '138****8000'},
     );
+    const response = new ToolResponseAccumulator();
     await fill.handler(
       {
         page: {getLocatorByUid: async () => locator} as never,
@@ -506,16 +495,11 @@ describe('fill / fill_form / select read-back warnings', () => {
   });
 
   it('redacts password fields to lengths only', async () => {
-    const {frame} = fillFrame({kind: 'text', value: 'hunt', type: 'password'});
-    const response = new ToolResponseAccumulator();
-    await fill.handler(
-      {
-        page: {getSelectedFrameOrNull: () => frame} as never,
-        params: {selector: '#pwd', value: 'hunter2'},
-      },
-      response,
-      {} as never,
+    const {frame} = fillFrame(
+      {tag: 'input', type: 'password', name: 'nick'},
+      {rewrite: () => 'hunt'},
     );
+    const response = await runFill(frame, {selector: '#pwd', value: 'hunter2'});
     const warnings = response.getReadbackWarnings();
     assert.deepEqual(warnings, [
       {
@@ -527,19 +511,12 @@ describe('fill / fill_form / select read-back warnings', () => {
       },
     ]);
     assert.equal(JSON.stringify(warnings).includes('hunter2'), false);
+    assert.equal(JSON.stringify(warnings).includes('hunt'), false);
   });
 
   it('reports element_detached when the element vanished after fill', async () => {
-    const {frame} = fillFrame(undefined, {counts: [1, 0]});
-    const response = new ToolResponseAccumulator();
-    await fill.handler(
-      {
-        page: {getSelectedFrameOrNull: () => frame} as never,
-        params: {selector: '#name', value: 'alice'},
-      },
-      response,
-      {} as never,
-    );
+    const {frame} = fillFrame({tag: 'input'}, {counts: [1, 0]});
+    const response = await runFill(frame, {selector: '#name', value: 'alice'});
     assert.deepEqual(response.getReadbackWarnings(), [
       {
         code: 'element_detached',
@@ -552,7 +529,7 @@ describe('fill / fill_form / select read-back warnings', () => {
   });
 
   it('reports navigated when the action window replaced the document', async () => {
-    const {frame} = fillFrame({kind: 'text', value: 'alice'});
+    const {frame} = fillFrame({tag: 'input'});
     const {page} = makeActionPage({
       navigatedToUrl: 'https://example.com/next',
       documentNavigated: true,
@@ -578,7 +555,7 @@ describe('fill / fill_form / select read-back warnings', () => {
   });
 
   it('does not warn navigated for same-document navigations (hash / pushState)', async () => {
-    const {frame} = fillFrame({kind: 'text', value: 'alice'});
+    const {frame} = fillFrame({tag: 'input'});
     const {page} = makeActionPage({
       navigatedToUrl: 'https://example.com/#next',
     });
@@ -595,44 +572,97 @@ describe('fill / fill_form / select read-back warnings', () => {
   });
 
   it('accepts the selected option label as a match for select', async () => {
-    const {frame} = fillFrame({
-      kind: 'select',
-      value: 'cn',
-      alternates: ['中国'],
-    });
-    const response = new ToolResponseAccumulator();
-    await fill.handler(
-      {
-        page: {getSelectedFrameOrNull: () => frame} as never,
-        params: {selector: '#country', value: '中国'},
-      },
-      response,
-      {} as never,
+    const {frame, locator} = fillFrame(
+      {tag: 'select', optionLabel: '中国'},
+      {rewrite: () => 'cn'},
     );
+    const response = await runFill(frame, {
+      selector: '#country',
+      value: '中国',
+    });
     assert.deepEqual(response.getReadbackWarnings(), []);
+    assert.equal(
+      locator.calls.some(call => call.method === 'selectOption'),
+      true,
+    );
+  });
+
+  for (const value of ['true', 'yes', '1', 'on', 'checked']) {
+    it(`accepts boolean alias "${value}" on a native checkbox without a warning`, async () => {
+      const {frame, el} = fillFrame({tag: 'input', type: 'checkbox'});
+      const response = await runFill(frame, {selector: '#agree', value});
+      assert.equal(el.checked, true);
+      assert.deepEqual(response.getReadbackWarnings(), []);
+    });
+  }
+
+  for (const value of ['false', 'no', '0', 'off', 'unchecked']) {
+    it(`accepts boolean alias "${value}" when unchecking a native checkbox`, async () => {
+      const {frame, el} = fillFrame({
+        tag: 'input',
+        type: 'checkbox',
+        checked: true,
+      });
+      const response = await runFill(frame, {selector: '#agree', value});
+      assert.equal(el.checked, false);
+      assert.deepEqual(response.getReadbackWarnings(), []);
+    });
+  }
+
+  for (const role of ['switch', 'checkbox', 'radio']) {
+    it(`reads back an ARIA role="${role}" toggle from aria-checked`, async () => {
+      const {frame, el, locator} = fillFrame({
+        tag: 'div',
+        text: '开启',
+        attrs: {role, 'aria-checked': 'false'},
+      });
+      const response = await runFill(frame, {
+        selector: '#toggle',
+        value: 'on',
+      });
+      assert.equal(el.attrs['aria-checked'], 'true');
+      assert.deepEqual(
+        locator.calls.filter(call => call.method === 'setChecked'),
+        [{method: 'setChecked', args: [true, {timeout: 10000}]}],
+      );
+      assert.deepEqual(response.getReadbackWarnings(), []);
+      assert.equal(
+        (response.getStructuredContent() as {data: {isToggle?: boolean}}).data
+          .isToggle,
+        true,
+      );
+    });
+  }
+
+  it('still warns when the page refuses the toggle change', async () => {
+    const {frame} = fillFrame(
+      {tag: 'div', attrs: {role: 'switch', 'aria-checked': 'false'}},
+      {rejectToggle: true},
+    );
+    const response = await runFill(frame, {selector: '#toggle', value: 'yes'});
+    assert.deepEqual(response.getReadbackWarnings(), [
+      {
+        code: 'value_rewritten',
+        uid: null,
+        target: '#toggle',
+        expected: 'yes',
+        actual: 'false',
+      },
+    ]);
   });
 
   it('read-backs every field of fill_form and names the offending uid', async () => {
-    const probes: Record<string, unknown> = {
-      '#ok': {kind: 'text', value: 'alice'},
-      '#nick': {kind: 'text', value: 'abc', maxLength: 3},
+    const locators: Record<string, ReturnType<typeof fakeFormLocator>> = {
+      '#ok': fakeFormLocator(fakeFormElement({tag: 'input'})),
+      '#nick': fakeFormLocator(fakeFormElement({tag: 'input', maxLength: 3}), {
+        rewrite: value => value.slice(0, 3),
+      }),
+      '#agree': fakeFormLocator(
+        fakeFormElement({tag: 'input', type: 'checkbox'}),
+      ),
     };
     const frame = {
-      locator: (selector: string) => ({
-        count: async () => 1,
-        first: () => ({
-          evaluate: async (fn: unknown) => {
-            const fnText = String(fn);
-            if (fnText.includes('isSelect')) return false;
-            if (fnText.includes('probeFieldMeta')) {
-              return {type: 'text', name: '', id: '', autocomplete: ''};
-            }
-            return probes[selector];
-          },
-        }),
-        fill: async () => undefined,
-        selectOption: async () => undefined,
-      }),
+      locator: (selector: string) => locators[selector],
       page: () => {
         throw new Error('page() must not be used');
       },
@@ -645,6 +675,7 @@ describe('fill / fill_form / select read-back warnings', () => {
           elements: [
             {selector: '#ok', value: 'alice'},
             {selector: '#nick', value: 'abcdef'},
+            {selector: '#agree', value: 'yes'},
           ],
         },
       },

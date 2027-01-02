@@ -12,6 +12,14 @@
  * 敏感字段（password 等）的 expected/actual 只暴露长度。
  */
 
+import {
+  type ControlProbeTarget,
+  type ControlSnapshot,
+  isSensitiveField,
+  parseToggleBoolean,
+  readControlSnapshot,
+} from '../dom/formControl.js';
+
 export type ReadbackWarningCode =
   | 'value_truncated'
   | 'value_rewritten'
@@ -50,108 +58,13 @@ export function isReadbackWarning(value: unknown): value is ReadbackWarning {
   );
 }
 
-/** 在隔离 world 中回读到的控件状态（由 `probeReadbackValue` 产出）。 */
-export interface ReadbackProbe {
-  kind: 'text' | 'select' | 'toggle' | 'contenteditable';
-  value: string;
-  /** 等价实际值（如 select 的 option label 与 value 都算匹配）。 */
-  alternates?: string[];
-  /** `maxlength`（仅大于 0 时有意义）。 */
-  maxLength?: number;
-  type?: string;
-  name?: string;
-  id?: string;
-  autocomplete?: string;
-}
-
-/**
- * 回读探针：会被序列化后在页面隔离 world 中执行，因此不得引用外部作用域。
- */
-export function probeReadbackValue(el: Element): ReadbackProbe {
-  const tag = el.tagName ? el.tagName.toUpperCase() : '';
-  if (tag === 'SELECT') {
-    const select = el as HTMLSelectElement;
-    const option = select.selectedOptions ? select.selectedOptions[0] : null;
-    const alternates: string[] = [];
-    if (option) {
-      if (option.label) alternates.push(option.label);
-      const text = (option.textContent ?? '').trim();
-      if (text) alternates.push(text);
-    }
-    return {
-      kind: 'select',
-      value: select.value ?? '',
-      alternates,
-    };
-  }
-  if (tag === 'INPUT') {
-    const input = el as HTMLInputElement;
-    const type = (input.type ?? '').toLowerCase();
-    if (type === 'checkbox' || type === 'radio') {
-      return {
-        kind: 'toggle',
-        value: String(Boolean(input.checked)),
-        type,
-        name: input.name ?? '',
-        id: input.id ?? '',
-        autocomplete: input.autocomplete ?? '',
-      };
-    }
-    const maxLength = input.maxLength > 0 ? input.maxLength : undefined;
-    return {
-      kind: 'text',
-      value: input.value ?? '',
-      ...(maxLength !== undefined ? {maxLength} : {}),
-      type,
-      name: input.name ?? '',
-      id: input.id ?? '',
-      autocomplete: input.autocomplete ?? '',
-    };
-  }
-  if (tag === 'TEXTAREA') {
-    const textarea = el as HTMLTextAreaElement;
-    const maxLength = textarea.maxLength > 0 ? textarea.maxLength : undefined;
-    return {
-      kind: 'text',
-      value: textarea.value ?? '',
-      ...(maxLength !== undefined ? {maxLength} : {}),
-      type: 'textarea',
-      name: textarea.name ?? '',
-      id: textarea.id ?? '',
-      autocomplete: textarea.autocomplete ?? '',
-    };
-  }
-  return {
-    kind: 'contenteditable',
-    value: el.textContent ?? '',
-  };
-}
-
-const SENSITIVE_HINT = /pass(word|wd|phrase)?|secret|token|otp|cvv/i;
-
-/** 判断字段是否为敏感输入（password 类型或名称/自动填充提示命中敏感词）。 */
-export function isSensitiveField(fields: {
-  type?: string;
-  name?: string;
-  id?: string;
-  autocomplete?: string;
-}): boolean {
-  if ((fields.type ?? '').toLowerCase() === 'password') {
-    return true;
-  }
-  const hint = [fields.name, fields.id, fields.autocomplete]
-    .filter(Boolean)
-    .join(' ');
-  return hint.length > 0 && SENSITIVE_HINT.test(hint);
-}
-
 export interface ReadbackDecisionInput {
   uid?: string;
   /** 目标描述（`uid=1_4` 或选择器）。 */
   target: string;
   expected: string;
   /** 回读结果；`undefined` 表示回读不可用（不产生 warning）。 */
-  probe?: ReadbackProbe | null;
+  probe?: ControlSnapshot | null;
   /** 元素已脱离 DOM。 */
   detached?: boolean;
   /** 动作窗口内发生了主 frame 导航。 */
@@ -206,6 +119,12 @@ export function decideReadbackWarning(
   if (probe.value === expected || alternates.includes(expected)) {
     return undefined;
   }
+  // toggle 的期望值可用布尔别名（yes/on/1…），按同一归一化比对
+  const desiredChecked =
+    probe.kind === 'toggle' ? parseToggleBoolean(expected) : undefined;
+  if (desiredChecked !== undefined && probe.value === String(desiredChecked)) {
+    return undefined;
+  }
 
   const maxLength = probe.maxLength;
   const truncated =
@@ -223,31 +142,12 @@ export function decideReadbackWarning(
 }
 
 /** 回读所需的最小 Locator 接口（便于单测注入伪定位器）。 */
-export interface ReadbackLocator {
+export interface ReadbackLocator extends ControlProbeTarget {
   count?(): Promise<number>;
-  first?(): ReadbackLocator;
-  /**
-   * 与 Playwright `Locator.evaluate` 同形：第三参数 `isolatedContext` 必须为 true，
-   * 回读探针只在隔离 world 中执行，页面 JS 无法观测（spec #29 用户故事 32）。
-   */
-  evaluate?(
-    fn: (el: Element) => unknown,
-    options?: {timeout?: number},
-    isolatedContext?: boolean,
-  ): Promise<unknown>;
-}
-
-/** 在隔离 world 中求值：显式传 `isolatedContext: true`，不依赖框架默认值。 */
-async function evaluateIsolated(
-  target: ReadbackLocator,
-  fn: (el: Element) => unknown,
-): Promise<unknown> {
-  if (typeof target.evaluate !== 'function') return undefined;
-  return await target.evaluate(fn, undefined, true);
 }
 
 export type ReadbackOutcome =
-  | {status: 'ok'; probe: ReadbackProbe}
+  | {status: 'ok'; probe: ControlSnapshot}
   | {status: 'detached'}
   | {status: 'unknown'};
 
@@ -267,63 +167,12 @@ export async function readBackLocator(
       const count = await locator.count();
       if (count <= 0) return {status: 'detached'};
     }
-    const target =
-      typeof locator.first === 'function' ? locator.first() : locator;
-    if (typeof target.evaluate !== 'function') return {status: 'unknown'};
-    const raw = await evaluateIsolated(target, probeReadbackValue);
-    if (!raw || typeof raw !== 'object') return {status: 'unknown'};
-    const probe = raw as ReadbackProbe;
-    if (typeof probe.value !== 'string') return {status: 'unknown'};
-    return {status: 'ok', probe};
+    const probe = await readControlSnapshot(locator);
+    return probe ? {status: 'ok', probe} : {status: 'unknown'};
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (DETACHED_ERROR.test(message)) return {status: 'detached'};
     return {status: 'unknown'};
-  }
-}
-
-/** 字段敏感元数据探针（同样在隔离 world 中执行）。 */
-export function probeFieldMeta(el: Element): {
-  type?: string;
-  name?: string;
-  id?: string;
-  autocomplete?: string;
-} {
-  const tag = el.tagName ? el.tagName.toUpperCase() : '';
-  if (tag === 'INPUT') {
-    const input = el as HTMLInputElement;
-    return {
-      type: (input.type ?? '').toLowerCase(),
-      name: input.name ?? '',
-      id: input.id ?? '',
-      autocomplete: input.autocomplete ?? '',
-    };
-  }
-  if (tag === 'TEXTAREA') {
-    const textarea = el as HTMLTextAreaElement;
-    return {
-      type: 'textarea',
-      name: textarea.name ?? '',
-      id: textarea.id ?? '',
-      autocomplete: textarea.autocomplete ?? '',
-    };
-  }
-  return {};
-}
-
-/** 动作前读取字段敏感元数据（隔离 world，只读）；失败时按非敏感处理。 */
-export async function probeLocatorSensitivity(
-  locator: ReadbackLocator,
-): Promise<boolean> {
-  try {
-    const target =
-      typeof locator.first === 'function' ? locator.first() : locator;
-    if (typeof target.evaluate !== 'function') return false;
-    const raw = await evaluateIsolated(target, probeFieldMeta);
-    if (!raw || typeof raw !== 'object') return false;
-    return isSensitiveField(raw as Record<string, string | undefined>);
-  } catch {
-    return false;
   }
 }
 

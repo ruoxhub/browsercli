@@ -9,6 +9,11 @@ import {describe, it} from 'node:test';
 
 import {uploadFile} from '../../../../src/tools/input.js';
 import {ErrorCodes, ToolError} from '../../../../src/utils/errors.js';
+import {
+  fakeCdpDomClient,
+  fakeDomNode,
+  swappingLocator,
+} from '../../helpers/fakeDomNode.js';
 
 interface HarnessOptions {
   nativeError?: Error;
@@ -52,16 +57,28 @@ function makeHarness(options: HarnessOptions = {}) {
     },
   };
 
-  const mockElement = {
-    evaluate: async (_fn: unknown, args: unknown) => {
-      if (options.evaluateError) throw options.evaluateError;
-      if (Array.isArray(args)) {
-        const [attr, val] = args as [string, string];
-        probeAttrs[attr] = val;
-      } else if (typeof args === 'string') {
-        delete probeAttrs[args];
-      }
+  const probeNode = {
+    setAttribute: (attr: string, value: string) => {
+      probeAttrs[attr] = value;
     },
+    removeAttribute: (attr: string) => {
+      delete probeAttrs[attr];
+    },
+  };
+  let disposed = 0;
+  const mockElement = {
+    elementHandle: async () => ({
+      evaluate: async (
+        fn: (node: unknown, arg: unknown) => unknown,
+        arg: unknown,
+      ) => {
+        if (options.evaluateError) throw options.evaluateError;
+        return fn(probeNode, arg);
+      },
+      dispose: async () => {
+        disposed += 1;
+      },
+    }),
   };
 
   const mockLocator = {
@@ -73,7 +90,6 @@ function makeHarness(options: HarnessOptions = {}) {
       clickCalled = true;
     },
     first: () => mockElement,
-    evaluate: mockElement.evaluate,
   };
 
   const mockPage = {
@@ -109,6 +125,9 @@ function makeHarness(options: HarnessOptions = {}) {
     getContent: () => content,
     cdpCalls,
     probeAttrs,
+    get disposed() {
+      return disposed;
+    },
     get nativeCalled() {
       return nativeCalled;
     },
@@ -233,6 +252,8 @@ describe('upload_file', () => {
       nodeId: 42,
       files: ['/path/to/test.txt'],
     });
+    assert.deepEqual(harness.probeAttrs, {});
+    assert.equal(harness.disposed, 1);
   });
 
   it('throws immediately without fallback when locator is ambiguous', async () => {
@@ -295,5 +316,55 @@ describe('upload_file', () => {
 
     // Ensure it never returns success: false
     assert.equal(harness.getContent(), undefined);
+  });
+
+  it('cleans the probe from the original node when the locator re-resolves mid-probe', async () => {
+    const original = fakeDomNode('A');
+    const replacement = fakeDomNode('B');
+    const swapping = swappingLocator(original, replacement);
+    const {calls, client} = fakeCdpDomClient({nodeId: 42});
+    const locator = {
+      ...swapping,
+      setInputFiles: async () => {
+        throw new Error('Node is not an HTMLInputElement');
+      },
+      click: async () => undefined,
+    };
+    const page = {
+      context: () => ({newCDPSession: async () => client}),
+      waitForEvent: async () => {
+        throw new Error(
+          'Timeout 3000ms exceeded waiting for event filechooser',
+        );
+      },
+    };
+    let content: Record<string, unknown> | undefined;
+
+    await uploadFile.handler(
+      {
+        page: {
+          rawPage: page,
+          getSelectedFrameOrNull: () => ({
+            locator: () => locator,
+            page: () => page,
+          }),
+        },
+        params: {selector: '#file-input', filePath: '/tmp/a.txt'},
+      } as never,
+      {
+        setStructuredContent: (v: Record<string, unknown>) => (content = v),
+      } as never,
+      {} as never,
+    );
+
+    assert.equal((content?.data as {strategy?: string})?.strategy, 'cdp');
+    assert.deepEqual([...original.attrs.keys()], [], 'probe left on node A');
+    assert.deepEqual([...replacement.attrs.keys()], [], 'node B touched');
+    assert.equal(original.disposed, 1);
+    const query = calls.find(c => c.method === 'DOM.querySelector');
+    assert.match(
+      String(query?.params?.selector),
+      /^\[data-pcli-[a-z-]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\]$/,
+    );
   });
 });

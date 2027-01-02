@@ -15,7 +15,6 @@ import {click} from '../../../../src/tools/input.js';
 import {clickAt} from '../../../../src/tools/input.js';
 import {drag} from '../../../../src/tools/input.js';
 import {fill} from '../../../../src/tools/input.js';
-import {fillTargetLocator} from '../../../../src/tools/input.js';
 import {pressKey} from '../../../../src/tools/input.js';
 import {uploadFile} from '../../../../src/tools/input.js';
 import {evaluateScript} from '../../../../src/tools/script.js';
@@ -118,26 +117,6 @@ describe('upgraded input, screenshot & evaluate_script tools', () => {
     assert.equal(pressed?.params?.x, 120);
     assert.equal(pressed?.params?.y, 240);
     assert.equal(pressed?.params?.clickCount, 2);
-  });
-
-  it('fillTargetLocator handles checkbox toggle via setChecked', async () => {
-    let checkedValue: boolean | undefined;
-    const locator = {
-      count: async () => 1,
-      first: () => ({
-        evaluate: async () => ({isSelect: false, isToggle: true}),
-      }),
-      setChecked: async (checked: boolean) => {
-        checkedValue = checked;
-      },
-      fill: async () => {
-        throw new Error('should not call fill on toggle');
-      },
-    };
-    const res = await fillTargetLocator(locator, 'true');
-    assert.equal(res.found, true);
-    assert.equal(res.isToggle, true);
-    assert.equal(checkedValue, true);
   });
 
   it('press_key releases modifiers in finally even if key press fails', async () => {
