@@ -150,7 +150,7 @@ browsercli click 1_4 --observe                            # 动作后观测：�
 # 弹窗打开时跳过快照部分，但仍汇报请求
 browsercli click "text=登录"                              # 定位器点击
 browsercli click_at 320 480                               # CDP 坐标点击（适用于 Canvas / 拦截场景）
-browsercli click_at 1_4                                   # 元素落点；候选点全部被遮挡或无法确认命中目标时报错，不派发点击
+browsercli click_at 1_4                                   # 元素落点；候选点被遮挡（含父文档遮住 iframe）或无法确认命中时报 ELEMENT_OBSCURED，不派发点击
 browsercli hover 1_4
 browsercli fill 1_5 "user@example.com"                    # 输入框/下拉框；复选框/单选/ARIA 开关传 true/false（也认 yes/no、on/off、1/0）
 browsercli fill_form '[{"uid":"1_5","value":"alice"},{"uid":"1_6","value":"secret"}]'

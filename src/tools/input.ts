@@ -411,13 +411,16 @@ export const clickAt = definePageTool({
           if (resolution.kind === 'obscured') {
             // 落点被遮挡或无法确认命中目标：不派发输入，也不退回脚本点击
             throw createToolError(
-              ErrorCodes.RUNTIME,
-              `目标元素的候选落点均被其他元素遮挡或无法确认命中目标，未派发点击：${targetDescription}`,
+              ErrorCodes.ELEMENT_OBSCURED,
+              resolution.reason === 'obscured'
+                ? `目标元素的候选落点均被其他元素遮挡，未派发点击：${targetDescription}`
+                : `无法确认落点命中目标元素（所在 frame 被遮挡、旋转或无法换算坐标），未派发点击：${targetDescription}`,
               {
                 toolName: 'click_at',
                 ...targetData,
                 ...(selector !== undefined ? {selector} : {}),
                 quadCount: resolution.quadCount,
+                reason: resolution.reason,
                 suggestion: '等待遮挡层消失或先关闭弹层后重试',
               },
               true,

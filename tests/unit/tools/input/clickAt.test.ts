@@ -8,6 +8,7 @@ import {describe, it} from 'node:test';
 
 import {clickAt} from '../../../../src/tools/input.js';
 import {ToolError} from '../../../../src/utils/errors.js';
+import {FRAME_SCENES, frameScene} from '../../helpers/fakeFrameScene.js';
 
 function makeResponse() {
   let structuredContent: Record<string, unknown> | undefined;
@@ -226,7 +227,8 @@ describe('click_at', () => {
         ),
         (error: unknown) =>
           error instanceof ToolError &&
-          /遮挡|obscured/i.test(error.message) &&
+          error.code === 'ELEMENT_OBSCURED' &&
+          /遮挡/.test(error.message) &&
           error.retryable === true,
       );
       assert.deepEqual(calls, [], 'no mouse event may reach an obscured point');
@@ -260,4 +262,71 @@ describe('click_at', () => {
       assert.equal(target.getDisposed(), 1, JSON.stringify(options));
     }
   });
+});
+
+describe('click_at (same-origin iframe targets)', () => {
+  function run(scene: ReturnType<typeof frameScene>) {
+    const {calls, client} = makeCdpClient();
+    const {response, getContent} = makeResponse();
+    const rawPage = {context: () => ({newCDPSession: async () => client})};
+    const frame = {page: () => rawPage, locator: () => scene.locator};
+    const promise = clickAt.handler(
+      {
+        page: {rawPage, getSelectedFrameOrNull: () => frame},
+        params: {
+          selector: 'iframe#fr >> internal:control=enter-frame >> #fbtn',
+        },
+      } as never,
+      response as never,
+      {} as never,
+    );
+    return {promise, calls, getContent};
+  }
+
+  for (const name of ['covered', 'coveredAll', 'coveredCentre'] as const) {
+    it(`rejects with ELEMENT_OBSCURED and sends no mouse event (${name})`, async () => {
+      const scene = frameScene(FRAME_SCENES[name]);
+      const {promise, calls, getContent} = run(scene);
+      await assert.rejects(
+        promise,
+        (error: unknown) =>
+          error instanceof ToolError &&
+          error.code === 'ELEMENT_OBSCURED' &&
+          error.retryable === true,
+      );
+      assert.deepEqual(calls, []);
+      assert.equal(scene.getClicked(), false);
+      assert.equal(getContent(), undefined);
+    });
+  }
+
+  it('rejects a rotated iframe as unconfirmed and sends no mouse event', async () => {
+    const scene = frameScene({transform: 'matrix(0, 1, -1, 0, 0, 0)'});
+    const {promise, calls} = run(scene);
+    await assert.rejects(
+      promise,
+      (error: unknown) =>
+        error instanceof ToolError &&
+        error.code === 'ELEMENT_OBSCURED' &&
+        error.context?.reason === 'unconfirmed' &&
+        /无法确认/.test(error.message),
+    );
+    assert.deepEqual(calls, []);
+    assert.equal(scene.getClicked(), false);
+  });
+
+  for (const name of ['plain', 'scaleHalf', 'scaleUp', 'zoomHalf'] as const) {
+    it(`presses and releases once at the scaled target centre (${name})`, async () => {
+      const scene = frameScene(FRAME_SCENES[name]);
+      const {promise, calls} = run(scene);
+      await promise;
+      assert.deepEqual(
+        calls.map(c => [c.params?.type, c.params?.x, c.params?.y]),
+        [
+          ['mousePressed', scene.expectedCenter.x, scene.expectedCenter.y],
+          ['mouseReleased', scene.expectedCenter.x, scene.expectedCenter.y],
+        ],
+      );
+    });
+  }
 });

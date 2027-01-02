@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {resolveClickPoint} from '../../../../src/modules/browser/clickPoint.js';
+import {FRAME_SCENES, frameScene} from '../../helpers/fakeFrameScene.js';
 
 interface MockFrameOptions {
   scrollFails?: boolean;
@@ -22,8 +23,6 @@ interface MockFrameOptions {
   boundingRect?: {x: number; y: number; width: number; height: number};
   contains?: (other: unknown) => boolean;
   elementFromPoint?: (x: number, y: number, self: unknown) => unknown;
-  /** 模拟子 frame：页内 window.self !== window.top，boundingBox 给出顶层坐标。 */
-  nested?: {boundingBox: {x: number; y: number} | null};
 }
 
 function makeMockFrame(options?: MockFrameOptions) {
@@ -64,7 +63,6 @@ function makeMockFrame(options?: MockFrameOptions) {
             (globalThis as any).window = {
               innerWidth: 800,
               innerHeight: 600,
-              ...(options?.nested ? {self: 'frame', top: 'top'} : {}),
             };
             (globalThis as any).document = {
               elementFromPoint: (x: number, y: number) => {
@@ -81,7 +79,6 @@ function makeMockFrame(options?: MockFrameOptions) {
               (globalThis as any).document = prevDoc;
             }
           },
-          boundingBox: async () => options?.nested?.boundingBox ?? null,
           dispose: async () => {
             disposed += 1;
           },
@@ -146,7 +143,11 @@ describe('resolveClickPoint', () => {
     });
 
     const result = await resolveClickPoint(frame.locator('#btn') as never);
-    assert.deepEqual(result, {kind: 'obscured', quadCount: 2});
+    assert.deepEqual(result, {
+      kind: 'obscured',
+      quadCount: 2,
+      reason: 'obscured',
+    });
     assert.equal(frame.getDisposed(), 1);
   });
 
@@ -159,7 +160,11 @@ describe('resolveClickPoint', () => {
     });
 
     const result = await resolveClickPoint(frame.locator('#btn') as never);
-    assert.deepEqual(result, {kind: 'obscured', quadCount: 1});
+    assert.deepEqual(result, {
+      kind: 'obscured',
+      quadCount: 1,
+      reason: 'obscured',
+    });
   });
 
   it('accepts a hit on a descendant of the target', async () => {
@@ -182,25 +187,10 @@ describe('resolveClickPoint', () => {
     });
 
     const result = await resolveClickPoint(frame.locator('#btn') as never);
-    assert.deepEqual(result, {kind: 'obscured', quadCount: 0});
-  });
-
-  it('maps a subframe point to top-level viewport coordinates', async () => {
-    const frame = makeMockFrame({
-      rects: [
-        {left: 10, top: 20, right: 50, bottom: 40, width: 40, height: 20},
-      ],
-      boundingRect: {x: 10, y: 20, width: 40, height: 20},
-      nested: {boundingBox: {x: 110, y: 320}},
-    });
-
-    const result = await resolveClickPoint(frame.locator('#btn') as never);
     assert.deepEqual(result, {
-      kind: 'point',
-      x: 130,
-      y: 330,
-      source: 'clientRects',
-      quadCount: 1,
+      kind: 'obscured',
+      quadCount: 0,
+      reason: 'obscured',
     });
   });
 
@@ -250,5 +240,59 @@ describe('resolveClickPoint', () => {
 
     const result = await resolveClickPoint(frame.locator('#hidden') as never);
     assert.deepEqual(result, {kind: 'jsClick'});
+  });
+});
+
+describe('resolveClickPoint (same-origin iframe targets)', () => {
+  it('maps an unscaled, uncovered iframe target to its top-level centre', async () => {
+    const scene = frameScene(FRAME_SCENES.plain);
+    const result = await resolveClickPoint(scene.locator as never);
+    assert.deepEqual(result, {
+      kind: 'point',
+      x: 350,
+      y: 220,
+      source: 'clientRects',
+      quadCount: 1,
+    });
+    assert.equal(scene.counters.targetDisposed, 1);
+    assert.equal(scene.counters.frameElementDisposed, 1);
+  });
+
+  for (const name of ['covered', 'coveredAll', 'coveredCentre'] as const) {
+    it(`refuses when a parent-document overlay covers the point (${name})`, async () => {
+      const scene = frameScene(FRAME_SCENES[name]);
+      const result = await resolveClickPoint(scene.locator as never);
+      assert.equal(result.kind, 'obscured');
+      assert.equal(scene.counters.targetDisposed, 1);
+      assert.equal(scene.counters.frameElementDisposed, 1);
+    });
+  }
+
+  for (const [name, expected] of [
+    ['scaleHalf', {x: 225, y: 160}],
+    ['scaleUp', {x: 475, y: 280}],
+    ['zoomHalf', {x: 175, y: 110}],
+  ] as const) {
+    it(`maps the centre through the iframe scale (${name})`, async () => {
+      const scene = frameScene(FRAME_SCENES[name]);
+      assert.deepEqual(scene.expectedCenter, expected);
+      const result = await resolveClickPoint(scene.locator as never);
+      assert.equal(result.kind, 'point');
+      if (result.kind !== 'point') return;
+      assert.deepEqual({x: result.x, y: result.y}, expected);
+    });
+  }
+
+  it('refuses when the iframe is rotated (mapping cannot be confirmed)', async () => {
+    const scene = frameScene({transform: 'matrix(0, 1, -1, 0, 0, 0)'});
+    const result = await resolveClickPoint(scene.locator as never);
+    assert.equal(result.kind, 'obscured');
+  });
+
+  it('refuses a nested target whose frame chain cannot be walked', async () => {
+    const scene = frameScene({noOwnerFrame: true});
+    const result = await resolveClickPoint(scene.locator as never);
+    assert.equal(result.kind, 'obscured');
+    assert.equal(scene.counters.targetDisposed, 1);
   });
 });
