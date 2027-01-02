@@ -4,15 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * Daemon 端 socket 服务：在本地命名管道（POSIX 为 unix socket）上提供
- * NDJSON 方法分发（tools/browser/events），替代原 /api/v1 HTTP 传输。
- * 客户端见 browsercli/src/daemonClient.ts，帧协议见 ./socketConnection.ts。
- */
-
-import fs from 'node:fs';
-import net from 'node:net';
-
+import {DEFAULT_IDLE_TIMEOUT_MS} from '../config/options.js';
 import {
   normalizeBrowserConnectPatch,
   SessionConfig,
@@ -20,7 +12,9 @@ import {
 } from '../config/SessionConfig.js';
 import type {ToolMeta} from '../types/tool-manifest.js';
 import type {ToolRecovery} from '../utils/errors.js';
-import type {JobStore} from '../worker/JobStore.js';
+import {withTimeout} from '../utils/withTimeout.js';
+import {IdleTimeoutController} from '../worker/IdleTimeoutController.js';
+import {JobStore} from '../worker/JobStore.js';
 import type {SessionContext} from '../worker/SessionContext.js';
 import type {ToolExecutor} from '../worker/ToolExecutor.js';
 import {
@@ -29,8 +23,49 @@ import {
   WorkerBusyError,
 } from '../worker/WorkerActivityCoordinator.js';
 
-import type {Channel, MinimalWebSocket, WsHub} from './eventHub.js';
-import {PROTOCOL_VERSION, SocketConnection} from './socketConnection.js';
+import {
+  EventHub,
+  type ToolInvokeEvent,
+  type Channel,
+  type EventSink,
+} from './eventHub.js';
+import {
+  PROTOCOL_VERSION,
+  GRACEFUL_SHUTDOWN_TIMEOUT_MS,
+  type DaemonPeer,
+  type DaemonTransport,
+  type DaemonError,
+} from './socketConnection.js';
+
+export function subscribeToolInvokeEvents(
+  eventBus: SessionContext['eventBus'],
+  listener: (event: ToolInvokeEvent) => void,
+): () => void {
+  const unsubscribeCalled = eventBus.on('tool:called', payload => {
+    listener({
+      traceId: payload.traceId,
+      toolName: payload.name,
+      phase: 'end',
+      ts: Date.now(),
+      durationMs: payload.durationMs,
+      success: true,
+    });
+  });
+  const unsubscribeError = eventBus.on('tool:error', payload => {
+    listener({
+      traceId: payload.traceId,
+      toolName: payload.name,
+      phase: 'end',
+      ts: Date.now(),
+      success: false,
+      error: {code: payload.code, message: payload.message},
+    });
+  });
+  return () => {
+    unsubscribeCalled();
+    unsubscribeError();
+  };
+}
 
 export interface DaemonDeps {
   sessionName: string;
@@ -39,23 +74,27 @@ export interface DaemonDeps {
   contextProvider: SessionContext;
   sessionConfig?: SessionConfig;
   toolExecutor: Pick<ToolExecutor, 'execute'>;
-  jobStore: JobStore;
-  wsHub: WsHub;
   listToolsMeta: () => ToolMeta[];
   getToolMeta: (name: string) => ToolMeta | undefined;
-  /** stop 方法触发：删 session 文件 + 关监听，由调用方退出进程。 */
-  onStop: () => Promise<void>;
-  /** 每次收到合法 IPC 请求时触发（用于重置空闲超时计时器）。 */
-  onActivity?: () => void;
+  beforeDispose?: (preserveFiles: boolean) => Promise<void>;
+  onExit: (code: number) => void;
 }
 
-export interface DaemonCloseOptions {
-  unlinkSocket?: boolean;
-}
-
-export interface DaemonHandle {
-  socketPath: string;
-  close: (options?: DaemonCloseOptions) => Promise<void>;
+type ShutdownReason =
+  | 'stop'
+  | 'idle-timeout'
+  | 'socket-gone'
+  | 'SIGINT'
+  | 'SIGTERM';
+export interface DaemonSessionHost {
+  readonly socketPath: string;
+  start(): Promise<void>;
+  isBusy(): boolean;
+  updateIdleTimeout(timeoutMs: number): void;
+  shutdown(
+    reason: ShutdownReason,
+    options?: {preserveFiles?: boolean},
+  ): Promise<void>;
 }
 
 export interface DaemonStatusResult {
@@ -73,7 +112,7 @@ interface ActiveJob {
   jobId: string;
   controller: AbortController;
   execution: Promise<void>;
-  ownerConn?: SocketConnection;
+  ownerConn?: DaemonPeer;
 }
 
 /** runJob 与 abort 竞速，只等待 Job 结算，底层工具可能仍在运行。 */
@@ -82,21 +121,6 @@ function cancelJob(job: ActiveJob, reason: string): Promise<void> {
     Object.assign(new Error(reason), {code: 'JOB_CANCELLED'}),
   );
   return job.execution;
-}
-
-/** 把 ws 文本帧转成 socket NDJSON 帧，供 WsHub 直接推送给 daemon 客户端。 */
-class SocketWsAdapter implements MinimalWebSocket {
-  readyState = 1;
-
-  constructor(private readonly conn: SocketConnection) {}
-
-  send(data: string): void {
-    try {
-      void this.conn.send(JSON.parse(data) as object).catch(() => undefined);
-    } catch {
-      // WsHub 只会 send 自己序列化的 JSON，解析失败视为不可恢复的脏帧
-    }
-  }
 }
 
 function busyError(
@@ -151,69 +175,153 @@ function rejectIfBusy(
   }
 }
 
-export async function startDaemonServer(
+export function createDaemonSessionHost(
   deps: DaemonDeps,
-  socketPath: string,
-): Promise<DaemonHandle> {
-  if (process.platform !== 'win32') {
-    await fs.promises.unlink(socketPath).catch(() => undefined);
-  }
+  transport: DaemonTransport,
+): DaemonSessionHost {
+  const {socketPath} = transport;
+  const session = deps.contextProvider;
   const sessionConfig =
     deps.sessionConfig ??
-    deps.contextProvider?.sessionConfig ??
+    session.sessionConfig ??
     SessionConfig.create({validate: false});
+  const jobStore = new JobStore();
+  const hub = new EventHub();
   let activeJob: ActiveJob | undefined;
-  let closed = false;
-  const liveSockets = new Set<net.Socket>();
-  const clearActiveJob = (jobId: string) => {
-    if (activeJob?.jobId === jobId) activeJob = undefined;
-  };
+  let closing: Promise<void> | undefined;
+  let preserveFiles = false;
+  let stopReply: Promise<void> | undefined;
+  const unsubscribe = subscribeToolInvokeEvents(session.eventBus, event =>
+    hub.broadcast('tool.invoke', event),
+  );
+  const hooks = session.getHookManager().getHookStore();
+  const sample = (hookId: string, data: unknown) =>
+    hub.broadcast(
+      'hook.sample',
+      {...(data as object), hookId},
+      sub => sub.filter?.hookId === undefined || sub.filter.hookId === hookId,
+    );
+  hooks.events.on('sample', sample);
+  function isBusy() {
+    const activity = session.activityCoordinator.getState();
+    return (
+      activity.activeTools > 0 ||
+      activity.browserOperation !== undefined ||
+      jobStore.hasActiveJobs() ||
+      hub.hasActiveSubscribers() ||
+      session.hasPausedDebugger() ||
+      session.hasActiveScreenRecording()
+    );
+  }
+  const idle = new IdleTimeoutController({
+    timeoutMs: sessionConfig.resolved.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+    isBusy,
+    onIdle: () => shutdown('idle-timeout'),
+  });
+  async function cleanup() {
+    unsubscribe();
+    hooks.events.off('sample', sample);
+    try {
+      await transport.close({unlinkSocket: !preserveFiles});
+    } finally {
+      try {
+        await deps.beforeDispose?.(preserveFiles);
+      } finally {
+        await session.dispose();
+      }
+    }
+  }
 
-  const server = net.createServer(raw => {
-    if (closed) {
-      raw.destroy();
+  function shutdown(
+    reason: ShutdownReason,
+    options?: {preserveFiles?: boolean},
+  ) {
+    preserveFiles ||= options?.preserveFiles === true;
+    idle.dispose();
+    return (closing ??= finishShutdown(reason));
+  }
+
+  async function finishShutdown(reason: ShutdownReason) {
+    // A signal during stop must not start the disposal deadline before the reply flushes.
+    await stopReply;
+    try {
+      await withTimeout(
+        cleanup(),
+        GRACEFUL_SHUTDOWN_TIMEOUT_MS,
+        '释放 DaemonSession 超时',
+      );
+    } catch (err) {
+      console.error('[Daemon] 关闭失败', reason, err);
+    }
+    deps.onExit(0);
+  }
+
+  function accept(conn: DaemonPeer) {
+    if (closing || stopReply) {
+      conn.close();
       return;
     }
-    liveSockets.add(raw);
-    raw.once('close', () => liveSockets.delete(raw));
-    const conn = new SocketConnection(raw);
-    const adapter = new SocketWsAdapter(conn);
-    conn.onclose = () => {
-      adapter.readyState = 0;
-      deps.wsHub.handleDisconnect(adapter);
-      if (activeJob && activeJob.ownerConn === conn) {
-        void cancelJob(activeJob, 'client disconnected');
-      }
+    const sink: EventSink = {
+      get isOpen() {
+        return conn.isOpen;
+      },
+      emit(frame) {
+        void conn.send(frame).catch(() => undefined);
+      },
     };
-    conn.onmessage = async message => {
+    conn.onClose(() => {
+      hub.handleDisconnect(sink);
+      if (activeJob?.ownerConn === conn)
+        void cancelJob(activeJob, 'client disconnected');
+    });
+    conn.onMessage(async message => {
       const {id, method, params} = message as {
         id?: number;
         method?: string;
         params?: Record<string, unknown>;
       };
       if (typeof id !== 'number' || typeof method !== 'string') return;
-      deps.onActivity?.();
+      if (closing || stopReply) {
+        await conn
+          .send({
+            id,
+            error: {code: 'DAEMON_STOPPING', message: 'daemon is stopping'},
+          })
+          .catch(() => undefined);
+        return;
+      }
+      idle.touch();
+      if (method === 'stop') {
+        stopReply = Promise.resolve()
+          .then(() => conn.send({id, result: 'ok'}))
+          .catch(() => undefined);
+        await stopReply;
+        await shutdown('stop');
+        return;
+      }
       try {
-        const result = await dispatch(conn, adapter, method, params ?? {});
+        const result = await dispatch(conn, sink, method, params ?? {});
         await conn.send({id, result});
       } catch (error) {
-        const err = error as {code?: string; message?: string};
+        const err = (error ?? {}) as Partial<DaemonError> & {state?: unknown};
+        const details = err.state ?? err.details;
         await conn
           .send({
             id,
             error: {
               code: toErrorCode(err),
               message: err.message ?? String(error),
-              ...('details' in err ? {details: err.details} : {}),
-              ...('state' in err
-                ? {details: (err as {state: unknown}).state}
+              ...(err.retryable !== undefined
+                ? {retryable: err.retryable}
                 : {}),
+              ...(err.recovery !== undefined ? {recovery: err.recovery} : {}),
+              ...(details !== undefined ? {details} : {}),
             },
           })
           .catch(() => undefined);
       }
-    };
-  });
+    });
+  }
 
   function toErrorCode(err: {code?: string; message?: string}): string {
     if (err.code) return err.code;
@@ -222,8 +330,8 @@ export async function startDaemonServer(
   }
 
   async function dispatch(
-    conn: SocketConnection,
-    adapter: SocketWsAdapter,
+    conn: DaemonPeer,
+    sink: EventSink,
     method: string,
     params: Record<string, unknown>,
   ): Promise<unknown> {
@@ -268,13 +376,14 @@ export async function startDaemonServer(
           ? (params.channels as string[])
           : [];
         for (const channel of channels) {
-          deps.wsHub.subscribe(adapter, channel as Channel);
+          hub.subscribe(
+            sink,
+            channel as Channel,
+            params.filter as Record<string, unknown> | undefined,
+          );
         }
         return {subscribed: channels};
       }
-      case 'stop':
-        queueMicrotask(() => void deps.onStop().catch(() => undefined));
-        return 'ok';
       default:
         throw Object.assign(new Error(`unknown method: ${method}`), {
           code: 'UNKNOWN_METHOD',
@@ -283,7 +392,7 @@ export async function startDaemonServer(
   }
 
   async function handleToolInvoke(
-    conn: SocketConnection,
+    conn: DaemonPeer,
     params: Record<string, unknown>,
   ): Promise<unknown> {
     const tool = params.tool;
@@ -302,7 +411,7 @@ export async function startDaemonServer(
     const toolParams = (params.params as Record<string, unknown>) ?? {};
     let job;
     try {
-      job = deps.jobStore.create(deps.sessionName, tool, toolParams);
+      job = jobStore.create(deps.sessionName, tool, toolParams);
     } catch (error) {
       if (error instanceof Error && error.message === 'JOB_STORE_FULL') {
         throw Object.assign(
@@ -315,19 +424,25 @@ export async function startDaemonServer(
       throw error;
     }
     const controller = new AbortController();
-    const execution = runJob(deps, job.jobId, meta, toolParams, controller)
+    const execution = runJob(
+      deps,
+      jobStore,
+      job.jobId,
+      meta,
+      toolParams,
+      controller,
+    )
       .catch(() => undefined)
-      .finally(() => clearActiveJob(job.jobId));
+      .finally(() => {
+        if (activeJob?.jobId === job.jobId) activeJob = undefined;
+      });
     activeJob = {jobId: job.jobId, controller, execution, ownerConn: conn};
     await execution;
-    const final = deps.jobStore.get(job.jobId);
+    const final = jobStore.get(job.jobId);
     if (final.status !== 'done') {
       throw Object.assign(new Error(final.error?.message ?? 'job failed'), {
         code: final.error?.code ?? 'RUNTIME',
-        ...(tool === 'set_logpoints' &&
-        Array.isArray(final.error?.details?.logpoints)
-          ? {details: {logpoints: final.error.details.logpoints}}
-          : {}),
+        ...final.error,
       });
     }
     return final.result;
@@ -371,7 +486,7 @@ export async function startDaemonServer(
     try {
       await deps.contextProvider.connectBrowser(config, {force});
       const status = deps.contextProvider.getBrowserConnectionStatus(config);
-      deps.wsHub.broadcast('worker.status', {browser: status});
+      hub.broadcast('worker.status', {browser: status});
       return status;
     } catch (error) {
       if (error instanceof WorkerBusyError) throw error;
@@ -404,7 +519,7 @@ export async function startDaemonServer(
       const status = deps.contextProvider.getBrowserConnectionStatus(
         sessionConfig.toBrowserManagerConfig(),
       );
-      deps.wsHub.broadcast('worker.status', {browser: status});
+      hub.broadcast('worker.status', {browser: status});
       return status;
     } catch (error) {
       if (error instanceof WorkerBusyError) throw error;
@@ -419,31 +534,14 @@ export async function startDaemonServer(
     }
   }
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(socketPath, () => resolve());
-  });
-
   return {
     socketPath,
-    close: async (options?: DaemonCloseOptions) => {
-      closed = true;
-      const unlinkSocket = options?.unlinkSocket ?? true;
-      for (const socket of liveSockets) {
-        socket.destroy();
-      }
-      if (process.platform !== 'win32' && !unlinkSocket) {
-        // libuv uv_pipe_close on POSIX unconditionally unlinks the bound Unix
-        // socket path, which would delete a replacement daemon's socket.
-        // Unref the server so the event loop can exit and the kernel closes the
-        // fd without unlinking socketPath.
-        server.unref();
-        return;
-      }
-      await new Promise<void>(resolve => server.close(() => resolve()));
-      if (process.platform !== 'win32') {
-        await fs.promises.unlink(socketPath).catch(() => undefined);
-      }
+    isBusy,
+    shutdown,
+    updateIdleTimeout: ms => idle.updateTimeout(ms),
+    async start() {
+      await transport.start(accept);
+      idle.start();
     },
   };
 }
@@ -454,20 +552,21 @@ export async function startDaemonServer(
  */
 async function runJob(
   deps: DaemonDeps,
+  jobStore: JobStore,
   jobId: string,
   meta: ToolMeta,
   params: Record<string, unknown>,
   controller: AbortController,
 ): Promise<void> {
-  deps.jobStore.markRunning(jobId);
+  jobStore.markRunning(jobId);
   try {
     const result = await raceWithAbort(
       deps.toolExecutor.execute(meta, params, controller.signal),
       controller.signal,
     );
-    deps.jobStore.complete(jobId, result);
+    jobStore.complete(jobId, result);
   } catch (err) {
-    const e = err as {
+    const e = (err ?? {}) as {
       code?: string;
       message?: string;
       retryable?: boolean;
@@ -481,8 +580,8 @@ async function runJob(
       ...(e.recovery !== undefined ? {recovery: e.recovery} : {}),
       ...(e.details !== undefined ? {details: e.details} : {}),
     };
-    if (e.code === 'JOB_CANCELLED') deps.jobStore.cancel(jobId, error);
-    else if (e.code === 'TIMEOUT') deps.jobStore.markTimedOut(jobId, error);
-    else deps.jobStore.fail(jobId, error);
+    if (e.code === 'JOB_CANCELLED') jobStore.cancel(jobId, error);
+    else if (e.code === 'TIMEOUT') jobStore.markTimedOut(jobId, error);
+    else jobStore.fail(jobId, error);
   }
 }

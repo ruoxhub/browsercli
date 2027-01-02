@@ -17,16 +17,15 @@ import {
   collectDaemonPids,
   DaemonConnection,
   ensureDaemon,
-  isDaemonRunning,
   isPidAlive,
   killPidForce,
   normalizeCandidatePath,
   resolveEntryPath,
   spawnDaemon,
   verifyDaemonVersion,
-  waitForDaemonReady,
 } from '../../../src/cli/daemonClient.js';
 import {makePipePath} from '../../../src/ipc/registry.js';
+import {DaemonRpcError} from '../../../src/ipc/socketConnection.js';
 
 /** 起一个假 daemon：逐行解析请求，按 handler 回包。 */
 async function startFakeDaemon(
@@ -375,7 +374,7 @@ test('ensureDaemon 并发调用具备启动互斥锁，复用同一 session 不�
   }
 });
 
-test('isDaemonRunning 与 verifyDaemonVersion 正确探活与核验版本', async () => {
+test('verifyDaemonVersion 正确探活与核验版本', async () => {
   const workspace = fs.mkdtempSync(
     path.join(os.tmpdir(), 'browsercli-verify-ws-'),
   );
@@ -383,10 +382,7 @@ test('isDaemonRunning 与 verifyDaemonVersion 正确探活与核验版本', asyn
   fs.mkdirSync(daemonDir, {recursive: true});
   const session = `verify-${process.pid}`;
 
-  // 1. 无 session 文件时返回 false
-  assert.strictEqual(await isDaemonRunning(session, daemonDir), false);
-
-  // 2. 起一个 fake daemon 监听 status
+  // 起一个 fake daemon 监听 status
   const server = await startFakeDaemon((msg, socket) => {
     if (msg.method === 'status' || msg.method === 'hello') {
       socket.write(
@@ -421,13 +417,6 @@ test('isDaemonRunning 与 verifyDaemonVersion 正确探活与核验版本', asyn
       'utf-8',
     );
 
-    // 活跃状态下 isDaemonRunning 返回 true
-    assert.strictEqual(await isDaemonRunning(session, daemonDir), true);
-
-    // waitForDaemonReady 成功返回配置
-    const readyCfg = await waitForDaemonReady(session, daemonDir, 3000);
-    assert.strictEqual(readyCfg.name, session);
-
     // verifyDaemonVersion: 版本一致时返回 undefined
     const noWarn = await verifyDaemonVersion(session, '2.0.0', daemonDir);
     assert.strictEqual(noWarn, undefined);
@@ -444,5 +433,63 @@ test('isDaemonRunning 与 verifyDaemonVersion 正确探活与核验版本', asyn
   } finally {
     await server.close();
     fs.rmSync(workspace, {recursive: true, force: true});
+  }
+});
+
+test('IPC metadata reaches the CLI with the v1 message prefix', async () => {
+  const error = {
+    code: 'DEBUGGER_PAUSED',
+    message: 'paused',
+    retryable: false,
+    recovery: {tool: 'resume', command: 'resume', reason: 'paused'},
+    details: {pageId: 'p'},
+  };
+  const fake = await startFakeDaemon((msg, s) =>
+    s.write(JSON.stringify({id: msg.id, error}) + '\n'),
+  );
+  const conn = await DaemonConnection.connect(fake.socketPath, 3000);
+  try {
+    await assert.rejects(conn.request('tool.invoke', {tool: 'alpha'}), {
+      constructor: DaemonRpcError,
+      ...error,
+      message: '[DEBUGGER_PAUSED] paused',
+    });
+  } finally {
+    conn.close();
+    await fake.close();
+  }
+});
+
+test('spawnDaemon ignores a reachable stale PID until its child publishes', async () => {
+  const daemonDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pid-'));
+  const file = path.join(daemonDir, 'fresh.session');
+  const fake = await startFakeDaemon(() => undefined);
+  const stale = {
+    protocol: 1,
+    name: 'fresh',
+    socketPath: fake.socketPath,
+    pid: process.pid,
+  };
+  fs.writeFileSync(file, JSON.stringify(stale));
+  const entry = path.join(daemonDir, 'entry.cjs');
+  fs.writeFileSync(
+    entry,
+    `setTimeout(()=>{require("node:fs").writeFileSync(${JSON.stringify(file)},JSON.stringify({...${JSON.stringify(stale)},pid:process.pid}));setTimeout(()=>process.exit(0),800)},150)`,
+  );
+  const prev = process.env.BROWSERCLI_ENTRY;
+  process.env.BROWSERCLI_ENTRY = entry;
+  try {
+    const cfg = await spawnDaemon({
+      session: 'fresh',
+      spawnFlags: [],
+      daemonDir,
+    });
+    assert.notEqual(cfg.pid, stale.pid);
+    assert.equal(cfg.pid, JSON.parse(fs.readFileSync(file, 'utf8')).pid);
+  } finally {
+    if (prev === undefined) delete process.env.BROWSERCLI_ENTRY;
+    else process.env.BROWSERCLI_ENTRY = prev;
+    await fake.close();
+    fs.rmSync(daemonDir, {recursive: true, force: true});
   }
 });

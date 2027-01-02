@@ -24,7 +24,6 @@ import {
   type BrowserConnectionAdapter,
 } from '../../../src/worker/SessionContext.js';
 import {ToolExecutor} from '../../../src/worker/ToolExecutor.js';
-import {createGracefulShutdown} from '../../../src/worker/WorkerLifecycle.js';
 import {createFakeBrowserPage} from '../helpers/fakeBrowserFixtures.js';
 
 interface RecordedAdapter {
@@ -518,18 +517,7 @@ describe('SessionContext browser connection lifecycle', () => {
     assert.equal(harness.created[0]!.closeCalls, 1);
     assert.equal(harness.created[1]!.closeCalls, 0);
 
-    const exitCodes: number[] = [];
-    const shutdown = createGracefulShutdown({
-      contextProvider: session,
-      exit: (code => {
-        exitCodes.push(code);
-        throw new Error(`exit:${code}`);
-      }) as never,
-      timeoutMs: 100,
-    });
-
-    await assert.rejects(shutdown('SIGTERM'), /exit:0/);
-    assert.deepEqual(exitCodes, [0]);
+    await session.dispose();
     assert.equal(harness.created[1]!.closeCalls, 1);
     assert.equal(session.isBrowserConnected(), false);
   });

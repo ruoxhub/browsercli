@@ -8,39 +8,39 @@ import assert from 'node:assert';
 import {beforeEach, describe, it} from 'node:test';
 
 import {
-  WsHub,
-  type MinimalWebSocket,
-  type ServerMsg,
+  EventHub,
+  type EventSink,
+  type ServerEventFrame,
 } from '../../../src/ipc/eventHub.js';
 
-interface MockWs extends MinimalWebSocket {
-  sent: ServerMsg[];
-  readyState: number;
-  send(data: string): void;
+interface MockSink extends EventSink {
+  sent: ServerEventFrame[];
+  isOpen: boolean;
+  emit(data: ServerEventFrame): void;
   close(): void;
 }
 
-function mockWs(readyState = 1): MockWs {
-  const sent: ServerMsg[] = [];
+function mockSink(isOpen = true): MockSink {
+  const sent: ServerEventFrame[] = [];
   return {
-    readyState,
+    isOpen,
     sent,
-    send(data: string) {
-      sent.push(JSON.parse(data) as ServerMsg);
+    emit(data: ServerEventFrame) {
+      sent.push(data);
     },
     close() {
-      this.readyState = 3;
+      this.isOpen = false;
     },
   };
 }
 
-describe('EventHub (WsHub)', () => {
-  let hub: WsHub;
-  let ws: MockWs;
+describe('EventHub', () => {
+  let hub: EventHub;
+  let ws: MockSink;
 
   beforeEach(() => {
-    hub = new WsHub();
-    ws = mockWs();
+    hub = new EventHub();
+    ws = mockSink();
   });
 
   it('replays lastState snapshot when subscribing to a state channel', () => {
@@ -90,8 +90,8 @@ describe('EventHub (WsHub)', () => {
   });
 
   it('broadcast applies filterFn to skip non-matching subscribers', () => {
-    const ws1 = mockWs();
-    const ws2 = mockWs();
+    const ws1 = mockSink();
+    const ws2 = mockSink();
     hub.subscribe(ws1, 'hook.sample', {hookId: 'hook-a'});
     hub.subscribe(ws2, 'hook.sample', {hookId: 'hook-b'});
 
@@ -131,39 +131,6 @@ describe('EventHub (WsHub)', () => {
     assert.strictEqual(ws.sent.length, 0);
   });
 
-  it('handleClientMessage processes subscribe/unsubscribe/ping', () => {
-    const subscribed = hub.handleClientMessage(
-      ws,
-      JSON.stringify({type: 'subscribe', channel: 'tool.invoke'}),
-    );
-    assert.strictEqual(subscribed, true);
-    assert.strictEqual(hub.getSubscriberCount('tool.invoke'), 1);
-
-    ws.sent.length = 0;
-    const ponged = hub.handleClientMessage(ws, JSON.stringify({type: 'ping'}));
-    assert.strictEqual(ponged, true);
-    assert.strictEqual(ws.sent.length, 1);
-    const pong = ws.sent[0] as {type: string; ts: number};
-    assert.strictEqual(pong.type, 'pong');
-    assert.strictEqual(typeof pong.ts, 'number');
-
-    const unsubbed = hub.handleClientMessage(
-      ws,
-      JSON.stringify({type: 'unsubscribe', channel: 'tool.invoke'}),
-    );
-    assert.strictEqual(unsubbed, true);
-    assert.strictEqual(hub.getSubscriberCount('tool.invoke'), 0);
-  });
-
-  it('handleClientMessage rejects invalid JSON with INVALID_JSON error', () => {
-    const ok = hub.handleClientMessage(ws, '{not json');
-    assert.strictEqual(ok, false);
-    assert.strictEqual(ws.sent.length, 1);
-    const err = ws.sent[0] as {type: string; code: string};
-    assert.strictEqual(err.type, 'error');
-    assert.strictEqual(err.code, 'INVALID_JSON');
-  });
-
   it('subscribe to unknown channel sends INVALID_CHANNEL error and does not register', () => {
     hub.subscribe(ws, 'bogus.channel' as never);
     assert.strictEqual(ws.sent.length, 1);
@@ -173,9 +140,9 @@ describe('EventHub (WsHub)', () => {
     assert.strictEqual(hub.getSubscriberCount('bogus.channel' as never), 0);
   });
 
-  it('broadcast skips connections whose readyState is not OPEN', () => {
+  it('broadcast skips connections that are closed', () => {
     hub.subscribe(ws, 'tool.invoke');
-    ws.readyState = 3; // CLOSED
+    ws.isOpen = false; // CLOSED
     hub.broadcast('tool.invoke', {a: 1});
     assert.strictEqual(ws.sent.length, 0);
   });
@@ -189,7 +156,7 @@ describe('EventHub (WsHub)', () => {
       'updateState 是纯写入，不该通知现有订阅者',
     );
 
-    const ws2 = mockWs();
+    const ws2 = mockSink();
     hub.subscribe(ws2, 'worker.status');
     assert.strictEqual(ws2.sent.length, 1);
     const snap = ws2.sent[0] as {type: 'snapshot'; payload: unknown};
@@ -211,10 +178,10 @@ describe('EventHub (WsHub)', () => {
     hub.subscribe(ws, 'tool.invoke');
     assert.strictEqual(hub.hasActiveSubscribers(), true);
 
-    ws.readyState = 3;
+    ws.isOpen = false;
     assert.strictEqual(hub.hasActiveSubscribers(), false);
 
-    ws.readyState = 1;
+    ws.isOpen = true;
     assert.strictEqual(hub.hasActiveSubscribers(), true);
 
     hub.unsubscribe(ws, 'tool.invoke');

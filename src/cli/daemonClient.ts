@@ -32,6 +32,8 @@ import {
   PROTOCOL_VERSION,
   SocketConnection,
   type DaemonMessage,
+  DaemonRpcError,
+  type DaemonError,
 } from '../ipc/socketConnection.js';
 
 export {PROTOCOL_VERSION, readPackageVersion};
@@ -166,19 +168,7 @@ export class DaemonConnection {
       this.pending.delete(id);
       clearTimeout(entry.timer);
       if (record.error) {
-        const err = record.error as {
-          code?: string;
-          message?: string;
-          details?: unknown;
-        };
-        entry.reject(
-          Object.assign(
-            new Error(
-              `[${err.code ?? 'UNKNOWN'}] ${err.message ?? 'daemon 错误'}`,
-            ),
-            {code: err.code ?? 'UNKNOWN', details: err.details},
-          ),
-        );
+        entry.reject(new DaemonRpcError(record.error as DaemonError));
       } else {
         entry.resolve(record.result);
       }
@@ -279,7 +269,7 @@ async function resolveLiveSession(
     if (cfg.pid && cfg.pid !== process.pid && isPidAlive(cfg.pid)) {
       killPidForce(cfg.pid);
     }
-    await deleteSession(daemonDir, session);
+    await deleteSession(daemonDir, session, cfg.pid);
   }
   return undefined;
 }
@@ -333,7 +323,7 @@ export async function spawnDaemon(
   try {
     while (Date.now() < deadline) {
       const loaded = await loadSession(daemonDir, opts.session);
-      if (loaded) {
+      if (loaded && child.pid !== undefined && loaded.pid === child.pid) {
         if (
           (stdoutReady && !exited) ||
           ((stdoutReady || isPidAlive(loaded.pid)) &&
@@ -463,8 +453,8 @@ export async function stopSession(
     (cfg.workspaceDir
       ? computeClientInfo(cfg.workspaceDir).daemonDir
       : undefined);
-  if (dir && (await loadSession(dir, cfg.name))?.pid === cfg.pid) {
-    await deleteSession(dir, cfg.name);
+  if (dir) {
+    await deleteSession(dir, cfg.name, cfg.pid);
   }
 }
 
@@ -515,59 +505,6 @@ export async function killAllDaemons(): Promise<number[]> {
     killPidForce(pid);
   }
   return pids;
-}
-
-/** 检查指定会话的 daemon 是否正在运行并存活（对齐 chrome-devtools-mcp 的 isDaemonRunning）。 */
-export async function isDaemonRunning(
-  session: string,
-  daemonDir?: string,
-): Promise<boolean> {
-  const dir = daemonDir ?? computeClientInfo().daemonDir;
-  const cfg = await loadSession(dir, session);
-  if (!cfg || !isPidAlive(cfg.pid)) return false;
-  return await probeSocket(cfg.socketPath, 500);
-}
-
-/** 轮询等待 daemon 就绪（基于 session 文件生成与 socket 探活响应）。 */
-export async function waitForDaemonReady(
-  session: string,
-  daemonDir?: string,
-  timeoutMs = 15_000,
-): Promise<SessionRegistryEntry> {
-  const dir = daemonDir ?? computeClientInfo().daemonDir;
-  const deadline = Date.now() + timeoutMs;
-  let lastError: unknown;
-
-  while (Date.now() < deadline) {
-    try {
-      const cfg = await loadSession(dir, session);
-      if (cfg && isPidAlive(cfg.pid)) {
-        const conn = await DaemonConnection.connect(cfg.socketPath, 500);
-        try {
-          const res = await conn.request<{protocol?: number}>(
-            'hello',
-            undefined,
-            1000,
-          );
-          conn.close();
-          if (res) return cfg;
-        } catch (reqErr) {
-          conn.close();
-          lastError = reqErr;
-        }
-      }
-    } catch (err) {
-      lastError = err;
-    }
-    const timeLeft = deadline - Date.now();
-    if (timeLeft > 0) {
-      await new Promise(r => setTimeout(r, Math.min(100, timeLeft)));
-    }
-  }
-  throw new Error(
-    `Timeout: daemon [${session}] not ready within ${timeoutMs}ms`,
-    lastError === undefined ? undefined : {cause: lastError},
-  );
 }
 
 /** 核验后台运行中 daemon 的版本与当前 CLI 版本是否一致。 */
@@ -667,7 +604,7 @@ export async function collectSessionRows(
         socketPath: cfg.socketPath,
       });
     } else {
-      await deleteSession(dir, cfg.name);
+      await deleteSession(dir, cfg.name, cfg.pid);
       rows.push({
         session: cfg.name,
         pid: cfg.pid,

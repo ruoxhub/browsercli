@@ -6,7 +6,7 @@
 
 /**
  * CLI 层共享类型：daemon 会话上下文与 daemon 协议数据形状。
- * 协议方法集与 worker 侧 src/ipc/daemonServer.ts 配对。
+ * 协议方法集与 worker 侧 src/ipc/daemonSessionHost.ts 配对。
  */
 
 import type {BrowserConnectPatch} from '../config/SessionConfig.js';

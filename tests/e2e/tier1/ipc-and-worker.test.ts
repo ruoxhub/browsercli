@@ -54,7 +54,7 @@ interface ToolInvokeResult {
   pages?: Array<{pageId: string}>;
 }
 
-describe('Tier 1: NDJSON IPC v1, WsHub EventHub, Profiles, ToolError & >16KB Payload (F2, F5, F6, F7)', () => {
+describe('Tier 1: NDJSON IPC v1, EventHub, Profiles, ToolError & >16KB Payload (F2, F5, F6, F7)', () => {
   let server: FixtureServerHandle;
 
   before(async () => {

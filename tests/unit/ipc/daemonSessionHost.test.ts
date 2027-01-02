@@ -7,22 +7,24 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import fs from 'node:fs';
-import net from 'node:net';
 import {describe, it, mock} from 'node:test';
 import {setImmediate} from 'node:timers/promises';
 
 import {formatToolResponse} from '../../../src/cli/formatResponse.js';
 import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {
-  startDaemonServer,
+  createDaemonSessionHost,
   type DaemonDeps,
-  type DaemonHandle,
-} from '../../../src/ipc/daemonServer.js';
-import {WsHub} from '../../../src/ipc/eventHub.js';
+  type DaemonSessionHost,
+} from '../../../src/ipc/daemonSessionHost.js';
+import type {ServerEventFrame} from '../../../src/ipc/eventHub.js';
 import {makePipePath} from '../../../src/ipc/registry.js';
 import {
   PROTOCOL_VERSION,
-  SocketConnection,
+  createNetSocketTransport,
+  type DaemonTransport,
+  type DaemonPeer,
+  type DaemonResponse,
   type DaemonMessage,
 } from '../../../src/ipc/socketConnection.js';
 import {ToolCategory} from '../../../src/tools/categories.js';
@@ -63,57 +65,58 @@ function createStubExecutor() {
   };
 }
 
-class TestClient {
-  private readonly messages: DaemonMessage[] = [];
-  private readonly waiters: Array<() => void> = [];
+class TestClient implements DaemonPeer {
+  isOpen = true;
+  readonly messages: Array<DaemonResponse | ServerEventFrame> = [];
+  private receive!: (message: DaemonMessage) => void;
+  private disconnect!: () => void;
   private nextId = 1;
-  private constructor(private readonly conn: SocketConnection) {
-    conn.onmessage = message => {
-      this.messages.push(message);
-      for (const wake of this.waiters.splice(0)) wake();
-    };
+  onMessage(handler: (message: DaemonMessage) => void) {
+    this.receive = handler;
   }
-
-  static async connect(socketPath: string): Promise<TestClient> {
-    const socket = net.connect(socketPath);
-    await new Promise<void>((resolve, reject) => {
-      socket.once('connect', resolve);
-      socket.once('error', reject);
-    });
-    return new TestClient(new SocketConnection(socket));
+  onClose(handler: () => void) {
+    this.disconnect = handler;
   }
-
+  async send(frame: DaemonResponse | ServerEventFrame) {
+    this.messages.push(frame);
+  }
   async request(method: string, params?: Record<string, unknown>) {
     const id = this.nextId++;
-    await this.conn.send({id, method, params});
+    this.receive({id, method, params});
     return id;
   }
-
-  async waitFor(
-    predicate: (message: DaemonMessage) => boolean,
-    timeoutMs = 5_000,
-  ): Promise<DaemonMessage> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const found = this.messages.find(predicate);
-      if (found) return found;
-      assert.ok(Date.now() < deadline, 'timed out waiting for daemon message');
-      await new Promise<void>(resolve => {
-        this.waiters.push(resolve);
-        setTimeout(resolve, 25);
-      });
+  async responseFor(id: number) {
+    await setImmediate();
+    const response = this.messages.find(
+      (m): m is DaemonResponse => 'id' in m && m.id === id,
+    );
+    assert.ok(response);
+    return response;
+  }
+  close() {
+    if (this.isOpen) {
+      this.isOpen = false;
+      this.disconnect();
     }
   }
-
-  async responseFor(id: number): Promise<DaemonMessage> {
-    return this.waitFor(message => message['id'] === id);
+}
+class InMemoryDaemonTransport implements DaemonTransport {
+  readonly socketPath = 'memory';
+  private accept!: (peer: DaemonPeer) => void;
+  private clients = new Set<TestClient>();
+  async start(accept: (peer: DaemonPeer) => void) {
+    this.accept = accept;
   }
-
-  close(): void {
-    this.conn.close();
+  connect() {
+    const client = new TestClient();
+    this.clients.add(client);
+    this.accept(client);
+    return client;
+  }
+  async close() {
+    for (const c of this.clients) c.close();
   }
 }
-
 function stubMeta(name: string): ToolMeta {
   return {
     name,
@@ -126,9 +129,9 @@ function stubMeta(name: string): ToolMeta {
 
 interface Fixture {
   deps: DaemonDeps;
-  handle: DaemonHandle;
+  handle: DaemonSessionHost;
   adapter: ReturnType<typeof createStubExecutor>;
-  jobStore: JobStore;
+  transport: InMemoryDaemonTransport;
   stopCalls: {count: number};
   connectConfigs: BrowserManagerConfig[];
 }
@@ -160,7 +163,6 @@ function createTestSessionContext(
 
 async function startFixture(): Promise<Fixture> {
   const adapter = createStubExecutor();
-  const jobStore = new JobStore();
   const stopCalls = {count: 0};
   const connectConfigs: BrowserManagerConfig[] = [];
   const deps: DaemonDeps = {
@@ -169,22 +171,18 @@ async function startFixture(): Promise<Fixture> {
     startedAt: Date.now(),
     contextProvider: createTestSessionContext(connectConfigs),
     toolExecutor: adapter,
-    jobStore,
-    wsHub: new WsHub(),
     listToolsMeta: () => [stubMeta('alpha'), stubMeta('beta')],
     getToolMeta: (name: string) =>
       name === 'alpha' || name === 'echo' ? stubMeta(name) : undefined,
-    onStop: async () => {
+    onExit: async () => {
       stopCalls.count += 1;
     },
   };
-  const handle = await startDaemonServer(
-    deps,
-    makePipePath(cryptoRandom(), 't'),
-  );
-  return {deps, handle, adapter, jobStore, stopCalls, connectConfigs};
+  const transport = new InMemoryDaemonTransport();
+  const handle = createDaemonSessionHost(deps, transport);
+  await handle.start();
+  return {transport, deps, handle, adapter, stopCalls, connectConfigs};
 }
-
 function cryptoRandom(): string {
   return Math.random().toString(36).slice(2, 8);
 }
@@ -193,16 +191,16 @@ async function withFixture(
   run: (fixture: Fixture, client: TestClient) => Promise<void>,
 ): Promise<void> {
   const fixture = await startFixture();
-  const client = await TestClient.connect(fixture.handle.socketPath);
+  const client = fixture.transport.connect();
   try {
     await run(fixture, client);
   } finally {
     client.close();
-    await fixture.handle.close();
+    await fixture.handle.shutdown('SIGTERM');
   }
 }
 
-describe('daemonServer', () => {
+describe('DaemonSessionHost', () => {
   it('hello returns version/protocol/pid/session', async () => {
     await withFixture(async (fixture, client) => {
       const id = await client.request('hello');
@@ -265,10 +263,7 @@ describe('daemonServer', () => {
       assert.deepEqual(response['result'], expected);
       const json = await formatToolResponse('echo', response['result'], 'json');
       assert.deepEqual(JSON.parse(json), expected);
-      const jobs = fixture.jobStore.list();
-      assert.equal(jobs.length, 1);
-      assert.equal(jobs[0].status, 'done');
-      assert.deepEqual(jobs[0].result, expected);
+      assert.equal(fixture.handle.isBusy(), false);
     });
   });
 
@@ -335,10 +330,11 @@ describe('daemonServer', () => {
       assert.deepEqual(response['error'], expected);
       gate.resolve({echo: 'late'});
       await setImmediate();
-      const [job] = fixture.jobStore.list();
-      assert.equal(job.status, 'cancelled');
-      assert.deepEqual(job.error, expected);
-      assert.equal(job.result, undefined);
+      assert.equal(fixture.handle.isBusy(), false);
+      assert.deepEqual(
+        client.messages.filter(m => 'id' in m && m.id === invokeId),
+        [{id: invokeId, error: expected}],
+      );
     });
   });
 
@@ -351,12 +347,9 @@ describe('daemonServer', () => {
       await aborted;
       gate.reject(new Error('late failure'));
       await setImmediate();
-      const [job] = fixture.jobStore.list();
-      assert.equal(job.status, 'cancelled');
-      assert.deepEqual(job.error, {
-        code: 'JOB_CANCELLED',
-        message: 'client disconnected',
-      });
+      assert.equal(fixture.handle.isBusy(), false);
+      assert.equal(gate.signal.reason.code, 'JOB_CANCELLED');
+      assert.equal(gate.signal.reason.message, 'client disconnected');
     });
   });
 
@@ -364,22 +357,13 @@ describe('daemonServer', () => {
     await withFixture(async (fixture, client) => {
       const invokeId = await client.request('tool.invoke', {tool: 'alpha'});
       const gate = await fixture.adapter.pending;
-      const other = await TestClient.connect(fixture.handle.socketPath);
-      const hub = fixture.deps.wsHub;
-      const handleDisconnect = hub.handleDisconnect.bind(hub);
-      const disconnected = new Promise<void>(resolve => {
-        hub.handleDisconnect = socket => {
-          handleDisconnect(socket);
-          resolve();
-        };
-      });
-      other.close();
-      await disconnected;
-      assert.equal(fixture.jobStore.list()[0].status, 'running');
+      fixture.transport.connect().close();
+      assert.equal(gate.signal.aborted, false);
+      assert.equal(fixture.handle.isBusy(), true);
       gate.resolve({success: true});
       const response = await client.responseFor(invokeId);
       assert.deepEqual(response['result'], {success: true});
-      assert.equal(fixture.jobStore.list()[0].status, 'done');
+      assert.equal(fixture.handle.isBusy(), false);
     });
   });
 
@@ -391,13 +375,12 @@ describe('daemonServer', () => {
       assert.deepEqual((await client.responseFor(id))['error'], {
         code: 'TIMEOUT',
         message: 'execution timeout',
+        retryable: true,
       });
-      const [job] = fixture.jobStore.list();
-      const finishedAt = job.finishedAt;
-      fixture.jobStore.complete(job.jobId, {success: true});
-      assert.equal(job.status, 'timed_out');
-      assert.equal(job.finishedAt, finishedAt);
-      assert.equal(job.error.code, ErrorCodes.TIMEOUT);
+      gate.resolve({success: true});
+      await setImmediate();
+      assert.equal(fixture.handle.isBusy(), false);
+      assert.equal(client.messages.length, 1);
     });
   });
 
@@ -425,13 +408,8 @@ describe('daemonServer', () => {
         ),
       );
       const response = await client.responseFor(id);
-      assert.deepEqual(response['error'], {code: 'DEBUGGER_PAUSED', message});
-      const [{jobId}] = fixture.jobStore.list();
-      fixture.jobStore.cancel(jobId, {code: 'JOB_CANCELLED', message: 'late'});
-      const job = fixture.jobStore.get(jobId);
-      assert.equal(job.status, 'failed');
-      assert.equal(job.result, undefined);
-      assert.deepEqual(job.error, {
+      assert.equal(fixture.handle.isBusy(), false);
+      assert.deepEqual(response.error, {
         code: 'DEBUGGER_PAUSED',
         message,
         retryable: true,
@@ -441,28 +419,47 @@ describe('daemonServer', () => {
     });
   });
 
-  it('subscribe forwards wsHub broadcasts as event frames', async () => {
-    await withFixture(async (fixture, client) => {
-      const subId = await client.request('subscribe', {channels: ['log']});
-      const subResponse = await client.responseFor(subId);
-      assert.deepStrictEqual(subResponse['result'], {subscribed: ['log']});
-      fixture.deps.wsHub.broadcast('log', {m: 1});
-      const event = await client.waitFor(
-        message => message['type'] === 'event',
+  it('hook.sample filters by hookId and preserves the invalid channel contract', async () =>
+    withFixture(async (f, a) => {
+      const clients = [a, f.transport.connect(), f.transport.connect()];
+      for (const [i, c] of clients.entries()) {
+        const channels = ['hook.sample', 'invalid'];
+        const sub = await c.responseFor(
+          await c.request('subscribe', {
+            channels,
+            filter: i < 2 ? {hookId: 'h' + (i + 1)} : undefined,
+          }),
+        );
+        assert.deepEqual(sub.result, {subscribed: channels});
+        assert.partialDeepStrictEqual(c.messages[0], {
+          type: 'error',
+          channel: 'invalid',
+          code: 'INVALID_CHANNEL',
+        });
+      }
+      const data = {hookId: 'h1', timestamp: 1, m: 1};
+      f.deps.contextProvider
+        .getHookManager()
+        .getHookStore()
+        .events.emit('sample', 'h1', data);
+      const events = clients.map(c =>
+        c.messages.filter(m => 'type' in m && m.type === 'event'),
       );
-      assert.equal(event['channel'], 'log');
-      assert.deepStrictEqual(event['payload'], {m: 1});
-    });
-  });
-
-  it('stop replies ok then invokes onStop once', async () => {
+      assert.deepEqual(
+        events.map(e => e.length),
+        [1, 0, 1],
+      );
+      assert.partialDeepStrictEqual(events[0][0], {
+        channel: 'hook.sample',
+        payload: {hookId: 'h1', m: 1},
+      });
+    }));
+  it('stop replies ok then invokes onExit once', async () => {
     await withFixture(async (fixture, client) => {
       const id = await client.request('stop');
       const response = await client.responseFor(id);
       assert.equal(response['result'], 'ok');
-      for (let i = 0; i < 100 && fixture.stopCalls.count === 0; i++) {
-        await new Promise(resolve => setTimeout(resolve, 5));
-      }
+      await fixture.handle.shutdown('stop');
       assert.equal(fixture.stopCalls.count, 1);
     });
   });
@@ -567,52 +564,126 @@ describe('daemonServer', () => {
     });
   });
 
-  it('invokes onActivity callback on each incoming IPC request', async () => {
-    let activityCount = 0;
-    const adapter = createStubExecutor();
-    const jobStore = new JobStore();
-    const connectConfigs: BrowserManagerConfig[] = [];
-    const deps: DaemonDeps = {
-      sessionName: 'activity-test',
-      version: '9.9.9',
-      startedAt: Date.now(),
-      contextProvider: createTestSessionContext(connectConfigs),
-      toolExecutor: adapter,
-      jobStore,
-      wsHub: new WsHub(),
-      listToolsMeta: () => [stubMeta('alpha')],
-      getToolMeta: () => undefined,
-      onStop: async () => undefined,
-      onActivity: () => {
-        activityCount++;
-      },
-    };
-    const handle = await startDaemonServer(
-      deps,
-      makePipePath(cryptoRandom(), 'activity-test'),
-    );
-    const client = await TestClient.connect(handle.socketPath);
-    try {
-      const id1 = await client.request('hello');
-      await client.responseFor(id1);
-      const id2 = await client.request('tools.list');
-      await client.responseFor(id2);
-      assert.equal(activityCount, 2);
-    } finally {
-      client.close();
-      await handle.close();
-    }
+  it('idle timer resets for each RPC and extends for each busy signal', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    await withFixture(async (f, c) => {
+      const {handle, stopCalls} = f;
+      const session = f.deps.contextProvider;
+      handle.updateIdleTimeout(100);
+      for (const method of ['hello', 'tools.list']) {
+        t.mock.timers.tick(90);
+        await c.responseFor(await c.request(method));
+      }
+      t.mock.timers.tick(90);
+      assert.equal(stopCalls.count, 0);
+      const busy = async () => {
+        assert.equal(handle.isBusy(), true);
+        t.mock.timers.tick(100);
+        await setImmediate();
+        assert.equal(stopCalls.count, 0);
+      };
+      await session.activityCoordinator.runTool(busy);
+      await session.activityCoordinator.runBrowserOperation('connect', busy);
+      const id = await c.request('tool.invoke', {tool: 'alpha'});
+      await busy();
+      (await f.adapter.pending).resolve(1);
+      await c.responseFor(id);
+      for (const key of [
+        'hasPausedDebugger',
+        'hasActiveScreenRecording',
+      ] as const) {
+        const probe = t.mock.method(session, key, () => true);
+        await busy();
+        probe.mock.restore();
+      }
+      await c.request('subscribe', {channels: ['log']});
+      await busy();
+      c.close();
+      assert.equal(handle.isBusy(), false);
+      t.mock.timers.tick(100);
+      await setImmediate();
+      assert.equal(stopCalls.count, 1);
+      t.mock.timers.tick(100);
+      assert.equal(stopCalls.count, 1);
+    });
   });
-
+  it('stop drains before concurrent signals close and dispose exactly once', async t =>
+    withFixture(async (f, c) => {
+      const order: string[] = [];
+      t.mock.timers.enable({apis: ['setTimeout']});
+      const gate = Promise.withResolvers<void>();
+      const done = Promise.withResolvers<void>();
+      const send = c.send.bind(c);
+      t.mock.method(
+        c,
+        'send',
+        async (frame: DaemonResponse | ServerEventFrame) => {
+          if ('result' in frame && frame.result === 'ok') {
+            await gate.promise;
+            order.push('sent');
+          }
+          await send(frame);
+        },
+      );
+      const close = f.transport.close.bind(f.transport);
+      t.mock.method(f.transport, 'close', async () => {
+        order.push('close');
+        await close();
+      });
+      f.deps.beforeDispose = async () => {
+        order.push('before');
+      };
+      t.mock.method(f.deps.contextProvider, 'dispose', async () => {
+        order.push('dispose');
+        await done.promise;
+      });
+      f.deps.onExit = code => order.push('exit.' + code);
+      await c.request('tool.invoke', {tool: 'alpha'});
+      await f.adapter.pending;
+      const id = await c.request('stop');
+      const first = f.handle.shutdown('SIGINT');
+      const second = f.handle.shutdown('SIGTERM');
+      assert.equal(first, second);
+      for (const method of ['stop', 'hello'])
+        assert.equal(
+          (await c.responseFor(await c.request(method))).error?.code,
+          'DAEMON_STOPPING',
+        );
+      assert.deepEqual(order, []);
+      t.mock.timers.tick(10000);
+      await setImmediate();
+      assert.deepEqual(order, []);
+      gate.resolve();
+      assert.equal((await c.responseFor(id)).result, 'ok');
+      assert.deepEqual(order, ['sent', 'close', 'before', 'dispose']);
+      done.resolve();
+      await first;
+      assert.deepEqual(order, ['sent', 'close', 'before', 'dispose', 'exit.0']);
+    }));
+  it('exits after disposal timeout', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const f = await startFixture();
+    t.mock.method(
+      f.deps.contextProvider,
+      'dispose',
+      () => new Promise<void>(() => undefined),
+    );
+    const closing = f.handle.shutdown('SIGTERM');
+    await setImmediate();
+    t.mock.timers.tick(10000);
+    await closing;
+    assert.equal(f.stopCalls.count, 1);
+  });
   it(
     'close({unlinkSocket: false}) keeps the Unix socket file intact on POSIX',
     {skip: process.platform === 'win32'},
     async () => {
-      const fixture = await startFixture();
-      const socketPath = fixture.handle.socketPath;
+      const socketPath = makePipePath(cryptoRandom(), 't');
+      const transport = createNetSocketTransport(socketPath);
+      await transport.start(peer => peer.close());
       assert.ok(fs.existsSync(socketPath));
       try {
-        await fixture.handle.close({unlinkSocket: false});
+        await transport.close({unlinkSocket: false});
         assert.ok(
           fs.existsSync(socketPath),
           'socket file must remain when unlinkSocket is false',
@@ -622,4 +693,27 @@ describe('daemonServer', () => {
       }
     },
   );
+});
+describe('JobStore.hasActiveJobs', () => {
+  it('returns true for pending and running jobs, false once finalized', () => {
+    const store = new JobStore();
+    assert.equal(store.hasActiveJobs(), false);
+
+    const pending = store.create('s1', 'tool_a', {});
+    assert.equal(store.hasActiveJobs(), true);
+
+    store.markRunning(pending.jobId);
+    assert.equal(store.hasActiveJobs(), true);
+
+    store.complete(pending.jobId, {ok: true});
+    assert.equal(store.hasActiveJobs(), false);
+
+    const failed = store.create('s1', 'tool_b', {});
+    store.fail(failed.jobId, {code: 'ERR', message: 'boom'});
+    assert.equal(store.hasActiveJobs(), false);
+
+    const cancelled = store.create('s1', 'tool_c', {});
+    store.cancel(cancelled.jobId, {code: 'JOB_CANCELLED', message: 'cancel'});
+    assert.equal(store.hasActiveJobs(), false);
+  });
 });
