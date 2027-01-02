@@ -57,7 +57,7 @@ import type {
   TextSnapshotResult,
 } from '../modules/snapshot/PageSnapshotManager.js';
 import type {ReadbackWarning} from '../modules/snapshot/readback.js';
-import type {WasmCollector} from '../modules/wasm/WasmCollector.js';
+import type {PageWasmCollector} from '../modules/wasm/PageWasmCollector.js';
 import {zod} from '../third_party/index.js';
 import type {
   BrowserContext,
@@ -148,6 +148,7 @@ export interface ContextPage {
   ): Promise<Logpoint[]>;
   getLogpoints(): Logpoint[];
   getHookStore(): HookStore<HookDataRecord>;
+  getPageWasmCollector(): PageWasmCollector;
   captureSnapshot(
     options?: ExtendedSnapshotOptions,
   ): Promise<TextSnapshotResult>;
@@ -494,7 +495,6 @@ export type Context = Readonly<{
   getCodeCollector?(): CodeCollector;
   getHookManager?(): HookManager;
   isCollectorRunning?(): Promise<boolean>;
-  getWasmCollector?(): WasmCollector;
 }>;
 
 /**

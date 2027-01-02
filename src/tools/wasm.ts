@@ -4,16 +4,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {writeFile} from 'node:fs/promises';
-import path from 'node:path';
-
 import {zod} from '../third_party/index.js';
 import {createToolError, ErrorCodes} from '../utils/errors.js';
 
 import {ToolCategory} from './categories.js';
 import type {DomainManifest} from './manifest.js';
-import {withOperationTimeout} from './shared/browserRuntime.js';
-import {defineBrowserTool, definePageTool} from './ToolDefinition.js';
+import {definePageTool} from './ToolDefinition.js';
 
 // ─── types.ts ────────────────────────────────────────────
 
@@ -65,10 +61,10 @@ export const collectWasm = definePageTool({
       .boolean()
       .optional()
       .describe(
-        '采集前是否清空当前会话已累积的 WASM 模块与运行时事件（默认 false）',
+        '采集前是否清空目标页面已累积的 WASM 模块与运行时事件（默认 false）',
       ),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     try {
       const {url} = request.params;
       if (!url) {
@@ -78,23 +74,9 @@ export const collectWasm = definePageTool({
           {toolName: 'collect_wasm'},
         );
       }
-      const selectedPage = request.page.rawPage;
-      const wasmCollector = context.getWasmCollector?.();
-      if (!wasmCollector) {
-        throw createToolError(ErrorCodes.RUNTIME, 'WasmCollector 服务不可用', {
-          toolName: 'collect_wasm',
-        });
-      }
-      const timeout = request.params.timeout ?? 30000;
-      const result = await withOperationTimeout(
-        wasmCollector.collect(
-          {...request.params, url},
-          undefined,
-          selectedPage,
-        ),
-        '收集 WASM',
-        timeout,
-      );
+      const result = await request.page
+        .getPageWasmCollector()
+        .collect({...request.params, url}, request.signal);
       response.emit({
         kind: 'wasm',
         success: true,
@@ -116,10 +98,10 @@ export const collectWasm = definePageTool({
 
 // ─── wasmDump.ts ─────────────────────────────────────────
 
-export const wasmDump = defineBrowserTool({
+export const wasmDump = definePageTool({
   name: 'wasm_dump',
-  concurrency: 'none',
-  description: '将捕获的 Wasm 模块导出为磁盘上的 .wasm 文件。',
+  description:
+    '将目标页面（缺省为当前选中页）捕获的 Wasm 模块导出为磁盘上的 .wasm 文件。',
   annotations: {
     category: ToolCategory.REVERSE_ENGINEERING,
     readOnlyHint: false,
@@ -131,24 +113,22 @@ export const wasmDump = defineBrowserTool({
       .nonnegative()
       .optional()
       .describe('捕获模块的索引（默认 0）'),
-    outputPath: zod.string().optional().describe('.wasm 二进制文件的输出路径'),
+    outputPath: zod
+      .string()
+      .optional()
+      .describe('.wasm 二进制文件的输出路径（相对路径不得越出输出目录）'),
   },
   handler: async (request, response, context) => {
     const {moduleIndex = 0, outputPath: userOutputPath} = request.params;
 
     try {
-      const wasmCollector = context.getWasmCollector?.();
-      if (!wasmCollector) {
-        throw createToolError(ErrorCodes.RUNTIME, 'WasmCollector 服务不可用', {
-          toolName: 'wasm_dump',
-        });
-      }
+      const wasmCollector = request.page.getPageWasmCollector();
       const modules = wasmCollector.getModules();
 
       if (modules.length === 0) {
         throw createToolError(
           ErrorCodes.NOT_FOUND,
-          '当前会话未捕获任何 WASM 模块，请先使用 collect_wasm 捕获',
+          '目标页面未捕获任何 WASM 模块，请先对该页使用 collect_wasm 捕获',
           {toolName: 'wasm_dump'},
         );
       }
@@ -172,14 +152,24 @@ export const wasmDump = defineBrowserTool({
         );
       }
 
-      const outputPath =
-        userOutputPath ??
-        path.join(
-          process.cwd(),
-          `wasm_dump_${moduleIndex}_${module.hash.slice(0, 8)}.wasm`,
-        );
-
-      await writeFile(outputPath, bytes);
+      let outputPath: string;
+      try {
+        ({filename: outputPath} = await context.saveFile(
+          bytes,
+          userOutputPath ??
+            `wasm_dump_${moduleIndex}_${module.hash.slice(0, 8)}.wasm`,
+        ));
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          /Path traversal blocked/.test(error.message)
+        ) {
+          throw createToolError(ErrorCodes.VALIDATION, error.message, {
+            toolName: 'wasm_dump',
+          });
+        }
+        throw error;
+      }
 
       response.emit({
         kind: 'wasm',
@@ -229,22 +219,22 @@ export const wasmVmpTrace = definePageTool({
       .optional()
       .describe('是否先从当前选中页面拉取最新增量运行时事件（默认 true）'),
   },
-  handler: async (request, response, context) => {
+  handler: async (request, response) => {
     const {maxEvents = 5000, filterModule, refresh = true} = request.params;
 
     try {
-      const wasmCollector = context.getWasmCollector?.();
-      if (!wasmCollector) {
-        throw createToolError(ErrorCodes.RUNTIME, 'WasmCollector 服务不可用', {
-          toolName: 'wasm_vmp_trace',
-        });
-      }
-      if (refresh && typeof wasmCollector.refreshFromPage === 'function') {
-        const selectedPage = request.page.rawPage;
-        if (selectedPage) {
-          await wasmCollector.refreshFromPage(selectedPage);
-        }
-      }
+      const wasmCollector = request.page.getPageWasmCollector();
+      const refreshed = refresh
+        ? await wasmCollector.refresh({signal: request.signal})
+        : undefined;
+      const diagnostic =
+        refreshed && !refreshed.preloadInstalled
+          ? `目标页面当前文档未安装 WASM 拦截器（未采集或已重新加载），请先对该页执行 collect_wasm${
+              refreshed.evaluationError
+                ? `；读取失败：${refreshed.evaluationError}`
+                : ''
+            }`
+          : undefined;
       const allEvents = wasmCollector.getRuntimeEvents();
       const modules = wasmCollector.getModules();
 
@@ -260,7 +250,9 @@ export const wasmVmpTrace = definePageTool({
       response.emit({
         kind: 'wasm',
         success: true,
-        message: `捕获到 ${filtered.length} 个运行时事件（共 ${allEvents.length} 个，${modules.length} 个模块）`,
+        message: `捕获到 ${filtered.length} 个运行时事件（共 ${allEvents.length} 个，${modules.length} 个模块）${
+          diagnostic ? `。${diagnostic}` : ''
+        }`,
         tooltype: 'wasm_vmp_trace',
         logFormat: 'json',
         data: {
@@ -268,6 +260,8 @@ export const wasmVmpTrace = definePageTool({
           filteredEvents: filtered.length,
           events: filtered,
           modules: modules.map(m => ({id: m.id, hash: m.hash, size: m.size})),
+          ...(refreshed ? {preloadInstalled: refreshed.preloadInstalled} : {}),
+          ...(diagnostic ? {diagnostic} : {}),
         },
       });
     } catch (error) {

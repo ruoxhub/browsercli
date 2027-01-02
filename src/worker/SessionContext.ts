@@ -11,7 +11,7 @@
  * DebuggerContextProvider + ServiceLocator + DefineToolContextFactory + getRuntime()：
  * - 持有浏览器连接、默认与隔离 BrowserContext、稳定 pageId 分配与 1:1 BrowserPage 表
  * - 持有跨页复用资产（HookTypeRegistry / PersistentHookRegistry / CodeCollector 共享缓存 /
- *   WasmAnalyzer / PageSnapshotManager /
+ *   PageSnapshotManager /
  *   PageHealthTracker / ExtensionManager）
  * - 通过 `toToolContext(targetPage?)` 为工具执行生成绑定目标 BrowserPage 的 Context 视图
  */
@@ -47,9 +47,6 @@ import {
   type PersistentHookRegistry,
 } from '../modules/hook/index.js';
 import {PageSnapshotManager} from '../modules/snapshot/PageSnapshotManager.js';
-import {WasmAnalyzer} from '../modules/wasm/WasmAnalyzer.js';
-import {WasmCollector} from '../modules/wasm/WasmCollector.js';
-import {WasmRuntimeInspector} from '../modules/wasm/WasmRuntimeInspector.js';
 import type {
   Context,
   Extension,
@@ -152,9 +149,6 @@ export class SessionContext {
   // Session 级跨页复用服务（按需惰性创建）
   private _codeCollector?: CodeCollector;
   private _hookManager?: HookManager;
-  private _wasmAnalyzer?: WasmAnalyzer;
-  private _wasmRuntimeInspector?: WasmRuntimeInspector;
-  private _wasmCollector?: WasmCollector;
   private _browserTargetInspector?: BrowserTargetInspector;
   private _extensionManager?: ExtensionManager;
 
@@ -841,22 +835,6 @@ export class SessionContext {
     return this.getHookManager().getPersistentHookRegistry();
   }
 
-  getWasmAnalyzer(): WasmAnalyzer {
-    return (this._wasmAnalyzer ??= new WasmAnalyzer());
-  }
-
-  getWasmRuntimeInspector(): WasmRuntimeInspector {
-    return (this._wasmRuntimeInspector ??= new WasmRuntimeInspector());
-  }
-
-  getWasmCollector(): WasmCollector {
-    return (this._wasmCollector ??= new WasmCollector(
-      () => this.getActivePage(),
-      this.getWasmAnalyzer(),
-      this.getWasmRuntimeInspector(),
-    ));
-  }
-
   getExtensionManager(): ExtensionManager {
     return (this._extensionManager ??= new ExtensionManager({
       getBrowser: () => this.getBrowser(),
@@ -940,7 +918,6 @@ export class SessionContext {
       getCodeCollector: () => this.getCodeCollector(),
       getHookManager: () => this.getHookManager(),
       isCollectorRunning: () => this.isCollectorRunning(),
-      getWasmCollector: () => this.getWasmCollector(),
     };
   }
 

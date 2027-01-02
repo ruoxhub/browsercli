@@ -1021,12 +1021,13 @@
 
 ### `wasm_dump` — wasm_dump
 
-**Description:** 将捕获的 Wasm 模块导出为磁盘上的 .wasm 文件。
+**Description:** 将目标页面（缺省为当前选中页）捕获的 Wasm 模块导出为磁盘上的 .wasm 文件。
 
 **Parameters:**
 
 - `moduleIndex`
 - `outputPath`
+- `pageId`
 
 ### `wasm_vmp_trace` — wasm_vmp_trace
 
