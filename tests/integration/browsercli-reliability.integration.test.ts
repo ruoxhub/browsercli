@@ -13,10 +13,9 @@ import {WebSocketServer} from 'ws';
 
 import {chromium, type Browser, type Page} from 'patchright';
 
-import {ToolPrerequisiteChecker} from '../../src/tools/prerequisites/ToolPrerequisiteChecker.js';
-import {PageHealthTracker} from '../../src/worker/context/PageHealthTracker.js';
 import {ErrorCodes, ToolError} from '../../src/utils/errors.js';
 import {SessionContext} from '../../src/worker/SessionContext.js';
+import {ToolExecutionGate} from '../../src/worker/ToolExecutionGate.js';
 
 const runBrowserTests = process.env.RUN_BROWSER_TESTS === 'true';
 const fixtureRoot = path.resolve('tests/fixtures/browsercli-reliability');
@@ -83,13 +82,13 @@ async function resolveChromeExecutable(): Promise<string | undefined> {
   return undefined;
 }
 
-async function waitFor<T>(
-  predicate: () => T | undefined | boolean,
+async function waitFor(
+  predicate: () => boolean | Promise<boolean>,
   timeoutMs = 5000,
 ): Promise<void> {
   const start = Date.now();
   for (;;) {
-    if (predicate()) return;
+    if (await predicate()) return;
     if (Date.now() - start > timeoutMs) {
       throw new Error('timed out waiting for condition');
     }
@@ -142,18 +141,15 @@ describe(
         return;
       }
       await page.goto(fixtureUrl);
-      await waitFor(() => {
-        try {
-          return page.evaluate(
-            () =>
-              typeof (window as unknown as {fixtureAdd?: unknown})
-                .fixtureAdd === 'function',
-          );
-        } catch {
-          return false;
-        }
-      });
-      const result = await page.evaluate('fixtureAdd(2, 3)');
+      // The fixture exports its globals in the main world.
+      await waitFor(() =>
+        page.evaluate<boolean>(
+          "typeof fixtureAdd === 'function'",
+          undefined,
+          false,
+        ),
+      );
+      const result = await page.evaluate('fixtureAdd(2, 3)', undefined, false);
       assert.equal(result, 5);
     });
 
@@ -163,37 +159,25 @@ describe(
         return;
       }
       await page.goto(fixtureUrl);
-      await page.evaluate(() => {
-        (
-          window as unknown as {targetForBreakpoint?: (n: number) => number}
-        ).targetForBreakpoint?.(5);
-      });
-
       const session = new SessionContext();
-      const manager = await session
-        .getOrCreateBrowserPage(page)
-        .ensureDebugger();
-
-      // Pause the debugger without enabling any page-eval path.
+      t.after(() => session.dispose());
+      const targetPage = session.getOrCreateBrowserPage(page);
+      const manager = await targetPage.ensureDebugger();
+      // Chromium pauses at the next script, even if the page is idle.
       await manager.pause();
+      const pending = page.evaluate('targetForBreakpoint(5)', undefined, false);
       await waitFor(() => manager.isPaused());
 
-      const checker = new ToolPrerequisiteChecker(
-        {
-          getSelectedPage: () => page,
-        },
-        new PageHealthTracker(),
-      );
-
+      const gate = new ToolExecutionGate(session, session.healthTracker);
       const startedAt = performance.now();
       assert.throws(
         () =>
-          checker.check(
-            'heartbeat',
-            {debugger: 'running', page: 'selected'},
-            undefined,
-            {id: 'page-1', rawPage: page, getExistingDebugger: () => manager},
-          ),
+          gate.assertCanExecute({
+            toolName: 'heartbeat',
+            tool: {scope: 'page'},
+            requirements: {debugger: 'running', page: 'selected'},
+            targetPage,
+          }),
         (error: unknown) =>
           error instanceof ToolError &&
           error.code === ErrorCodes.DEBUGGER_PAUSED,
@@ -205,6 +189,8 @@ describe(
 
       // Fast-fail must not have resumed execution behind our back.
       assert.equal(manager.isPaused(), true);
+      await manager.resume();
+      assert.equal(await pending, 11);
     });
 
     it('resumes execution and allows a normal DOM query afterwards', async t => {
@@ -215,13 +201,16 @@ describe(
       await page.goto(fixtureUrl);
 
       const session = new SessionContext();
+      t.after(() => session.dispose());
       const manager = await session
         .getOrCreateBrowserPage(page)
         .ensureDebugger();
       await manager.pause();
+      const pending = page.evaluate('targetForBreakpoint(5)', undefined, false);
       await waitFor(() => manager.isPaused());
       await manager.resume();
       await waitFor(() => !manager.isPaused());
+      assert.equal(await pending, 11);
 
       const heading = await page.evaluate(
         () => document.getElementById('heading')?.textContent,

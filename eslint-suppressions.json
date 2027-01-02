@@ -11,7 +11,7 @@
   },
   "tests/integration/browsercli-reliability.integration.test.ts": {
     "import/order": {
-      "count": 4
+      "count": 3
     }
   },
   "tests/unit/browser/BrowserTargetInspector.test.ts": {
@@ -121,11 +121,6 @@
   "tests/unit/tools/page/checkBrowserHealth.test.ts": {
     "import/order": {
       "count": 2
-    }
-  },
-  "tests/unit/tools/prerequisites/ToolPrerequisiteChecker.test.ts": {
-    "prefer-const": {
-      "count": 1
     }
   },
   "tests/unit/tools/recorder/recordTools.test.ts": {

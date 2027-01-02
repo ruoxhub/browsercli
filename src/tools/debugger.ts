@@ -593,6 +593,11 @@ export const setBreakpoint = definePageTool({
     title: '设置断点',
     category: ToolCategory.DEBUGGING,
     readOnlyHint: false,
+    requirements: {
+      browser: 'connected',
+      page: 'selected',
+      debugger: 'available',
+    },
   },
   blockedByDialog: false,
   concurrency: 'page',
@@ -1348,6 +1353,11 @@ export const traceFunction = definePageTool({
     title: '追踪函数',
     category: ToolCategory.REVERSE_ENGINEERING,
     readOnlyHint: false,
+    requirements: {
+      browser: 'connected',
+      page: 'selected',
+      debugger: 'available',
+    },
   },
   schema: {
     target: zod
@@ -1953,29 +1963,6 @@ export const manifest = {
   name: 'debugger',
   description: 'Debugger protocol inspection and breakpoint tools.',
   profile: 'full',
-  prerequisites: {
-    setBreakpoint: [
-      {condition: 'requiresPage', fix: 'Start or attach a browser page first.'},
-      {
-        condition: 'requiresDebugger',
-        fix: 'Ensure debugger context is available.',
-      },
-    ],
-    listScripts: [
-      {condition: 'requiresPage', fix: 'Start or attach a browser page first.'},
-      {
-        condition: 'requiresDebugger',
-        fix: 'Ensure debugger context is available.',
-      },
-    ],
-    traceFunction: [
-      {condition: 'requiresPage', fix: 'Start or attach a browser page first.'},
-      {
-        condition: 'requiresDebugger',
-        fix: 'Ensure debugger context is available.',
-      },
-    ],
-  },
   tools: [
     {modulePath: './debugger.js', handlerName: 'setBreakpoint'},
     {modulePath: './debugger.js', handlerName: 'removeBreakpoint'},

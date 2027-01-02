@@ -809,6 +809,24 @@ function main() {
     }
   }
 
+  console.log('\n[Rule D11: Keep execution gates in src/worker/]');
+  const gateImports = allEdges.filter(
+    ({from, to}) =>
+      from.startsWith('src/worker/') &&
+      (to.startsWith('src/tools/prerequisites/') ||
+        /^src\/tools\/(.*\/)?(ToolPrerequisite\w*|ToolExecutionGate)\.ts$/.test(
+          to,
+        )),
+  );
+  if (gateImports.length === 0) {
+    console.log('  PASS: 0 L3 gate imports');
+  } else {
+    hasError = true;
+    for (const {from, line, to} of gateImports) {
+      console.error(`  FAIL D11: ${from}:${line} -> ${to}`);
+    }
+  }
+
   // 2. Check Value-only SCCs (Runtime cycles)
   console.log('\n[Rule no-circular: Runtime Value-only Cycles]');
   const unexpectedSCCs = findSCCs(allEdges);

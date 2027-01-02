@@ -24,6 +24,7 @@ import {SessionConfig} from '../../../src/config/SessionConfig.js';
 import {ToolCategory} from '../../../src/tools/categories.js';
 import {STATIC_TOOL_HANDLERS} from '../../../src/tools/generated-tools-index.js';
 import {
+  defineBrowserTool,
   definePageTool,
   defineStatelessTool,
   type AnyToolDefinition,
@@ -134,6 +135,60 @@ function createMockCdpPage() {
 }
 
 describe('ToolExecutor prerequisites, recovery & result recording', () => {
+  for (const define of [defineBrowserTool, defineStatelessTool]) {
+    it(
+      define.name + ' omits tab metadata even with a page-prefixed name',
+      async () => {
+        const session = new SessionContext();
+        const {page} = createMockCdpPage();
+        session.setPages([page]);
+        session.setSelectedPage(page);
+        const tool = define({
+          name: 'page_probe',
+          description: '',
+          schema: {},
+          annotations: {category: ToolCategory.PAGES, readOnlyHint: true},
+          handler: async (_request, response) => {
+            response.setStructuredContent({ok: true});
+          },
+        });
+        const executor = new ToolExecutor({
+          session,
+          staticHandlers: {[MODULE_PATH + ':page_probe']: tool},
+        });
+        assert.deepEqual(await executor.execute(makeMeta(tool.name), {}), {
+          structuredContent: {ok: true},
+        });
+      },
+    );
+  }
+
+  it('enforces debugger requirements from the static registry before dispatch', async () => {
+    const executor = new ToolExecutor({session: new SessionContext()});
+    for (const [name, params] of Object.entries({
+      set_breakpoint: {url: 'https://example.test/app.js', lineNumber: 1},
+      trace_function: {target: 'probe'},
+      list_scripts: {},
+    })) {
+      const meta = ToolManifest.default().get(name)!;
+      assert.deepEqual(
+        meta.requirements,
+        {
+          browser: 'connected',
+          page: 'selected',
+          debugger: 'available',
+        },
+        name,
+      );
+      assert.equal(meta.prerequisites, undefined, name);
+      await assert.rejects(
+        executor.execute(meta, params),
+        {code: ErrorCodes.BROWSER_REQUIRED, retryable: false},
+        name,
+      );
+    }
+  });
+
   it('fails fast with PAGE_UNRESPONSIVE when page is marked UNRESPONSIVE', async () => {
     const session = new SessionContext();
     const {page} = createMockCdpPage();
@@ -201,7 +256,15 @@ describe('ToolExecutor prerequisites, recovery & result recording', () => {
     };
 
     assert.equal(handlerCalls, 1);
-    assert.deepEqual(result.structuredContent, {recovered: true});
+    assert.deepEqual(result.structuredContent, {
+      recovered: true,
+      _tabContext: {
+        pageId,
+        tabIndex: 0,
+        title: null,
+        url: 'https://executor.example/',
+      },
+    });
     assert.equal(session.healthTracker.isPageHealthy(pageId), true);
     assert.equal(
       session.healthTracker.getRecord(pageId)?.consecutiveTimeouts,
@@ -270,7 +333,15 @@ describe('ToolExecutor prerequisites, recovery & result recording', () => {
       assert.deepEqual(lines[0]!.input, {probe: 'yes'});
       assert.deepEqual(lines[0]!.request, {probe: 'yes'});
       assert.deepEqual(lines[0]!.response, {
-        structuredContent: {echo: {probe: 'yes'}},
+        structuredContent: {
+          echo: {probe: 'yes'},
+          _tabContext: {
+            pageId: session.getPageId(page),
+            tabIndex: 0,
+            title: null,
+            url: 'https://executor.example/',
+          },
+        },
       });
 
       assert.equal(lines[1]!.toolName, 'failing_tool');
@@ -627,7 +698,9 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     const listResult = await runTool('list_created_hooks');
     const removeResult = await runTool('remove_hook');
 
+    const tab = {pageId: '1', tabIndex: 0, title: null, url: null};
     assert.deepEqual(getResult.structuredContent, {
+      _tabContext: tab,
       success: true,
       message: '已获取 Hook hook_from_params 的数据',
       tooltype: 'get_hook_data',
@@ -637,6 +710,7 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     });
 
     assert.deepEqual(listResult.structuredContent, {
+      _tabContext: tab,
       success: true,
       message: '同步完成，1 个 Hook，共 1 条记录',
       tooltype: 'list_created_hooks',
@@ -655,6 +729,7 @@ describe('ToolExecutor execution, lifecycle guard & context guard', () => {
     });
 
     assert.deepEqual(removeResult.structuredContent, {
+      _tabContext: tab,
       success: true,
       message: '浏览器端 Hook 数据已清理：hook_from_params',
       tooltype: 'remove_hook',
