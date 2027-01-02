@@ -9,7 +9,10 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {describe, it} from 'node:test';
 
+import type {Page} from 'patchright';
+
 import {
+  createPlaywrightWasmPageAdapter,
   PageWasmCollector,
   type WasmNetworkBinaryEntry,
   type WasmPageAdapter,
@@ -20,6 +23,8 @@ import {ErrorCodes} from '../../../../src/utils/errors.js';
 const ADD_WASM = new Uint8Array(
   readFileSync(path.resolve('tests/fixtures/browsercli-reliability/add.wasm')),
 );
+/** 合法的空模块（仅 magic + version），与 add.wasm 哈希不同。 */
+const EMPTY_WASM = Uint8Array.from([0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 
 /** 纯内存适配器：navigate 回放网络二进制，运行时快照由测试直接设置。 */
 class InMemoryWasmPageAdapter implements WasmPageAdapter {
@@ -271,5 +276,135 @@ describe('PageWasmCollector', () => {
     assert.equal(again.addedEvents, 1);
     assert.equal(again.addedModules, 0);
     assert.equal(collector.getRuntimeEvents().length, 2);
+  });
+
+  it('rejects on the deadline even when preload dispose never settles', async () => {
+    const adapter = new InMemoryWasmPageAdapter();
+    adapter.hangNavigate = true;
+    adapter.installPreload = async () => {
+      adapter.preloadInstalled += 1;
+      return {dispose: () => new Promise<void>(() => undefined)};
+    };
+    const collector = new PageWasmCollector(adapter);
+    const startedAt = Date.now();
+    const outcome = await Promise.race([
+      collector.collect({url: 'http://127.0.0.1/slow', timeout: 30}).then(
+        () => 'resolved',
+        (error: {code?: string}) => error.code,
+      ),
+      new Promise(resolve => setTimeout(() => resolve('pending'), 500)),
+    ]);
+    assert.equal(outcome, ErrorCodes.TIMEOUT);
+    assert.ok(Date.now() - startedAt < 300);
+    assert.equal(adapter.activeResponseListeners, 0);
+  });
+
+  it('waits for preload cleanup before resolving a successful collection', async () => {
+    const adapter = new InMemoryWasmPageAdapter();
+    let cleaned = false;
+    adapter.installPreload = async () => ({
+      dispose: () =>
+        new Promise<void>(resolve =>
+          setTimeout(() => {
+            cleaned = true;
+            resolve();
+          }, 30),
+        ),
+    });
+    const collector = new PageWasmCollector(adapter);
+    await collector.collect({url: 'http://127.0.0.1/', waitAfterLoadMs: 0});
+    assert.equal(cleaned, true);
+  });
+
+  it('limits returned modules to maxModules but reports the full total', async () => {
+    const adapter = new InMemoryWasmPageAdapter();
+    adapter.networkOnNavigate = [ADD_WASM, EMPTY_WASM];
+    const collector = new PageWasmCollector(adapter);
+    const result = await collector.collect({
+      url: 'http://127.0.0.1/',
+      waitAfterLoadMs: 0,
+      maxModules: 1,
+    });
+    assert.equal(result.modules.length, 1);
+    assert.equal(result.totalModules, 2);
+  });
+
+  it('refresh discards a snapshot that arrives after dispose', async () => {
+    const adapter = new InMemoryWasmPageAdapter();
+    const collector = new PageWasmCollector(adapter);
+    adapter.readRuntimeCapture = async () => {
+      collector.dispose();
+      return {
+        installed: true,
+        modules: [
+          {
+            runtimeModuleId: 'rt_1',
+            timestamp: 1,
+            loadMethod: 'compile',
+            base64: Buffer.from(ADD_WASM).toString('base64'),
+          },
+        ],
+        events: [{id: 'e1', type: 'compile', timestamp: 1}],
+      };
+    };
+    await assert.rejects(collector.refresh(), {code: ErrorCodes.RUNTIME});
+    assert.equal(collector.getModules().length, 0);
+    assert.equal(collector.getRuntimeEvents().length, 0);
+  });
+
+  it('refresh honors an abort that lands while the page is being read', async () => {
+    const adapter = new InMemoryWasmPageAdapter();
+    const collector = new PageWasmCollector(adapter);
+    const controller = new AbortController();
+    adapter.readRuntimeCapture = async () => {
+      controller.abort(new Error('caller left'));
+      return {
+        installed: true,
+        modules: [],
+        events: [{id: 'e1', type: 'compile', timestamp: 1}],
+      };
+    };
+    await assert.rejects(collector.refresh({signal: controller.signal}), {
+      message: 'caller left',
+    });
+    assert.equal(collector.getRuntimeEvents().length, 0);
+  });
+
+  it('production adapter drops a response body that resolves after unsubscribe', async () => {
+    const listeners = new Set<(response: unknown) => void>();
+    const page = {
+      on: (_event: string, fn: (response: unknown) => void) =>
+        listeners.add(fn),
+      off: (_event: string, fn: (response: unknown) => void) =>
+        listeners.delete(fn),
+    } as unknown as Page;
+    const adapter = createPlaywrightWasmPageAdapter(page);
+    const received: string[] = [];
+    const subscription = adapter.subscribeNetworkBinaries(entry =>
+      received.push(entry.url),
+    );
+    const respond = (url: string) => {
+      let resolveBody: (body: Buffer) => void = () => undefined;
+      const body = new Promise<Buffer>(resolve => {
+        resolveBody = resolve;
+      });
+      for (const fn of listeners) {
+        fn({
+          url: () => url,
+          headers: () => ({'content-type': 'application/wasm'}),
+          body: () => body,
+        });
+      }
+      return () => resolveBody(Buffer.from(ADD_WASM));
+    };
+    const onTime = respond('http://127.0.0.1/on-time.wasm');
+    const late = respond('http://127.0.0.1/late.wasm');
+    onTime();
+    await new Promise(resolve => setImmediate(resolve));
+    subscription.unsubscribe();
+    assert.equal(listeners.size, 0);
+    late();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(received, ['http://127.0.0.1/on-time.wasm']);
   });
 });

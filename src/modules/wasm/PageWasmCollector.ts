@@ -80,6 +80,7 @@ export interface WasmRefreshResult {
 const DEFAULT_TIMEOUT_MS = 30000;
 const DEFAULT_WAIT_AFTER_LOAD_MS = 1000;
 const DEFAULT_MAX_MODULES = 20;
+const PRELOAD_CLEANUP_TIMEOUT_MS = 1000;
 
 interface RegisterBinaryOptions {
   sourceUrl?: string;
@@ -212,6 +213,7 @@ export class PageWasmCollector {
       | undefined;
     let preload: {dispose(): Promise<void>} | undefined;
     // raceAbort 在中止瞬间拒绝，finally 随即卸载；挂起的子阶段被放弃，其迟到结果不会入库。
+    // 监听同步卸载；预注入句柄的 CDP 清理由适配器保证有界完成。
     const release = async () => {
       subscription?.unsubscribe();
       subscription = undefined;
@@ -225,6 +227,7 @@ export class PageWasmCollector {
       options.waitAfterLoadMs ?? DEFAULT_WAIT_AFTER_LOAD_MS;
     const abortSignal = controller.signal;
     const networkEntries: WasmNetworkBinaryEntry[] = [];
+    let succeeded = false;
 
     const run = async (): Promise<WasmRuntimeCaptureSnapshot | undefined> => {
       if (runtimeEnabled) {
@@ -277,6 +280,7 @@ export class PageWasmCollector {
         options.maxModules ?? DEFAULT_MAX_MODULES,
       );
       const selectedIds = new Set(selectedModules.map(module => module.id));
+      succeeded = true;
       return {
         modules: selectedModules,
         runtimeEvents: this.runtimeEvents
@@ -290,7 +294,9 @@ export class PageWasmCollector {
       clearTimeout(timer);
       signal?.removeEventListener('abort', abortFromCaller);
       this.activeCollections.delete(controller);
-      await release();
+      // 失败或中止时导航可能仍挂起并阻塞 CDP 清理：不等待，按期限立即拒绝，清理在后台有界完成。
+      const cleanup = release();
+      if (succeeded) await cleanup;
     }
   }
 
@@ -546,13 +552,22 @@ export function createPlaywrightWasmPageAdapter(page: Page): WasmPageAdapter {
         throw error;
       }
       let disposed: Promise<void> | undefined;
+      // 导航挂起时 removeScript 可能迟迟不返回：每步限时，超时仍 detach（会话断开即移除其注入脚本）。
+      const bounded = (work: Promise<unknown>) =>
+        withTimeout(
+          work,
+          PRELOAD_CLEANUP_TIMEOUT_MS,
+          `WASM 预注入清理超时 (${PRELOAD_CLEANUP_TIMEOUT_MS}ms)`,
+        ).catch(() => undefined);
       return {
         dispose: () =>
           (disposed ??= (async () => {
-            await session
-              .send('Page.removeScriptToEvaluateOnNewDocument', {identifier})
-              .catch(() => undefined);
-            await session.detach().catch(() => undefined);
+            await bounded(
+              session.send('Page.removeScriptToEvaluateOnNewDocument', {
+                identifier,
+              }),
+            );
+            await bounded(session.detach());
           })()),
       };
     },
@@ -611,12 +626,24 @@ export function createPlaywrightWasmPageAdapter(page: Page): WasmPageAdapter {
 
     async navigate(url, timeoutMs, signal) {
       signal.throwIfAborted();
+      const message = `导航超时 (${timeoutMs}ms)`;
       await withTimeout(
         page
           .goto(url, {waitUntil: 'domcontentloaded', timeout: timeoutMs})
-          .then(() => undefined),
+          .then(
+            () => undefined,
+            (error: unknown) => {
+              // Playwright 自身的导航超时与总期限超时同属 TIMEOUT；其他导航错误保持原样。
+              if (error instanceof Error && error.name === 'TimeoutError') {
+                throw createToolError(ErrorCodes.TIMEOUT, message, {
+                  toolName: 'collect_wasm',
+                });
+              }
+              throw error;
+            },
+          ),
         timeoutMs,
-        `导航超时 (${timeoutMs}ms)`,
+        message,
         signal,
       );
     },
